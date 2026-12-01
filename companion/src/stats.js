@@ -25,10 +25,29 @@ const EVENTS = new Set(['install', 'app_open', 'source_answer', 'first_ask', 'as
   // Amendment (f), 2026-11-11: the sign-in door (Sign in with publik).
   'signin_shown', 'signin_clicked', 'signin', 'signin_closed', 'signin_unreachable', 'ai_source',
   // 0.1.38 (eighth edition on the server): how a run ended, see EXIT_REASONS.
-  'app_exit']);
+  'app_exit',
+  // 0.1.40 (tenth edition): how long an answered ask took, and how long since the one before. See SPEEDS.
+  'ask_speed']);
 const PROP_KEYS = new Set(['acq_action_id', 'utm_source', 'utm_medium', 'utm_campaign', 'source', 'mode', 'provider', 'minutes', 'method', 'unit', 'reason', 'os_version', 'locale', 'dev',
   'feature', 'seconds', 'outcome', 'step', 'from', 'surface', 'notice', 'via',
-  'hook', 'path', 'struggle', 'nudge_group', 'cohort', 'screen']);
+  'hook', 'path', 'struggle', 'nudge_group', 'cohort', 'screen',
+  // 0.1.40 (tenth edition), on ask_speed only.
+  'speed', 'gap']);
+// 0.1.40 (tenth edition on the server): "fast the first day, very slow after I restarted" (a user,
+// 2026-11-23), and asks carried no time at all. One ask_speed {feature, speed, gap} per answered
+// ask, at most ASK_SPEED_PER_DAY a day, from the same numbers the usage ledger keeps here.
+// speed: seconds from the ask (key up, Enter) to the answer finished or the step pointed. gap:
+// minutes since the ask before it in this run of the app, first when there was none since the
+// app started. Parakeet unloads after 5 quiet minutes, whisper's server after 10, Fable after 30,
+// so the gap says what was cold. Nothing about what was asked or answered.
+const SPEEDS = ['under2', '2to4', '4to8', '8to15', 'over15'];
+const GAPS = ['first', 'under5', '5to30', 'over30'];
+const ASK_SPEED_PER_DAY = 20;
+function speedOf(ms) { const s = ms / 1000; return s < 2 ? 'under2' : s < 4 ? '2to4' : s < 8 ? '4to8' : s < 15 ? '8to15' : 'over15'; }
+function gapOf(ms) { if (ms == null || !Number.isFinite(ms)) return 'first'; const m = ms / 60000; return m < 5 ? 'under5' : m < 30 ? '5to30' : 'over30'; }
+// Which ledger rows are an ask, and how one is counted, is decided in ./ask-speed.js
+// (the host calls that, never this file: the shared Companion core does not load the
+// module that talks to the stats server).
 const SOURCES = ['instagram', 'friend', 'reddit', 'x', 'youtube', 'search', 'other', 'skipped'];
 const MODES = ['voice', 'text', 'guide'];
 // Contract amendment 2026-10-17 (c): which feature answered (never what was
@@ -447,6 +466,16 @@ function createStats(o) {
   function dictation(outcome) {
     return track('ask', { mode: 'voice', feature: 'dictation', outcome: OUTCOMES.includes(outcome) ? outcome : 'ok' });
   }
+  // How long an answered ask took and how long since the one before (see SPEEDS). The first
+  // ASK_SPEED_PER_DAY of each UTC day only, so a busy day stays well under the server's 200 rows.
+  function askSpeed(feature, ms, gapMs) {
+    if (!FEATURES.includes(feature) || !Number.isFinite(ms) || ms < 0 || !enabled()) return Promise.resolve({ sent: false, status: 0 });
+    const day = utcDay(now());
+    const n = st().askSpeedDay === day ? (Number(st().askSpeedCount) || 0) : 0;
+    if (n >= ASK_SPEED_PER_DAY) return Promise.resolve({ sent: false, status: 0 });
+    remember({ askSpeedDay: day, askSpeedCount: n + 1 });
+    return track('ask_speed', { feature, speed: speedOf(ms), gap: gapOf(gapMs) });
+  }
   // The first win: the first task that really worked (the host calls this
   // only once the guide pointed, an answer finished, a reminder was set...),
   // never a hello. Its time is kept on this computer whatever stats say (My
@@ -601,11 +630,11 @@ function createStats(o) {
     return Promise.race([Promise.all(sends).then(rs => rs[rs.length - 2]), settle]);
   }
 
-  return { track, boot, tick, minute, flushSession, activeMinutes: () => activeMinutes, ask, dictation, featureSession, onboardingStep, firstRunEnd, crash,
+  return { track, boot, tick, minute, flushSession, activeMinutes: () => activeMinutes, ask, dictation, askSpeed, featureSession, onboardingStep, firstRunEnd, crash,
     keyConnected, sourceAnswer, setEnabled, status, stop, exit, installId: id, enabled, dev: () => dev, updateOffered, noticeShown, noticeClicked, noteOneClick,
     win, engaged, aiReady, hookShown, hookUsed, nudgeGroup,
     gateScreen, gatePress, gatePassed, gateClosed, aiSource, cohort, flush, queued: () => queued().slice() };
 }
 
-module.exports = { createStats, TRACK_URL, EVENTS, PROP_KEYS, SOURCES, MODES, FEATURES, OUTCOMES, STEPS, EXIT_REASONS, SURFACES, NOTICE_ID, NOTICE, IDLE_LIMIT_S, DEV_FILE, utcDay,
+module.exports = { createStats, TRACK_URL, EVENTS, PROP_KEYS, SOURCES, MODES, FEATURES, OUTCOMES, STEPS, EXIT_REASONS, SPEEDS, GAPS, ASK_SPEED_PER_DAY, speedOf, gapOf, SURFACES, NOTICE_ID, NOTICE, IDLE_LIMIT_S, DEV_FILE, utcDay,
   HOOKS, AI_PATHS, STRUGGLES, VIAS, NUDGE_HOLDOUT, COHORTS, GATE_SCREENS, AI_SOURCES, QUEUE_MAX, QUEUE_MAX_AGE_MS, QUEUE_MAX_TRIES };

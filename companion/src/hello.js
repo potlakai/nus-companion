@@ -86,12 +86,17 @@ async function run(deps) {
   }
   if (!check || !check.ok) return { outcome: 'skipped', why: 'no empty document: ' + ((check && (check.stopped || check.refused)) || 'no answer'), typed: 0 };
   let typed = 0;
-  for (const piece of chunks(text(d.pick, d.pos))) {
+  // The same careful writer serves a morning routine (2026-11-30): deps.text is the person's own
+  // reviewed words, typed faster (deps.charMs, deps.linePauseMs). Without it, the first-run note.
+  const body = d.text != null ? String(d.text) : text(d.pick, d.pos);
+  const charMs = Number.isFinite(d.charMs) ? d.charMs : CHAR_MS;
+  const linePause = Number.isFinite(d.linePauseMs) ? d.linePauseMs : LINE_PAUSE_MS;
+  for (const piece of chunks(body)) {
     if (d.aborted()) return { outcome: 'interrupted', why: 'esc', typed };
-    const r = await d.slow({ hwnd, text: piece, delayMs: CHAR_MS });
+    const r = await d.slow({ hwnd, text: piece, delayMs: charMs });
     typed += (r && r.typed) || 0;
     if (!r || !r.ok) return { outcome: typed ? 'interrupted' : 'skipped', why: (r && (r.stopped || r.refused || r.error)) || 'no answer', typed };
-    await d.sleep(LINE_PAUSE_MS);
+    await d.sleep(linePause);
   }
   return { outcome: 'finished', why: '', typed };
 }

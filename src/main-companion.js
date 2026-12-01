@@ -313,6 +313,9 @@ function settingsPatch(patch) {
   // Draw on the screen (0.1.38): answers about the screen mark what they talk about.
   if (typeof patch.drawOnScreen === 'boolean') clean.drawOnScreen = patch.drawOnScreen;
   if (typeof patch.channelMessages === 'boolean') clean.channelMessages = patch.channelMessages;
+  // The greeting: on or off, said out loud or only shown, and how long after the person is back.
+  for (const key of ['morningGreeting', 'greetingSpoken']) if (typeof patch[key] === 'boolean') clean[key] = patch[key];
+  if ([0, 120, 180].includes(patch.greetingDelay)) clean.greetingDelay = patch.greetingDelay;
   if (typeof patch.startWithWindows === 'boolean') clean.startWithWindows = patch.startWithWindows;
   // Dictation (Ctrl + Win): set here, it wins over the install's half of the 0.1.37 test.
   if (typeof patch.dictation === 'boolean') clean.dictation = patch.dictation;
@@ -528,11 +531,55 @@ function registerHomeIpc() {
   handle('home:reminders:list', () => companion.reminders());
   handle('home:reminders:remove', id => companion.reminderRemove(String(id || '')));
   handle('home:routines:list', () => routines.load(routinesFile));
-  handle('home:routines:delete', savedAt => {
-    const rows = routines.load(routinesFile).filter(r => r.savedAt !== savedAt);
-    fs.writeFileSync(routinesFile + '.tmp', JSON.stringify({ routines: rows }, null, 2));
-    fs.renameSync(routinesFile + '.tmp', routinesFile); return rows;
+  // routines.remove keeps the rest of the file (the patterns the person turned
+  // down), which a plain rewrite of the routines list would lose.
+  handle('home:routines:delete', savedAt => routines.remove(routinesFile, String(savedAt || '').slice(0, 40)));
+  // Rename, make it the morning one or not, and let it start by itself. Only
+  // these three fields can change from the dashboard.
+  handle('home:routines:update', (savedAt, p) => {
+    const patch = {}, src = p && typeof p === 'object' ? p : {};
+    if (typeof src.name === 'string' && src.name.trim()) patch.name = src.name.trim().slice(0, 40);
+    if (src.when === 'morning' || src.when === null) patch.when = src.when;
+    if ('auto' in src) patch.auto = src.auto === true;
+    routines.update(routinesFile, String(savedAt || '').slice(0, 40), patch);
+    // Switched on here, it waits for the next start of day like one set up by voice.
+    if (patch.when === 'morning' || patch.auto === true) { try { companion.routineSet(); } catch (_) { /* older host */ } }
+    return routines.load(routinesFile);
   });
+  // The diary: what the person asked and what Nūs did, kept on this computer.
+  // They can read it, delete a line or all of it, and switch it off.
+  handle('home:diary:panel', () => companion.diaryPanel());
+  handle('home:diary:remove', id => companion.diaryRemove(String(id || '').slice(0, 80)));
+  handle('home:diary:clear', () => companion.diaryClear());
+  handle('home:diary:set', on => companion.diarySetOn(on === true));
+  // Watches set by voice ("watch my Gmail for OA"): list them and remove one.
+  handle('home:watches:list', () => companion.watchesList());
+  handle('home:watches:remove', id => companion.watchRemove(String(id || '').slice(0, 80)));
+  // My list: the tasks the person confirmed, each beside the source it came
+  // from. They can read it, fix a date, tick one off, forget an item or a whole
+  // source, and switch a source or the whole list off. Nothing here asks a model.
+  const listId = v => String(v || '').slice(0, 80);
+  // A date from the page is a calendar day or nothing; anything else is refused
+  // here, so the list file only ever sees one of the two.
+  const listDue = v => { if (v === null || v === undefined || v === '') return null; if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new Error('That date is not one I can read.'); return v; };
+  handle('home:list:panel', () => companion.listPanel());
+  handle('home:list:preview', text => companion.listPreview(String(text || '').slice(0, 8000)));
+  // Only the three fields the list keeps are passed on, at most 40 rows.
+  handle('home:list:add', (label, picks) => {
+    const rows = (Array.isArray(picks) ? picks : []).slice(0, 40)
+      .filter(p => p && typeof p === 'object' && !Array.isArray(p))
+      .map(p => ({ key: listId(p.key), label: String(p.label || '').trim().slice(0, 200), due: listDue(p.due) }))
+      .filter(p => p.key && p.label);
+    return companion.listAddPasted(String(label || '').trim().slice(0, 60) || 'Pasted list', rows);
+  });
+  handle('home:list:done', id => companion.listDone(listId(id)));
+  handle('home:list:move', (id, due) => companion.listMove(listId(id), listDue(due)));
+  handle('home:list:forget-task', id => companion.listForgetTask(listId(id)));
+  handle('home:list:forget-source', id => companion.listForgetSource(listId(id)));
+  handle('home:list:source', (id, on) => companion.listSourceOn(listId(id), on === true));
+  handle('home:list:set', on => companion.listSetOn(on === true));
+  // The morning set-up starts beside the Knot, the same first card it shows.
+  handle('home:morning:setup', () => companion.morningSetup());
   handle('home:notes:list', notes);
   handle('home:folders:list', () => folders.list().map(f => ({ ...f, topFiles: folders.files(f.id) })));
   handle('home:folders:add', async () => { const picked = await dialog.showOpenDialog(home, { properties: ['openDirectory'] }); return picked.canceled || !picked.filePaths[0] ? { canceled: true } : folders.add(picked.filePaths[0]); });
@@ -672,6 +719,8 @@ app.whenReady().then(async () => {
     // Dictation (0.1.37): its own feature name, never a first ask or a first win,
     // and the install id that picks which half of the test this install is in.
     onDictation: outcome => stats.dictation(outcome),
+    // 0.1.40 (tenth edition): how long an answered ask took, and how long since the one before.
+    onAskSpeed: ({ feature, ms, gapMs }) => stats.askSpeed(feature, ms, gapMs),
     installId: () => stats.installId(),
     onAiReady: p => stats.aiReady(p),
     // 0.1.22: the error bubble's "Switch to publik" (the person's own key stopped answering).
@@ -759,6 +808,11 @@ app.whenReady().then(async () => {
     setInterval(() => channelCheck().catch(() => {}), 6 * 3600000).unref();
     // The Knot looks for a quiet moment every five minutes, from two minutes in.
     setTimeout(() => { companion.channelTick(); setInterval(() => companion.channelTick(), 5 * 60000).unref(); }, 120000).unref();
+    // The greeting comes when the person is back, not minutes later: at this
+    // start, when the laptop wakes, and when the screen is unlocked.
+    const greet = why => { try { companion.greetSoon(why); } catch (e) { console.log('[greet] ' + e.message); } };
+    greet('start');
+    try { powerMonitor.on('resume', () => greet('wake')); powerMonitor.on('unlock-screen', () => greet('unlock')); } catch (_) { /* the quiet tick still greets */ }
   }
   setSaveStateListener(s => send('home:save-state', s));
   // The first launch opens Home, and so does every launch until Get started is

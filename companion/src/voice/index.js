@@ -11,6 +11,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const https = require('https');
+const http = require('http');
 const { spawn, execFile } = require('child_process');
 
 // The sherpa-onnx packaging of hexgrad's Kokoro-82M v1.0 (Apache-2.0 weights).
@@ -41,21 +42,80 @@ function sha256File(file) {
   });
 }
 
-function download(url, file, onProgress, redirects = 0) {
+// A download cut off part way (the PC shut down, the Wi-Fi dropped) picks up
+// where it stopped next time: the .part file is kept and the rest is asked for
+// with a Range header. Before 0.1.40 every try began again from zero, so on a
+// slow line Parakeet's 465 MB (fetched in the background 45 s after each start
+// until it lands) could take a piece of every start and never finish. A server
+// that sends the whole file again (200, not 206) starts it over, a file that
+// ends short is never called finished, and the hash checked after it catches
+// anything else.
+//
+// Three limits (security review 2026-11-24). Only https, and a redirect that
+// steps down to plain http is not followed: plain http is for a server on this
+// computer, which is what the tests use. A part that is no use (HTTP 416) is
+// started over once; when it cannot be removed, or the server says 416 again,
+// the try ends instead of asking for ever. And no file here is anywhere near
+// MAX_DOWNLOAD_BYTES (the largest is 465 MB), so a server that keeps sending
+// past it is stopped and nothing of it is kept.
+const MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024 * 1024;
+function download(url, file, onProgress, redirects = 0, opts = {}) {
   return new Promise((resolve, reject) => {
-    const req = https.get(url, { headers: { 'User-Agent': 'nus-companion' } }, (res) => {
-      if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && redirects < 5) { res.resume(); download(res.headers.location, file, onProgress, redirects + 1).then(resolve, reject); return; }
-      if (res.statusCode !== 200) { res.resume(); reject(new Error('download failed: HTTP ' + res.statusCode)); return; }
-      const total = Number(res.headers['content-length']) || 0;
-      let got = 0;
-      const out = fs.createWriteStream(file + '.part');
-      res.on('data', (chunk) => { got += chunk.length; if (onProgress) onProgress(got, total); });
+    let target = null;
+    try { target = new URL(String(url)); } catch (_) { reject(new Error('download failed: not an address')); return; }
+    const onThisComputer = ['127.0.0.1', 'localhost', '[::1]'].includes(target.hostname);
+    if (target.protocol !== 'https:' && !(target.protocol === 'http:' && onThisComputer)) { reject(new Error('download failed: not a secure address')); return; }
+    const limit = Number(opts.maxBytes) > 0 ? Number(opts.maxBytes) : MAX_DOWNLOAD_BYTES;
+    const part = file + '.part';
+    let have = 0;
+    try { have = fs.statSync(part).size; } catch (_) { have = 0; }
+    const headers = { 'User-Agent': 'nus-companion' };
+    if (have > 0) headers.Range = 'bytes=' + have + '-';
+    const get = target.protocol === 'http:' ? http.get : https.get;
+    let over = false;
+    const fail = (e) => { if (!over) reject(e); };
+    const req = get(url, { headers }, (res) => {
+      if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && redirects < 5) { res.resume(); download(new URL(res.headers.location, url).toString(), file, onProgress, redirects + 1, opts).then(resolve, reject); return; }
+      // Asked for more than there is: what was kept is no use, start again, once.
+      if (res.statusCode === 416 && have > 0) {
+        res.resume();
+        if (opts.restarted) { reject(new Error('download failed: HTTP 416')); return; }
+        fs.unlink(part, (e) => {
+          if (e && e.code !== 'ENOENT') { reject(new Error('download failed: the part kept from last time could not be removed (' + e.code + ')')); return; }
+          download(url, file, onProgress, redirects, Object.assign({}, opts, { restarted: true })).then(resolve, reject);
+        });
+        return;
+      }
+      const resumed = res.statusCode === 206 && have > 0;
+      if (res.statusCode !== 200 && !resumed) { res.resume(); reject(new Error('download failed: HTTP ' + res.statusCode)); return; }
+      const rest = Number(res.headers['content-length']) || 0;
+      const total = rest ? (resumed ? have + rest : rest) : 0;
+      let got = resumed ? have : 0;
+      const out = fs.createWriteStream(part, { flags: resumed ? 'a' : 'w' });
+      res.on('data', (chunk) => {
+        if (over) return;
+        got += chunk.length;
+        if (got > limit) {
+          over = true;
+          try { res.unpipe(out); } catch (_) { /* already apart */ }
+          req.destroy();
+          // Removed once the file is closed: Windows will not remove one that is still open.
+          out.once('close', () => fs.unlink(part, () => reject(new Error('download failed: more than ' + limit + ' bytes were sent'))));
+          out.destroy();
+          return;
+        }
+        if (onProgress) onProgress(got, total);
+      });
       res.pipe(out);
-      out.on('finish', () => { fs.rename(file + '.part', file, (e) => (e ? reject(e) : resolve(file))); });
-      out.on('error', reject);
-      res.on('error', reject);
+      out.on('finish', () => {
+        if (over) return;
+        if (total && got < total) { reject(new Error('download cut off at ' + got + ' of ' + total + ' bytes')); return; }
+        fs.rename(part, file, (e) => (e ? reject(e) : resolve(file)));
+      });
+      out.on('error', fail);
+      res.on('error', fail);
     });
-    req.on('error', reject);
+    req.on('error', fail);
   });
 }
 
@@ -181,7 +241,10 @@ function createVoice({ userData, settings, log = () => {}, spawnFn = spawn, exec
   function touch() { clearTimeout(idleTimer); idleTimer = setTimeout(() => { if (worker && !pending.size) { log('voice idle, unloading'); close(); } }, IDLE_UNLOAD_MS); if (idleTimer.unref) idleTimer.unref(); }
 
   // Warm the voice (load the model) ahead of the first line.
-  async function warm() { try { await ensureWorker(); } catch (e) { log('voice warm failed: ' + e.message); } }
+  // touch(): a voice loaded here and then not used (a typed ask, an answer that
+  // is only shown) still unloads after its quiet time. Before 0.1.40 only a
+  // spoken line started that clock, and the warm-up now runs on every ask.
+  async function warm() { try { await ensureWorker(); touch(); } catch (e) { log('voice warm failed: ' + e.message); } }
 
   // One line -> { sampleRate, pcm (Int16 LE bytes), ms, secs }. Rejects when the
   // voice is off, not installed, or the line was cut off by stop().

@@ -312,7 +312,9 @@ test('the setting, the Settings row and the talk key are wired through', () => {
   assert.match(html, /5 quiet minutes/);
   const companion = read('companion/index.js');
   const press = companion.indexOf("require('../src/stt-local').warm()");
-  assert.ok(press > 0 && companion.indexOf('getParakeet().warm()', press) - press < 200, 'warmed on the talk key, beside whisper');
+  // 0.1.40: the talk key loads it in a run of asks (pressLoads), beside whisper; dictation always does.
+  assert.ok(press > 0 && companion.indexOf('pressLoads({ ready: pk.ready(), loading: pk.status().loading, lastPressAt: ptt.lastPressAt, now: at })) pk.warm();', press) - press < 600, 'warmed on the talk key in a run, beside whisper');
+  assert.match(companion, /The paste helper and the speech model start while the person talks\.\n  try \{ getHands\(\); \} catch \(_\) \{ \/\* the paste says so later \*\/ \}\n  try \{ getParakeet\(\)\.warm\(\); \}/, 'dictation loads it on every press: it waits for it');
   assert.match(companion, /finalEngine: getParakeet\(\)/);
   assert.match(companion, /'speechModel'\)\) \{ try \{ getParakeet\(\)\.settingChanged\(\)/);
 });

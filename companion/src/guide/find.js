@@ -36,6 +36,7 @@ const STOP = new Set(['the', 'a', 'an', 'of', 'for', 'to', 'in', 'on', 'at', 'an
 const OFF_PAGE = 18;
 const MAX_PHRASE_WORDS = 12;
 const MAX_HITS = 3;
+const ACT_HITS = 12;
 
 // -> { phrase, tokens } or null when the words are not a "find it" ask.
 function findAsk(text) {
@@ -58,6 +59,71 @@ function findAsk(text) {
   // One short common word ("ok", "go") would be everywhere.
   if (!tokens.length || (tokens.length === 1 && tokens[0].length < 3)) return null;
   return item ? { phrase, tokens, item: true } : { phrase, tokens };
+}
+
+// "Play the Mourinho video", "open the Europa concept video", "click Save": a
+// thing on the screen to act on (0.1.40). Found and ringed exactly like a find;
+// the click itself, only with Hands on, goes through Hands and its own consent
+// (HandsAgent.clickFound). "Open", "play", "watch" and "start" need the kind of
+// thing named ("the ... video"), so "open Spotify", "open settings" and "play
+// some music" stay with the paths that have always taken them. A key ("press
+// enter"), "select all" and a place in a list ("the first one") are not words
+// to look for. -> { phrase, tokens, item?, act: 'click', verb, double } or null
+const ACT = new RegExp(LEAD + "(double[- ]?click(?: on)?|click(?: on)?|press|tap(?: on)?|hit|select|choose|pick|play|open|watch|start)\\s+(.+?)\\s*$", 'i');
+const NEEDS_KIND = new Set(['play', 'open', 'watch', 'start']);
+const NOT_A_THING = /^(?:(?:the\s+)?(?:all|everything|enter|return|escape|esc|tab|space(?: ?bar)?|backspace|delete|del|home|end|insert|page up|page down|up|down|left|right|f\d{1,2})(?:\s+(?:key|button))?|(?:ctrl|control|alt|shift|win|windows|cmd|command)\b.*|.+\s+key)$/i;
+const POSITION = new Set(['first', 'second', 'third', 'fourth', 'fifth', 'last', 'next', 'previous', 'top', 'bottom', 'other', 'another', 'same', 'new', 'latest', 'newest', 'oldest']);
+function actAsk(text) {
+  const raw = String(text || '').replace(/[’‘]/g, "'").trim();
+  if (!raw || raw.length > 160) return null;
+  const m = ACT.exec(raw);
+  if (!m) return null;
+  const said = m[1].toLowerCase();
+  const verb = /^double/.test(said) ? 'double' : said.split(/\s+/)[0];
+  const rest = m[2].replace(/[?.!]+$/, '').trim();
+  if (!rest || NOT_A_THING.test(rest)) return null;
+  if (ALL_OF.test(rest) || TO_SOMEONE.test(rest) || SECOND_CLAUSE.test(rest)) return null;
+  if (verb === 'select' && SELECT_TEXT.test(rest)) return null;
+  const found = findAsk('find ' + rest);
+  if (!found) return null;
+  // The kind said closes the name ("the Mourinho video") or is followed by what
+  // it is about ("the video about cats", "the song called Yesterday"). "The photo
+  // app" is an app, not a photo.
+  const named = found.phrase.split(/[\s,;:]+/).map(norm).filter(Boolean);
+  const last = named.find((w, i) => ITEM.has(w) && (i === named.length - 1 || AFTER_KIND.has(named[i + 1]))) || '';
+  if (NEEDS_KIND.has(verb) && !(found.item && last)) return null;
+  // Only its kind was said ("click the button", "select the text"): which one is not known.
+  if (found.tokens.every((t) => KIND.has(t))) return null;
+  if (found.tokens.every((t) => POSITION.has(t))) return null;
+  // media: it was named as something to watch, read or look at. Its words on the
+  // screen are a title, not a label (what a click on it is judged by: HandsAgent.clickFound).
+  return Object.assign({}, found, { act: 'click', verb, double: verb === 'double', media: MEDIA.has(last) });
+}
+const MEDIA = new Set(['video', 'videos', 'movie', 'show', 'song', 'album', 'clip', 'episode', 'reel', 'short', 'playlist', 'photo', 'picture', 'image', 'thumbnail', 'game', 'story', 'recipe', 'article', 'post', 'tweet']);
+const AFTER_KIND = new Set(['about', 'called', 'named', 'titled', 'of', 'on', 'by', 'from', 'with', 'that', 'where', 'for', 'in']);
+// "Hit me with a joke", "play me a song", "pick us a film": said to the Knot, not about a thing on the screen.
+const TO_SOMEONE = /^(?:me|us|him|her|them|you)\b/i;
+// Asks that read like "act on that thing" and are not (security review 2026-11-24:
+// "select all the text" looked for the word "all" and clicked a lone "Clear all";
+// "open the article and summarize it" looked only for "summarize"). They route as
+// they did before 0.1.40: to the reflex layer, Hands or the page reader.
+// How much, not which thing.
+const ALL_OF = /^(?:the\s+)?(?:all|everything|every|each|both|any|anything|nothing|none)\b/i;
+// A second thing to do after "and", "then", a comma or "to": a task, never one thing to click.
+const SECOND_CLAUSE = /(?:[,;]|\b(?:and|then|to|after that|afterwards)\b)\s*(?:(?:then|also|please|just)\s+)*(?:summari[sz]e|explain|read|tell|show|give|write|type|enter|send|reply|answer|translate|describe|list|copy|paste|save|close|delete|remove|search|find|look|scroll|go|make|create|add|fill|check|fix|download|upload|share|post|email|message|click|press|tap|hit|select|choose|pick|play|open|watch|start|stop|pause|run|turn|set|change|move|drag|rename|print|sign|log|submit|buy|order|pay|book|call|skip|mute|unmute|like|subscribe|follow|comment|wait)\b|\b(?:and|then)\s+(?:\S+\s+){1,3}(?:it|them|that|those|me|us)\b[\s.?!]*$/i;
+// Text to mark ("select the first paragraph"), which a click does not do.
+const SELECT_TEXT = /\b(?:text|paragraphs?|sentences?|words?|lines?|characters?|letters?|cells?|rows?|columns?|range)\b/i;
+
+// What the Knot says for a thing to act on. clicks: Hands will click it (on,
+// one place, not the room mic). Several places, and Hands is not taking it:
+// they are all ringed and the person clicks the one they mean. (With Hands on,
+// several places go to Hands instead: findOnScreen in index.js.)
+function actLine(ask, hits, clicks) {
+  const n = (hits || []).length;
+  if (n > 1) return 'I see ' + (n === 2 ? 'two' : 'three') + '. Click the one you want.';
+  const v = ask && ask.verb;
+  if (clicks) return v === 'play' ? 'Here it is. Playing it.' : v === 'open' || v === 'watch' || v === 'start' ? 'Here it is. Opening it.' : 'Here it is. Clicking it.';
+  return v === 'play' ? 'Here it is. Click it to play it.' : v === 'open' || v === 'watch' || v === 'start' ? 'Here it is. Click it to open it.' : 'Here it is.';
 }
 
 function editWithin(a, b, max) {
@@ -88,6 +154,104 @@ const union = (rects) => {
 
 // How many of the ask's words must be there: all of one or two, most of more.
 function needed(n) { return n <= 2 ? n : Math.max(2, Math.ceil(n * 0.6)); }
+
+// ---- the label round a place ----------------------------------------------------
+// The words matched are often less than the control says: "turn" finds "Turn
+// in" ("in" is too common to look for), "order" finds "Place order", "confirm"
+// finds "Confirm purchase". Hands judged its ask-first card on the matched
+// words alone, so those were clicked with no card (security review 2026-11-24).
+// So the label is read off the same word boxes. First the words on the match's
+// own row a word-gap away (the gap between two buttons is wider than a line is
+// tall). Then one line over the row and one under it, no further than a line's
+// height (a label that wraps: "Confirm" over "purchase"), where it sits over or
+// under the row. The row goes first and each has its own count, so a line set
+// tight above can never use up the words the row needs (second pass of that
+// review). A paragraph does not become a label: twelve more words each.
+// words, all: OCR word boxes { t, x, y, w, h }. -> the label's words in reading
+// order, as one string.
+const ROW_MORE = 12;
+const WRAP_MORE = 12;
+// -> { row, text }: row is the match's own row alone (what the label is, for
+// telling "Save" from "Save As"); text adds the line over and the line under
+// (what a card is judged on, where more is safer).
+function controlText(words, all) { return labelAround(words, all).text; }
+function labelAround(words, all) {
+  const seg = (words || []).filter((w) => w && w.w > 0 && w.h > 0);
+  if (!seg.length) { const t = (words || []).map((w) => String((w && w.t) || '')).join(' ').trim(); return { row: t, text: t }; }
+  const pool = (all || []).filter((w) => w && w.w > 0 && w.h > 0 && String(w.t || '').trim());
+  const taken = new Set(seg);
+  // On the same row as a word already in, a word-gap from it.
+  const beside = (w, group) => group.some((s) => {
+    const shared = Math.min(s.y + s.h, w.y + w.h) - Math.max(s.y, w.y);
+    return shared >= Math.min(s.h, w.h) * 0.5 && Math.max(w.x - (s.x + s.w), s.x - (w.x + w.w)) <= Math.max(s.h, w.h);
+  });
+  const growRow = (group, budget) => {
+    let added = 0;
+    for (let pass = 0; pass <= budget && added < budget; pass++) {
+      let grew = false;
+      for (const w of pool) {
+        if (taken.has(w) || !beside(w, group)) continue;
+        group.push(w); taken.add(w); grew = true; added += 1;
+        if (added >= budget) break;
+      }
+      if (!grew) break;
+    }
+  };
+  growRow(seg, ROW_MORE);
+  const box = union(seg);
+  const low = Math.min(...seg.map((s) => s.h));
+  const wrap = [];
+  for (const w of pool) {
+    if (wrap.length >= WRAP_MORE) break;
+    if (taken.has(w) || !(w.x < box.x + box.w && box.x < w.x + w.w)) continue;
+    const gap = w.y >= box.y + box.h ? w.y - (box.y + box.h) : box.y >= w.y + w.h ? box.y - (w.y + w.h) : -1;
+    if (gap < 0 || gap > Math.min(low, w.h)) continue;
+    wrap.push(w); taken.add(w);
+  }
+  if (wrap.length && wrap.length < WRAP_MORE) growRow(wrap, WRAP_MORE - wrap.length);
+  // Reading order: rows from the top, each from the left.
+  const read = (group) => {
+    const rows = [];
+    for (const w of group.slice().sort((a, b) => (a.y + a.h / 2) - (b.y + b.h / 2))) {
+      const mid = w.y + w.h / 2;
+      const row = rows.find((r) => Math.abs(r.mid - mid) <= Math.min(r.h, w.h) * 0.5);
+      if (row) row.words.push(w); else rows.push({ mid, h: w.h, words: [w] });
+    }
+    return rows.map((r) => r.words.sort((a, b) => a.x - b.x).map((w) => String(w.t)).join(' ')).join(' ').replace(/\s+/g, ' ').trim();
+  };
+  return { row: read(seg), text: read(seg.concat(wrap)) };
+}
+// The words the person named the thing by: its kind ("button", "video") left
+// out when there are other words, the small words ("in", "on") kept, because
+// "Turn in" and "Turn on" are told from "Turn off" by them.
+function saidWords(ask) {
+  const all = String((ask && ask.phrase) || '').split(/[\s,;:]+/).map(norm).filter(Boolean);
+  const named = all.filter((t) => !KIND.has(t));
+  return named.length ? named : all;
+}
+// The places an act may use, out of every place locate found for it.
+// Every word that was said must be there: a find rings a place that has most
+// of them, a click must not land on one. "Turn on" is not "Turn off" and "sign
+// in" is not "Sign up": a small word said after a word must be the word that
+// follows it on the screen. And a short label is held to every word said
+// ("save as" is not "Save"). The label here is the match's own row: the lines
+// over and under it are for the card, and counting them made every label in a
+// list a long one.
+// More than one place left is not for this to settle: with Hands on the ask
+// goes to Hands, which sees the screen (findOnScreen in index.js).
+const PARTICLES = new Set(['on', 'off', 'in', 'out', 'up', 'down']);
+function actHits(ask, hits) {
+  const said = saidWords(ask);
+  return (hits || []).filter((h) => {
+    if (!h || h.matched !== h.of) return false;
+    const label = String(h.row || h.control || h.text || '').split(/\s+/).map(norm).filter(Boolean);
+    for (let i = 1; i < said.length; i++) {
+      if (!PARTICLES.has(said[i]) || PARTICLES.has(said[i - 1])) continue;
+      if (!label.some((s, k) => sameWord(said[i - 1], s) && label[k + 1] === said[i])) return false;
+    }
+    return label.length > 3 || said.every((t) => label.some((s) => sameWord(t, s)));
+  });
+}
 
 // -> up to MAX_HITS places, best first: [{ rect (the image's pixels), text, matched, of, score }]
 // A title that wraps is one place: a line and the line under it are tried together.
@@ -142,7 +306,7 @@ function locate(ask, ocr) {
     // From the first matched word to the last, so the ring takes in the words between them.
     const lo = Math.min(...hit), hi = Math.max(...hit);
     const run = entries.slice(lo, hi + 1);
-    cands.push({ rect: union(run.map((e) => e.w)), text: run.map((e) => e.w.t).join(' '), matched: hit.length, of: ask.tokens.length, extra: run.length - hit.length, span, ids });
+    cands.push({ rect: union(run.map((e) => e.w)), text: run.map((e) => e.w.t).join(' '), words: run.map((e) => e.w), matched: hit.length, of: ask.tokens.length, extra: run.length - hit.length, span, ids });
   };
   lines.forEach((l, i) => {
     tryWords(l, 1, [i]);
@@ -152,6 +316,12 @@ function locate(ask, ocr) {
   if (!cands.length) return [];
   for (const c of cands) c.score = c.matched / c.of - c.extra * 0.01 - (c.span - 1) * 0.005;
   cands.sort((a, b) => b.score - a.score);
+  const everyWord = ((ocr && ocr.lines) || []).flatMap((l) => l.words || []);
+  // A find rings three places at most. An act is handed every place there is
+  // (to ACT_HITS), because actHits then drops the ones that are not what was
+  // said: cut to three first, "Turn on Sync" was never seen behind two "Turn
+  // off" rows and "Turn on Location", which then looked like the only one.
+  const limit = ask.act ? ACT_HITS : MAX_HITS;
   // Only the places that match as well as the best one, and never the same place twice.
   const top = cands[0].matched;
   const out = [];
@@ -161,8 +331,12 @@ function locate(ask, ocr) {
     if (overlaps) continue;
     // block: the lines it is part of (a whole title and what is written under
     // it), and the height of one of those lines, for finding its picture.
-    out.push({ rect: c.rect, text: c.text, matched: c.matched, of: c.of, score: c.score, block: blockOf(c.ids), lineHeight: boxes[c.ids[0]].h });
-    if (out.length >= MAX_HITS) break;
+    // control: the label the words are part of ("Turn in" for "turn"), with the line over
+    // and the line under it: what a click is judged on, never the matched words alone.
+    // row: the same without those lines (actHits).
+    const lab = labelAround(c.words, everyWord);
+    out.push({ rect: c.rect, text: c.text, control: lab.text, row: lab.row, matched: c.matched, of: c.of, score: c.score, block: blockOf(c.ids), lineHeight: boxes[c.ids[0]].h });
+    if (out.length >= limit) break;
   }
   return out;
 }
@@ -235,4 +409,4 @@ function foundLine(hits) {
   return hits.length === 1 ? 'Here it is.' : 'Here, in ' + hits.length + ' places.';
 }
 
-module.exports = { findAsk, locate, growToItem, foundLine, sameWord, needed, MAX_HITS };
+module.exports = { findAsk, actAsk, actLine, actHits, controlText, saidWords, locate, growToItem, foundLine, sameWord, needed, MAX_HITS, ACT_HITS };

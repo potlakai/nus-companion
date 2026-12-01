@@ -25,5 +25,12 @@ contextBridge.exposeInMainWorld('home', {
   tasksList: () => invoke('tasks:list'), taskAction: p => invoke('task:action', p), projectContinue: id => invoke('project:continue', id), knotWord: () => invoke('knot:word'),
   tourState: () => invoke('tour:state'), tourStart: () => invoke('tour:start'), tourSkip: () => invoke('tour:skip'),
   reminders: () => invoke('reminders:list'), removeReminder: id => invoke('reminders:remove', id), activity: () => invoke('activity'),
+  updateRoutine: (at, patch) => invoke('routines:update', at, patch),
+  diaryPanel: () => invoke('diary:panel'), diaryRemove: id => invoke('diary:remove', id), diaryClear: () => invoke('diary:clear'), diarySet: on => invoke('diary:set', on),
+  watches: () => invoke('watches:list'), removeWatch: id => invoke('watches:remove', id),
+  listPanel: () => invoke('list:panel'), listPreview: text => invoke('list:preview', text), listAdd: (label, picks) => invoke('list:add', label, picks),
+  listDone: id => invoke('list:done', id), listMove: (id, due) => invoke('list:move', id, due),
+  listForgetTask: id => invoke('list:forget-task', id), listForgetSource: id => invoke('list:forget-source', id),
+  listSource: (id, on) => invoke('list:source', id, on), listSet: on => invoke('list:set', on), morningSetup: () => invoke('morning:setup'),
   on: (channel, cb) => { if (!['home:state','home:indexing','home:save-state','home:view','home:voice','home:speech','home:recall','home:tour','home:settings','home:tasks','home:knot','home:account','home:contact','home:update','home:reminders'].includes(channel)) return; const listener=(_e,value)=>cb(value); ipcRenderer.on(channel,listener); return () => ipcRenderer.removeListener(channel,listener); }
 });

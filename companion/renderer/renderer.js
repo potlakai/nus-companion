@@ -421,7 +421,7 @@
     if (!marksLayer) return;
     for (const m of list || []) {
       if (!m) continue;
-      marksLayer.draw(m.shape === 'arrow' ? { shape: 'arrow', from: markRect(m.from), to: markRect(m.to), verified: m.verified, light: !!m.light, bow: m.bow } : { shape: m.shape, rects: (m.rects || []).map(markRect), verified: m.verified, light: !!m.light, fix: m.fix, above: !!m.above });
+      marksLayer.draw(m.shape === 'arrow' ? { shape: 'arrow', from: markRect(m.from), to: markRect(m.to), verified: m.verified, light: !!m.light, bow: m.bow } : Object.assign({ shape: m.shape, rects: (m.rects || []).map(markRect), verified: m.verified, light: !!m.light, fix: m.fix, above: !!m.above }, Array.isArray(m.near) ? { near: m.near.map(markRect) } : {}));
     }
   }
   // A sentence began to play (or will never be played): its marks go down now.

@@ -25,7 +25,25 @@ const BUDGET = { perDay: 1, perWeek: 3, quietAfterIgnored: 3 };
 const AUTOSTART_MAX_OFFERS = 2;
 // Pop-ups that answer something the person just did, or that they asked for
 // themselves: outside the budget and the holdout.
-const EXEMPT = new Set(['autostart_offer', 'reminder_toast', 'quiet_mode', 'milestone']);
+const EXEMPT = new Set(['autostart_offer', 'reminder_toast', 'quiet_mode', 'milestone', 'morning_routine', 'watch_found', 'morning_ask']);
+// The one morning question ("What do you open first every day?"): shown at most
+// twice, on different days, and never again once it has any answer.
+const MORNING_ASK_MAX = 2;
+// How long after a morning routine is set up before it may start by itself.
+const ROUTINE_SETTLE_MS = 3 * 60 * 60 * 1000;
+// The start of a person's day (see seen() below): back after this long away,
+// open for this long, one greeting per day (a day turns at 4 am, not at
+// midnight), and never two greetings closer than this.
+const AWAY_MS = 4 * 60 * 60 * 1000;
+const DAY_START_OPEN_MS = 45 * 60 * 1000;
+const GREET_GAP_MS = 6 * 60 * 60 * 1000;
+const DAY_TURN_MS = 4 * 60 * 60 * 1000;
+// The morning greeting (2026-11-27): once a day, outside the weekly count, so a
+// person who uses Nus every day is greeted every day. It still stops for the
+// holdout and for a quiet spell: three greetings left untouched in a row and the
+// Knot stays quiet until it is called. A morning routine the person set up
+// themselves ('morning_routine') is theirs, so it is exempt like a reminder.
+const DAILY = new Set(['morning_greeting']);
 const MAX_DAYS_KEPT = 400;
 const CHECKIN_HOUR = 9;
 const GOAL_MAX = 60;
@@ -69,6 +87,7 @@ function tomorrowAt(now, hour = CHECKIN_HOUR) {
 }
 // "Morning." before noon, "Afternoon." before five, "Evening." after.
 function hello(t) { const h = new Date(t).getHours(); return h < 12 ? 'Morning.' : h < 17 ? 'Afternoon.' : 'Evening.'; }
+const helloWord = hello;
 function clockWords(t) {
   const d = new Date(t); let h = d.getHours(); const m = d.getMinutes(); const pm = h >= 12; h = h % 12 || 12;
   return h + (m ? ':' + pad(m) : '') + (pm ? ' PM' : ' AM');
@@ -96,7 +115,41 @@ function createRetention(o) {
     if (days[days.length - 1] !== day) patch.days = days.concat(day).slice(-MAX_DAYS_KEPT);
     // Calling the Knot ends a quiet spell.
     if (st().quiet) { patch.quiet = false; patch.ignoredRun = 0; }
+    if (st().greetIgnoredRun) patch.greetIgnoredRun = 0;
     if (Object.keys(patch).length) save(patch);
+    seen();
+  }
+  // ---- the start of the person's day ----
+  // "Morning" is not a time on the clock. Someone who goes to bed at 4 am and
+  // sits down again at 7 pm (seen 2026-11-30) would never see a morning
+  // routine that only starts "before noon". The start of someone's day is the first time that day
+  // they are back at the computer after a long time away (four hours).
+  // Once a day: a day at class is not a night, so coming back in the evening
+  // after a morning greeting is not a second start (review 2026-12-01: with
+  // only "away six hours, twelve hours apart" the routine ran at 8 am and 9 pm
+  // on day one and at 9 pm only ever after). The day turns at 4 am, so someone
+  // up past midnight is still in the same day.
+  // The host says "they are here" on its quiet tick and on every ask; the
+  // start of a day stays open for 45 minutes, so the greeting can wait for a
+  // quiet moment without the first ask of the day closing it.
+  function seen() {
+    const t = now(), last = st().lastSeenAt || 0;
+    if (!last || t - last >= AWAY_MS) save({ lastSeenAt: t, dayStartAt: t });
+    else if (t - last > 60000) save({ lastSeenAt: t });
+  }
+  function dayStarted() {
+    const s = st();
+    return !!(s.dayStartAt && now() - s.dayStartAt < DAY_START_OPEN_MS && (s.greetAt || 0) < s.dayStartAt);
+  }
+  // Already greeted for this day. Judged at the moment they came back, not
+  // at this minute: a start that was not owed a greeting must not turn into
+  // one half an hour into the sitting because the clock passed a mark.
+  function greetDayOf(t) { return localDay(t - DAY_TURN_MS); }
+  function greetedLately() {
+    const s = st(), t = now();
+    const at = s.dayStartAt && s.dayStartAt <= t && t - s.dayStartAt < DAY_START_OPEN_MS ? s.dayStartAt : t;
+    if (s.greetAt) return greetDayOf(s.greetAt) === greetDayOf(at) || at - s.greetAt < GREET_GAP_MS;
+    return s.greetDay === localDay(t);
   }
   function noteWin(feature) {
     const wins = { ...(st().wins || {}) };
@@ -148,13 +201,14 @@ function createRetention(o) {
     if (EXEMPT.has(hook)) return true;
     if (group() === 'off') return false;
     if (st().quiet) return false;
+    if (DAILY.has(hook)) return !greetedLately();
     const today = localDay(now());
     if ((st().popups || []).filter(p => localDay(p.at) === today).length >= BUDGET.perDay) return false;
     if (recent(7 * DAY_MS).length >= BUDGET.perWeek) return false;
     return true;
   }
   function popped(hook) {
-    if (EXEMPT.has(hook)) return;
+    if (EXEMPT.has(hook) || DAILY.has(hook)) return;
     save({ popups: (st().popups || []).concat({ at: now(), hook }).filter(p => now() - p.at < 8 * DAY_MS) });
   }
   // How the person met a pop-up: used (took it), dismissed (said no: they saw
@@ -163,6 +217,17 @@ function createRetention(o) {
   // so the host says so once.
   function outcome(hook, how) {
     if (EXEMPT.has(hook)) return { quiet: false };
+    // A greeting left untouched has its own count, and any ask clears it:
+    // someone who uses Nus every day and never taps the greeting is not
+    // ignoring Nus (review 2026-12-01: they were told "I will stay quiet"
+    // every third day).
+    if (how === 'ignored' && DAILY.has(hook)) {
+      const run = (st().greetIgnoredRun || 0) + 1;
+      if (run >= BUDGET.quietAfterIgnored) { save({ greetIgnoredRun: 0, ignoredRun: 0, quiet: true, quietSince: now() }); return { quiet: true }; }
+      save({ greetIgnoredRun: run });
+      return { quiet: false };
+    }
+    if (DAILY.has(hook)) { save({ greetIgnoredRun: 0 }); return { quiet: false }; }
     if (how === 'ignored') {
       const run = (st().ignoredRun || 0) + 1;
       if (run >= BUDGET.quietAfterIgnored) { save({ ignoredRun: 0, quiet: true, quietSince: now() }); return { quiet: true }; }
@@ -187,6 +252,94 @@ function createRetention(o) {
     return null;
   }
   function morningShown() { save({ morningDay: localDay(now()) }); }
+
+  // ---- the morning greeting ----
+  // The first quiet moment of the person's day: their own morning routine, a
+  // reminder due today, and where they left off. Once a day, and nothing at all
+  // when there is nothing of theirs to say (no generic "good morning").
+  //   routine: the saved morning routine ({ name, steps, auto }) or null
+  //   leftOff: diary.leftOff() ({ line, lastAsk, app }) or null
+  // -> { hook, kind, text, actions, routine?, leftOff? } or null.
+  function greeting({ reminders = [], projects = [], leftOff = null, routine = null, routineWords = '', name = '' } = {}) {
+    const t = now(), today = localDay(t);
+    // "Evening, Maya." when they have told Nus their name; "Evening." when not.
+    const first = String(name || '').trim().split(/\s+/)[0].replace(/[^\p{L}'-]/gu, '').slice(0, 20);
+    const hello = (when) => { const h = helloWord(when); return first ? h.replace(/\.$/, ', ' + first + '.') : h; };
+    // Asked for only when the person is at the computer (the host checks), so
+    // this is also a sighting. A greeting belongs to the start of their day.
+    seen();
+    if (greetedLately() || !dayStarted()) return null;
+    const due = reminders.filter(r => r && r.kind !== 'timer' && r.at > t && localDay(r.at) === today).sort((a, b) => a.at - b.at)[0];
+    const dueLine = due ? ' At ' + clockWords(due.at) + ' you have: ' + String(due.what || '').slice(0, 80) + '.' : '';
+    // Not right after the routine was set up: its apps were just opened, and a
+    // greeting minutes later would open them all again (routineJustSet below).
+    if (routine && !routineJustSet() && Array.isArray(routine.steps) && routine.steps.length) {
+      const what = routineWords ? ': ' + routineWords : '';
+      if (routine.auto) return { hook: 'morning_routine', kind: 'routine_auto', routine, leftOff,
+        text: hello(t) + ' Starting your morning routine' + what + '.' + dueLine,
+        // Said out loud without the reminder: a laptop opened in a lecture
+        // must not read "At 4 PM you have: ..." to the room.
+        say: hello(t) + ' Starting your morning routine' + what + '.',
+        actions: [{ id: 'rt-routine-stop', label: 'Not today' }, { id: 'rt-ok', label: 'OK', primary: true }] };
+      return { hook: 'morning_routine', kind: 'routine_ask', routine, leftOff,
+        text: hello(t) + ' Run your morning routine' + what + '?' + dueLine,
+        say: hello(t) + ' Run your morning routine' + what + '?',
+        actions: [{ id: 'rt-routine-run', label: 'Run it', primary: true }, { id: 'rt-notnow', label: 'Not now' }] };
+    }
+    if (leftOff && leftOff.line) return { hook: 'morning_greeting', kind: 'left_off', leftOff,
+      text: hello(t) + dueLine + ' ' + leftOff.line + ' Pick it up?',
+      actions: [{ id: 'rt-pickup', label: 'Pick it up', primary: true }, { id: 'rt-notnow', label: 'Not now' }] };
+    if (due) return { hook: 'morning_greeting', kind: 'reminder', text: hello(t) + dueLine, actions: [{ id: 'rt-ok', label: 'OK', primary: true }] };
+    const p = projects.filter(x => x && x.name && t - (Number(x.lastAt) || 0) < 7 * DAY_MS).sort((a, b) => b.lastAt - a.lastAt)[0];
+    if (p) return { hook: 'morning_greeting', kind: 'project', project: p.name, text: hello(t) + ' Pick up "' + String(p.name).slice(0, 60) + '" where you left off?', actions: [{ id: 'rt-continue', label: 'Continue', primary: true }, { id: 'rt-notnow', label: 'Not now' }] };
+    return null;
+  }
+  function greetingShown() { const day = localDay(now()); save({ greetDay: day, morningDay: day, greetAt: now() }); }
+  // A morning routine was saved or switched on today (the host says so).
+  function routineSet() { save({ routineSetDay: localDay(now()), routineSetAt: now() }); }
+  // "Just set up" is three hours, not the calendar day. A routine set up at
+  // 3:30 am, just before bed (seen 2026-11-30), would by the day not have run
+  // on waking, the first morning the person was waiting to see it. Three hours
+  // on (a night's sleep, a morning away) it is a new start. A file from the
+  // build that kept only the day has no time in it and is taken as old: the
+  // start-of-day rule above already keeps a routine from running twice in one sitting.
+  function routineJustSet() {
+    const s = st();
+    return !!s.routineSetAt && now() - s.routineSetAt < ROUTINE_SETTLE_MS;
+  }
+  // A routine noticed from repetition is offered once a day at most, and only
+  // while no other offer is waiting for an answer.
+  // ---- the one morning question (src/reflex/morning-ask.js) ----
+  // After something has worked, for someone with no morning routine yet.
+  function morningAskDue({ hasMorningRoutine = false } = {}) {
+    if (hasMorningRoutine || !(st().winsTotal > 0)) return false;
+    // It comes unasked, so it is not for the holdout or a quiet spell, even
+    // though showing it is outside the weekly count.
+    if (group() === 'off' || st().quiet) return false;
+    const m = st().morningAsk || {};
+    if (m.answer || (m.shows || 0) >= MORNING_ASK_MAX) return false;
+    return m.lastDay !== localDay(now());
+  }
+  function morningAskShown() { const m = st().morningAsk || {}; save({ morningAsk: { ...m, shows: (m.shows || 0) + 1, lastDay: localDay(now()) } }); }
+  // answer: 'saved', 'no', 'not now', 'none found'. Any answer ends it for good.
+  function morningAskAnswered(answer) { save({ morningAsk: { ...(st().morningAsk || {}), answer: String(answer || 'no'), at: now() } }); }
+  // ---- the morning set-up, told once to an install that took the update ----
+  // "Had Nus before": its first engaged day is earlier than the day this
+  // build first looked. A new install meets the set-up through the question
+  // above instead. Showing the news counts as one showing of that question,
+  // so the two never come on the same day.
+  function morningNewsDue({ hasMorningRoutine = false } = {}) {
+    if (!st().layerSince) save({ layerSince: localDay(now()) });
+    const s = st();
+    if (hasMorningRoutine || s.morningNews || (s.morningAsk || {}).answer) return false;
+    return !!(s.firstDay && s.firstDay < s.layerSince);
+  }
+  function morningNewsShown() {
+    const day = localDay(now()), m = st().morningAsk || {};
+    save({ morningNews: day, morningAsk: { ...m, shows: (m.shows || 0) + 1, lastDay: day } });
+  }
+  function routineOfferDue() { return st().routineOfferDay !== localDay(now()); }
+  function routineOffered() { save({ routineOfferDay: localDay(now()) }); }
 
   // ---- the check-in ----
   // The tour's "What would you like to get done this week?" answer, offered
@@ -262,9 +415,9 @@ function createRetention(o) {
   function dictationNewsShown() { save({ dictationNews: 'shown' }); }
   function dictationKnown() { if (!st().dictationNews) save({ dictationNews: 'known' }); }
 
-  return { dictationNewsDue, dictationNewsShown, dictationKnown, noteEngaged, noteWin, noteBlocked, record, autostartDue, autostartOffered, autostartAnswer, canPop, popped, outcome, quiet, morningLine, morningShown,
+  return { greeting, greetingShown, seen, dayStarted, routineSet, routineOfferDue, routineOffered, morningAskDue, morningAskShown, morningAskAnswered, morningNewsDue, morningNewsShown, dictationNewsDue, dictationNewsShown, dictationKnown, noteEngaged, noteWin, noteBlocked, record, autostartDue, autostartOffered, autostartAnswer, canPop, popped, outcome, quiet, morningLine, morningShown,
     checkinOffer, checkinOffered, checkinAnswered, milestone, milestoneShown, knotReport, knotReportShown, winback, winbackShown, pmfDue, pmfAsked,
     state: () => ({ ...st() }) };
 }
 
-module.exports = { createRetention, localDay, goalText, tomorrowAt, clockWords, hello, MILESTONES, TIPS, BUDGET, EXEMPT, AUTOSTART_MAX_OFFERS, DAY_MS };
+module.exports = { createRetention, localDay, goalText, tomorrowAt, clockWords, hello, MILESTONES, TIPS, BUDGET, EXEMPT, DAILY, AUTOSTART_MAX_OFFERS, DAY_MS };

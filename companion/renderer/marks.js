@@ -199,12 +199,92 @@
     return { x, y, size, text };
   }
 
+  // Where the fix goes so it covers no writing (0.1.40). On his screen "effect"
+  // was written above a mistake in the middle of a sentence and landed on the
+  // line above. Main sends the word boxes around the mark (mark.near); with
+  // them the fix tries beside the mistake, above it, below it and before it,
+  // and takes the first spot that covers no word, no other mark and no other
+  // fix. With none of those clear it looks further out for the nearest clear
+  // spot and draws a short line from the mistake to it; with nothing clear
+  // there either, the near spot that covers the fewest words. Without word
+  // boxes (a mark placed on a control) it is notePlace, as before.
+  // obstacles: more rects not to cover (the layer's own marks and fixes).
+  // -> { x, y, size, text, box, leader? } x,y the text's left end and baseline.
+  const NOTE_SEARCH = { lines: 5, widths: 2.5 };
+  // How wide the fix is when written, by its letters: measured in the hand the
+  // overlay writes in (Ink Free, bold), digits come out wider than letters and
+  // spaces narrower ("184" at 17 px was 36 px wide, not the 29 one width per
+  // letter gave). A little over is safe; under, the fix could touch a word.
+  function noteWidth(text, s) {
+    let em = 0;
+    for (const c of String(text)) em += /\d/.test(c) ? 0.7 : c === ' ' ? 0.3 : /[A-Z]/.test(c) ? 0.62 : /[.,'’:;!|il]/.test(c) ? 0.32 : 0.5;
+    return em * s;
+  }
+  function noteBox(x, y, s, text) { return { x: x - 3, y: y - s * 0.82 - 3, w: noteWidth(text, s) + 6, h: s + 6 }; }
+  function overlaps(a, b) { return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h; }
+  function gapTo(a, b) { const dx = Math.max(0, b.x - (a.x + a.w), a.x - (b.x + b.w)), dy = Math.max(0, b.y - (a.y + a.h), a.y - (b.y + b.h)); return Math.hypot(dx, dy); }
+  function placeNote(mark, view, obstacles) {
+    const text = String(mark && mark.fix ? mark.fix : '').trim();
+    const rects = ((mark && mark.rects) || []).filter(okRect);
+    if (!text || !rects.length) return null;
+    if (!Array.isArray(mark.near)) return notePlace(mark, view);
+    const first = rects[0], last = rects[rects.length - 1];
+    const size = clamp(last.h * 1.15, NOTE.minSize, NOTE.size + 5);
+    const small = clamp(first.h * 0.95, NOTE.minSize - 1, NOTE.size);
+    const short = rects.length === 1 && last.w <= last.h * RING_UP_TO;
+    const reach = short ? 16 : 6;
+    const W = (view && view.w) || 1e9, H = (view && view.h) || 1e9;
+    // The mistake and its own ring (a ring stands about 9 px out; the spot above
+    // it is meant to sit just over the ring's top, as it always has).
+    const own = rects.map((r) => (short ? { x: r.x - 12, y: r.y - 6, w: r.w + 24, h: r.h + 16 } : { x: r.x - 2, y: r.y - 2, w: r.w + 4, h: r.h + 10 }));
+    const avoid = mark.near.filter(okRect).concat((obstacles || []).filter(okRect), own);
+    const covered = (b) => { let n = 0; for (const r of avoid) if (overlaps(b, r)) n++; return n; };
+    const onScreen = (b) => b.x >= 4 && b.y >= 2 && b.x + b.w <= W - 4 && b.y + b.h <= H - 2;
+    const fitX = (x, s) => Math.max(8, Math.min(x, W - 8 - noteWidth(text, s)));
+    const width = noteWidth(text, size);
+    const near = [
+      { x: last.x + last.w + reach + NOTE.gap, y: last.y + last.h / 2 + size * 0.34, s: size },
+      { x: fitX(first.x, small), y: first.y - (short ? 13 : 5), s: small },
+      { x: fitX(last.x, size), y: last.y + last.h + (short ? 18 : 12) + size * 0.82, s: size },
+      { x: first.x - reach - NOTE.gap - width, y: first.y + first.h / 2 + size * 0.34, s: size },
+    ].map((c) => Object.assign(c, { box: noteBox(c.x, c.y, c.s, text) })).filter((c) => onScreen(c.box));
+    for (const c of near) if (!covered(c.box)) return { x: c.x, y: c.y, size: c.s, text, box: c.box };
+    // Further out: the nearest clear spot, a few lines up or down and a couple
+    // of fix-widths across, joined to the mistake by a short line that crosses
+    // as little writing as it can.
+    const u = { x: Math.min(...rects.map((r) => r.x)), y: first.y, w: Math.max(...rects.map((r) => r.x + r.w)) - Math.min(...rects.map((r) => r.x)), h: last.y + last.h - first.y };
+    const tall = Math.max(size, last.h);
+    let best = null;
+    for (let y = u.y - NOTE_SEARCH.lines * tall; y <= u.y + u.h + NOTE_SEARCH.lines * tall; y += tall * 0.5) {
+      for (let x = u.x - NOTE_SEARCH.widths * width; x <= u.x + u.w + NOTE_SEARCH.widths * width; x += size) {
+        const box = noteBox(x, y, size, text);
+        if (!onScreen(box) || covered(box)) continue;
+        const mid = { x: box.x + box.w / 2, y: box.y + box.h / 2 };
+        const from = edgeToward(u, mid, short ? 12 : 4);
+        const to = { x: clamp(from.x, box.x, box.x + box.w), y: clamp(from.y, box.y, box.y + box.h) };
+        const len = Math.hypot(to.x - from.x, to.y - from.y);
+        let crossed = 0;
+        for (const r of mark.near) {
+          for (let k = 1; k < 8; k++) { const px = from.x + (to.x - from.x) * k / 8, py = from.y + (to.y - from.y) * k / 8; if (px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h) { crossed++; break; } }
+        }
+        const cost = len + crossed * 60;
+        if (!best || cost < best.cost) best = { x, y, cost, box, from, to, len };
+      }
+    }
+    if (best) return Object.assign({ x: best.x, y: best.y, size, text, box: best.box }, best.len > 6 ? { leader: [{ x: best.from.x, y: best.from.y }, { x: best.to.x, y: best.to.y }] } : {});
+    // Nothing clear anywhere near: the near spot over the fewest words.
+    const least = near.reduce((a, c) => (!a || covered(c.box) < covered(a.box) ? c : a), null);
+    return least ? { x: least.x, y: least.y, size: least.s, text, box: least.box } : notePlace(mark, view);
+  }
+
   // ---- the layer ---------------------------------------------------------------
   // doc: the overlay's document. opts.reduced(): true when motion is reduced.
   function createLayer(doc, opts) {
     const NS = 'http://www.w3.org/2000/svg';
     const reduced = (opts && opts.reduced) || (() => false);
     let svg = null, count = 0, queueUntil = 0;
+    // What this answer has drawn so far, so a fix is not written over another mark or fix.
+    let taken = [];
     const timers = new Set();
     const later = (fn, ms) => { const t = setTimeout(() => { timers.delete(t); fn(); }, ms); timers.add(t); return t; };
     function ensure() {
@@ -235,9 +315,24 @@
         }
         inkedFor = Math.max(inkedFor, s.delay + s.ms);
       }
-      // The fix, written beside the mistake once the pen has gone round it.
-      const note = mark.shape === 'wrong' ? notePlace(mark, { w: (doc.documentElement && doc.documentElement.clientWidth) || 0, h: (doc.documentElement && doc.documentElement.clientHeight) || 0 }) : null;
+      // The fix, written beside the mistake once the pen has gone round it, where it covers no writing.
+      const view = { w: (doc.documentElement && doc.documentElement.clientWidth) || 0, h: (doc.documentElement && doc.documentElement.clientHeight) || 0 };
+      const note = mark.shape === 'wrong' ? placeNote(mark, view, taken) : null;
+      for (const r of (mark.rects || []).filter(okRect)) taken.push({ x: r.x - 12, y: r.y - 10, w: r.w + 24, h: r.h + 20 });
+      if (mark.shape === 'arrow' && okRect(mark.from) && okRect(mark.to)) taken.push(mark.from, mark.to);
+      if (note && note.leader) {
+        // A short line from the mistake to a fix written further off.
+        for (const layer of ['ink', 'core']) {
+          const p = doc.createElementNS(NS, 'path');
+          p.setAttribute('d', toPath(note.leader));
+          p.setAttribute('class', 'mark-' + layer + ' mark-leader');
+          p.setAttribute('pathLength', '100');
+          if (!still) { p.style.animationDuration = '220ms'; p.style.animationDelay = Math.max(0, inkedFor - 160) + 'ms'; } else p.classList.add('mark-still');
+          g.appendChild(p);
+        }
+      }
       if (note) {
+        taken.push(note.box || noteBox(note.x, note.y, note.size, note.text));
         const t = doc.createElementNS(NS, 'text');
         t.setAttribute('class', 'mark-note' + (still ? ' mark-still' : ''));
         t.setAttribute('x', f1(note.x)); t.setAttribute('y', f1(note.y));
@@ -263,7 +358,7 @@
       clear(fast) {
         for (const t of timers) clearTimeout(t);
         timers.clear();
-        queueUntil = 0; count = 0;
+        queueUntil = 0; count = 0; taken = [];
         const old = svg;
         svg = null;
         if (!old) return;
@@ -275,7 +370,7 @@
     };
   }
 
-  const api = { LOOK, DRAW_MS, STAGGER_MS, FADE_MS, NOTE, underlinePoints, ringPoints, framePoints, arrowPoints, tickPoints, notePlace, edgeToward, toPath, strokesFor, createLayer };
+  const api = { LOOK, DRAW_MS, STAGGER_MS, FADE_MS, NOTE, underlinePoints, ringPoints, framePoints, arrowPoints, tickPoints, notePlace, placeNote, noteBox, noteWidth, edgeToward, toPath, strokesFor, createLayer };
   root.NusMarks = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

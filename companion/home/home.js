@@ -5,6 +5,9 @@
   const $$ = s => [...document.querySelectorAll(s)];
   const esc = s => String(s ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   let view = 'start', saved = 'history', selectedSession = null, currentStatus = null, searchSeq = 0;
+  // My list: listCands is what the last paste gave (the page keeps the keys, the
+  // boxes only hold the words and dates); listNow is the list as last painted.
+  let listCands = [], listNow = null;
   const titles = { start: 'Dashboard', mynus: 'My Nūs', map: 'Map', saved: 'Saved', folders: 'Folders', settings: 'Settings', feedback: 'Feedback' };
   // Apple review fix 7: a plain "Saved" is a toast that fades after 3 s; an
   // error stays, next to the control that caused it when there is one.
@@ -224,6 +227,8 @@
   }
   async function setSaved(next) {
     saved = next;
+    // "Look at the Knot" belongs to the press that showed it, not to the next visit.
+    $('#morning-setup-note').hidden = true;
     $$('.saved-view').forEach(el=>el.classList.toggle('active',el.id==='saved-'+next));
     $$('[data-saved]').forEach(el=>{el.classList.toggle('active',el.dataset.saved===next);el.setAttribute('aria-selected',String(el.dataset.saved===next));});
     await renderSaved();
@@ -257,7 +262,7 @@
     $('#knot-display').value=s.knotDisplayId??'';
     $('#hide-from-capture').checked=!!status.contentProtection;$('#hide-from-capture').disabled=!!status.captureForcedOff;
     $('#protection-state').textContent=status.captureForcedOff?'Forced off for this launch by the environment.':status.contentProtection?'On. The Knot says "hidden from shares".':'Off. The Knot says "visible in shares".';
-    $('#speak-replies-home').checked=!!s.speakReplies;$('#sounds').checked=s.sounds!==false;if($('#draw-on-screen'))$('#draw-on-screen').checked=s.drawOnScreen!==false;$('#channel-messages').checked=s.channelMessages!==false;$('#start-with-windows').checked=s.startWithWindows===true;
+    $('#speak-replies-home').checked=!!s.speakReplies;$('#sounds').checked=s.sounds!==false;if($('#draw-on-screen'))$('#draw-on-screen').checked=s.drawOnScreen!==false;$('#channel-messages').checked=s.channelMessages!==false;$('#start-with-windows').checked=s.startWithWindows===true;$('#morning-greeting').checked=s.morningGreeting!==false;$('#greeting-spoken').checked=s.greetingSpoken!==false;$('#greeting-delay').value=String([120,180].includes(Number(s.greetingDelay))?Number(s.greetingDelay):0);
     $('#focus-guard').checked=s.focusGuard===true;$('#hands').checked=s.hands===true;if($('#dictation'))$('#dictation').checked=!!(s._dictation&&s._dictation.on);$('#tasks').checked=s.tasks===true;$('#knot-island').checked=s.knotIsland===true;if(document.activeElement!==$('#focus-feeds'))$('#focus-feeds').value=(Array.isArray(s.focusGuardFeeds)?s.focusGuardFeeds:[]).join(', ');
     const spend=status.assignmentSpend;
     // Today's requests from the usage ledger, in front of the assignment-mode cap line.
@@ -323,6 +328,115 @@
   function paintReminders(rows) {
     $('#reminder-list').innerHTML=rows&&rows.length?rows.map(r=>'<div class="item-head reminder-row"><p><strong>'+esc(r.title)+'</strong><br><small class="muted">'+esc(r.when)+'</small></p><button data-reminder-remove="'+esc(r.id)+'" class="quiet">Remove</button></div>').join(''):'<p class="empty">None set. Say "remind me in 20 minutes to stretch" or "set a timer for 10 minutes".</p>';
   }
+  // A time or date from the file, or '' when it is missing or unreadable.
+  const stamp=(t,opts)=>{if(t==null||t==='')return '';const d=new Date(t);return isNaN(d.getTime())?'':d.toLocaleString(undefined,opts||{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});};
+  const timeOf=t=>{const d=new Date(t);return isNaN(d.getTime())?0:d.getTime();};
+  // What to say to run a routine: its own name, lower case, "routine" once.
+  const runPhrase=name=>'do my '+String(name||'routine').toLowerCase().replace(/(\s+routine)+$/,' routine').trim();
+  // The two steps a described morning adds (a note, the list). Each carries its
+  // own words; these stand in when one does not, so a step never shows up as
+  // its code name. A morning with either one also gets a truer line under
+  // "Start it without asking".
+  const STEP_WORDS={write_fresh:'Write your note in a fresh Notepad document',show_list:'Show your list'};
+  const stepWords=s=>{s=s||{};return s.label||(s.intent==='show_list'&&s.where==='notepad'?'Add your list to that note':STEP_WORDS[s.intent])||String(s.intent||'').replaceAll('_',' ');};
+  // Routines: the steps, the morning switch, and (only once it is the morning
+  // one) the switch that lets it start with nobody asking.
+  function paintRoutines(rows) {
+    rows=Array.isArray(rows)?rows:[];
+    $('#saved-routines').innerHTML=rows.length?rows.map(r=>{
+      const at=esc(r.savedAt), morning=r.when==='morning';
+      return '<article class="card glass saved-item" data-routine="'+at+'"><div class="item-head"><h3>'+esc(r.name)+(morning?' <span class="badge set routine-badge">Morning</span>':'')+(r.learned?' <span class="badge routine-badge">Learned</span>':'')+'</h3><span class="row-actions"><button data-rename-routine="'+at+'" class="quiet">Rename</button><button data-delete-routine="'+at+'">Delete</button></span></div>'
+        +'<ol>'+(r.steps||[]).map(s=>'<li>'+esc(stepWords(s))+'</li>').join('')+'</ol>'
+        +'<label class="check routine-switch"><input type="checkbox" data-routine-morning="'+at+'"'+(morning?' checked':'')+'>Offer this at the start of my day</label>'
+        +(morning?'<label class="check routine-switch"><input type="checkbox" data-routine-auto="'+at+'"'+(r.auto===true?' checked':'')+'>Start it without asking <small>'+((r.steps||[]).some(s=>s&&STEP_WORDS[s.intent])?'Started by itself, it opens apps and sites, writes only in a fresh Notepad document, and shows your list.':'Started by itself, it only opens apps and sites.')+'</small></label>':'')
+        +'<p class="muted">Say “'+esc(runPhrase(r.name))+'” to run it.</p></article>';
+    }).join(''):'<p class="empty">Do a few things by voice, then say: remember how I did that.</p>';
+  }
+  // The diary: newest first, one small heading per day, a Delete on every line.
+  const DIARY_KIND={action:'Done for you',routine:'Routine',found:'Found by a watch'};
+  function paintDiary(p) {
+    p=p&&typeof p==='object'?p:{on:false,count:0,rows:[]};
+    const rows=Array.isArray(p.rows)?p.rows:[];
+    $('#diary-on').checked=p.on===true;
+    $('#diary-clear').disabled=!rows.length;
+    const days=new Map();
+    for(const r of rows){const k=String(r.day||'');if(!days.has(k))days.set(k,{label:r.when||r.day||'',rows:[]});days.get(k).rows.push(r);}
+    $('#diary-list').innerHTML=rows.length?[...days.values()].map(d=>'<section class="glass card diary-day"><h3 class="card-label">'+esc(d.label)+'</h3>'+d.rows.map(r=>{
+      const meta=[DIARY_KIND[r.kind]||'',r.app||'',stamp(r.at,{hour:'numeric',minute:'2-digit'})].filter(Boolean).map(esc).join(' · ');
+      return '<div class="item-head diary-row"><p>'+esc(r.text)+(meta?'<br><small class="muted">'+meta+'</small>':'')+'</p><button data-diary-remove="'+esc(r.id)+'" class="quiet">Delete</button></div>';
+    }).join('')+'</section>').join(''):(p.on===true?'<p class="empty">Nothing yet. What you ask Nūs shows up here, so it can pick up where you left off.</p>':'<p class="empty">The diary is off. Nothing new is kept.</p>');
+  }
+  // Watches: what each looks for and where, when it last looked, what it found.
+  function paintWatches(rows) {
+    rows=Array.isArray(rows)?rows:[];
+    $('#watch-list').innerHTML=rows.length?rows.map(w=>{
+      const found=(Array.isArray(w.found)?w.found:[]).slice().sort((a,b)=>timeOf(b.at)-timeOf(a.at));
+      const last=stamp(w.lastAt);
+      return '<article class="card glass saved-item" data-watch="'+esc(w.id)+'"><div class="item-head"><h3>'+esc(w.describe||(w.words||[]).join(' or '))+'</h3><button data-remove-watch="'+esc(w.id)+'">Remove</button></div>'
+        +'<p class="muted">'+(last?'Last checked '+esc(last):'Not checked yet')+'</p>'
+        +(found.length?'<ul class="watch-found">'+found.map(f=>'<li>'+esc(f.text)+'<br><small class="muted">'+[f.word?'“'+esc(f.word)+'”':'',esc(stamp(f.at))].filter(Boolean).join(' · ')+'</small></li>').join('')+'</ul>':'<p class="muted">Nothing found yet.</p>')
+        +'</article>';
+    }).join(''):'<div class="empty"><p>No watches yet. Ask the Knot by voice, for example:</p><p>“Watch my Gmail for OA or online assessment”<br>“Tell me when anything mentions internship”</p></div>';
+  }
+  // A calendar day written out for the person to check: "Friday, December 4".
+  // Built from its three numbers, so the time zone can never shift the day, and
+  // the year is added when it is not this one (a far-off year is the thing to check).
+  const fullDay=day=>{
+    const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(day||''));if(!m)return '';
+    const d=new Date(+m[1],+m[2]-1,+m[3]);
+    if(isNaN(d.getTime())||d.getMonth()!==+m[2]-1)return '';
+    const o={weekday:'long',month:'long',day:'numeric'};if(d.getFullYear()!==new Date().getFullYear())o.year='numeric';
+    return d.toLocaleDateString('en-US',o);
+  };
+  // What a pasted list gave: one row per line found, each beside the exact line
+  // it came from, so the person can fix the words or the date before any of it
+  // is kept. A date worked out from a word such as "Friday" is written out in
+  // full and its row starts unticked: it is only added once they tick it.
+  function paintListPreview(rows, searched) {
+    rows=Array.isArray(rows)?rows:[];
+    const box=$('#list-preview');
+    box.hidden=!rows.length&&!searched;
+    if(!rows.length){box.innerHTML=searched?'<p class="empty list-empty">I did not find a task in that. Type one line the way you would write it on a to-do list.</p>':'';return;}
+    box.innerHTML=rows.map((c,i)=>{
+      const check=c.needsConfirm===true, full=fullDay(c.due);
+      const ask=esc(full)||(c.dueWords?'You wrote '+esc(c.dueWords)+'. Pick the day it is due, or leave the date empty.':'Pick the day it is due, or leave the date empty.');
+      return '<div class="list-cand" data-cand="'+i+'"><div class="list-cand-main"><input type="checkbox" data-cand-pick aria-label="Add this task"'+(check?'':' checked')+'>'
+        +'<input type="text" data-cand-label maxlength="200" aria-label="Task" value="'+esc(c.label)+'">'
+        +'<input type="date" data-cand-due aria-label="Due date" value="'+esc(c.due||'')+'"></div>'
+        +(check?'<p class="list-check"><strong>Check this date</strong><span data-cand-full>'+ask+'</span></p>':'')
+        +'<small class="muted list-line">'+esc(c.line)+'</small></div>';
+    }).join('')
+      +'<div class="list-add"><label for="list-source-name">Name</label><input id="list-source-name" type="text" maxlength="60" value="Pasted list"><button type="submit" class="primary">Add to my list</button><span id="list-add-count" class="muted"></span></div>';
+  }
+  // One item: its words, when it is due, a note such as "Date updated by you",
+  // then a date to move it, Done and Forget. A done item keeps only Forget.
+  // With the list or its source off the item can be read and forgotten, not changed.
+  const listTask=(t,canEdit)=>{
+    const id=esc(t.id), meta=[t.when,t.note].filter(Boolean).map(esc).join(' · ');
+    return '<div class="list-task'+(t.done?' done':'')+'" data-task="'+id+'"><div class="item-head list-task-main"><p>'+esc(t.label)+(meta?'<br><small class="muted">'+meta+'</small>':'')+'</p>'
+      +(t.done?'':'<input type="date" data-task-due="'+id+'" data-was="'+esc(t.due||'')+'" aria-label="Due date" value="'+esc(t.due||'')+'"'+(canEdit?'':' disabled')+'><button data-task-done="'+id+'"'+(canEdit?'':' disabled')+'>Done</button>')
+      +'<button data-task-forget="'+id+'" class="quiet">Forget</button></div></div>';
+  };
+  // My list: the switch, then every source with its open items and, folded
+  // away, the ones already done. Everything kept is shown here and can be
+  // forgotten, one item or a whole source at a time.
+  function paintList(p) {
+    p=p&&typeof p==='object'?p:{on:false,open:0,done:0,sources:[]};
+    const sources=Array.isArray(p.sources)?p.sources:[], on=p.on===true;
+    $('#list-on').checked=on;
+    $('#list-off-note').hidden=on;
+    // Nothing can be added while the list is off, so Find tasks waits too.
+    $('#list-find').disabled=!on;
+    $('#list-sources').innerHTML=sources.length?sources.map(s=>{
+      const id=esc(s.id), tasks=Array.isArray(s.tasks)?s.tasks:[], canEdit=on&&s.enabled===true;
+      const open=tasks.filter(t=>!t.done), finished=tasks.filter(t=>t.done);
+      return '<article class="card glass list-source'+(s.enabled===true?'':' off')+'" data-source="'+id+'"><div class="item-head"><h3>'+esc(s.label)+'</h3><button data-source-forget="'+id+'">Forget this source</button></div>'
+        +'<label class="check"><input type="checkbox" data-source-on="'+id+'"'+(s.enabled===true?' checked':'')+'>Use this source</label>'
+        +(open.length?open.map(t=>listTask(t,canEdit)).join(''):'<p class="muted">Nothing open here.</p>')
+        +(finished.length?'<details class="list-done" data-done-of="'+id+'"><summary>Done ('+finished.length+')</summary>'+finished.map(t=>listTask(t,false)).join('')+'</details>':'')
+        +'</article>';
+    }).join(''):'<p class="empty">Nothing yet. Paste a list above, or tell the Knot: add send the report by Friday to my list.</p>';
+  }
   async function renderSaved() {
     paintReminders(await api.reminders());
     if(saved==='history'){await history();return;}
@@ -330,9 +444,14 @@
       const rows=await api.keeps(), groups=new Map();
       for(const row of rows){const name=row.app.process;if(!groups.has(name))groups.set(name,[]);groups.get(name).push(row);}
       $('#saved-keeps').innerHTML=rows.length?[...groups].map(([app,items])=>'<article class="card glass saved-item" data-app="'+esc(app)+'"><h3>'+esc(app)+'</h3>'+items.map(w=>'<div class="item-head"><p>'+esc(w.task)+'<br><small class="muted">'+w.steps+' steps'+(w.stale?' · Needs a fresh walkthrough':'')+'</small></p><button data-forget="'+esc(w.key)+'">Forget</button></div>').join('')+'</article>').join(''):'<p class="empty">Choose Keep after a walkthrough to remember its steps.</p>';
+    } else if(saved==='list') {
+      showList(await api.listPanel());
     } else if(saved==='routines') {
-      const rows=await api.routines();
-      $('#saved-routines').innerHTML=rows.length?rows.map(r=>'<article class="card glass saved-item" data-routine="'+esc(r.savedAt)+'"><div class="item-head"><h3>'+esc(r.name)+'</h3><button data-delete-routine="'+esc(r.savedAt)+'">Delete</button></div><ol>'+r.steps.map(s=>'<li>'+esc(s.label||s.intent.replaceAll('_',' '))+'</li>').join('')+'</ol><p class="muted">Say “run my routine” to replay the latest saved routine.</p></article>').join(''):'<p class="empty">After a sequence of commands, say yes when the Knot offers to save it.</p>';
+      paintRoutines(await api.routines());
+    } else if(saved==='diary') {
+      paintDiary(await api.diaryPanel());
+    } else if(saved==='watches') {
+      paintWatches(await api.watches());
     } else if(saved==='activity') {
       // What the Knot asked an AI for, newest first: when, what, how it went, how long, which AI, cost.
       const a=await api.activity();
@@ -460,7 +579,7 @@
     run(async()=>{const r=await api.publikSignOut();if(r&&r.ok)notice('Signed out of publik. Nūs is restarting.');else{publikSignOutArmed(false);notice('Could not sign out of publik on this computer.',true);}},e.currentTarget);
   };
   $('#use-own-key').onchange=e=>run(async()=>{await api.publikChoice(e.target.checked?'own_key':'publik');await settings();notice(e.target.checked?'Saved. Your own key or Claude Code answers now.':'Saved. publik answers now.');},e.target);
-  const fields={'open-mic':['openMic',e=>e.checked],'speak-replies-home':['speakReplies',e=>e.checked],'sounds':['sounds',e=>e.checked],'draw-on-screen':['drawOnScreen',e=>e.checked],'channel-messages':['channelMessages',e=>e.checked],'start-with-windows':['startWithWindows',e=>e.checked],'focus-guard':['focusGuard',e=>e.checked],'hands':['hands',e=>e.checked],'dictation':['dictation',e=>e.checked],'tasks':['tasks',e=>e.checked],'knot-island':['knotIsland',e=>e.checked],'focus-feeds':['focusGuardFeeds',e=>e.value.split(',').map(x=>x.trim()).filter(Boolean)],'hide-from-capture':['hideFromCapture',e=>e.checked],'persist-transcripts-home':['persistTranscripts',e=>e.checked],'save-audio-home':['saveAudio',e=>e.checked],'retention-days':['audioRetentionDays',e=>Number(e.value)],'knot-display':['knotDisplayId',e=>e.value?Number(e.value):null]};
+  const fields={'open-mic':['openMic',e=>e.checked],'speak-replies-home':['speakReplies',e=>e.checked],'sounds':['sounds',e=>e.checked],'draw-on-screen':['drawOnScreen',e=>e.checked],'channel-messages':['channelMessages',e=>e.checked],'start-with-windows':['startWithWindows',e=>e.checked],'morning-greeting':['morningGreeting',e=>e.checked],'greeting-spoken':['greetingSpoken',e=>e.checked],'greeting-delay':['greetingDelay',e=>Number(e.value)],'focus-guard':['focusGuard',e=>e.checked],'hands':['hands',e=>e.checked],'dictation':['dictation',e=>e.checked],'tasks':['tasks',e=>e.checked],'knot-island':['knotIsland',e=>e.checked],'focus-feeds':['focusGuardFeeds',e=>e.value.split(',').map(x=>x.trim()).filter(Boolean)],'hide-from-capture':['hideFromCapture',e=>e.checked],'persist-transcripts-home':['persistTranscripts',e=>e.checked],'save-audio-home':['saveAudio',e=>e.checked],'retention-days':['audioRetentionDays',e=>Number(e.value)],'knot-display':['knotDisplayId',e=>e.value?Number(e.value):null]};
   for(const [id,[key,value]] of Object.entries(fields))$('#'+id).onchange=e=>run(async()=>{await api.settingsSet({[key]:value(e.target)});notice('Saved.');},e.target);
   // Two switches, one setting: the first-run card and the Privacy card stay in step.
   for(const id of ['send-stats','send-stats-intro'])$('#'+id).onchange=e=>run(async()=>{await api.settingsSet({sendStats:e.target.checked});paintStatus(await api.status());notice(e.target.checked?'Anonymous usage stats on.':'Anonymous usage stats off. Nothing more is sent.');});
@@ -472,7 +591,114 @@
   $('#saved-keeps').onclick=e=>{const b=e.target.closest('[data-forget]');if(b)run(async()=>{await api.forgetKeep(b.dataset.forget);await renderSaved();},b);};
   $('#reminder-list').onclick=e=>{const b=e.target.closest('[data-reminder-remove]');if(b)run(async()=>{paintReminders(await api.removeReminder(b.dataset.reminderRemove));notice('Reminder removed.');},b);};
   api.on('home:reminders',rows=>paintReminders(rows));
-  $('#saved-routines').onclick=e=>{const b=e.target.closest('[data-delete-routine]');if(b)run(async()=>{await api.deleteRoutine(b.dataset.deleteRoutine);await renderSaved();},b);};
+  // Routines: delete, rename in place, and the two switches.
+  $('#saved-routines').onclick=e=>{
+    const del=e.target.closest('[data-delete-routine]');
+    if(del){run(async()=>{paintRoutines(await api.deleteRoutine(del.dataset.deleteRoutine));notice('Routine deleted.');},del);return;}
+    const cancel=e.target.closest('[data-rename-cancel]');
+    if(cancel){run(async()=>paintRoutines(await api.routines()));return;}
+    const ren=e.target.closest('[data-rename-routine]');
+    if(!ren)return;
+    const card=ren.closest('[data-routine]'), head=card&&card.querySelector('.item-head');
+    if(!head)return;
+    const name=(card.querySelector('h3')||{}).firstChild;
+    const form=document.createElement('form');form.className='rename-form';form.dataset.renameForm=ren.dataset.renameRoutine;
+    const input=document.createElement('input');input.maxLength=40;input.setAttribute('aria-label','New name');input.value=name&&name.nodeType===3?name.textContent:'';
+    const save=document.createElement('button');save.type='submit';save.className='primary';save.textContent='Save';
+    const no=document.createElement('button');no.type='button';no.className='quiet';no.dataset.renameCancel='1';no.textContent='Cancel';
+    form.append(input,save,no);head.replaceWith(form);input.focus();input.select();
+  };
+  $('#saved-routines').onsubmit=e=>{const f=e.target.closest('[data-rename-form]');if(!f)return;e.preventDefault();const v=f.querySelector('input').value.trim();if(!v)return;run(async()=>{paintRoutines(await api.updateRoutine(f.dataset.renameForm,{name:v}));notice('Renamed.');},e.submitter);};
+  $('#saved-routines').onchange=e=>{
+    const m=e.target.closest('[data-routine-morning]'), a=e.target.closest('[data-routine-auto]');
+    if(m)run(async()=>{paintRoutines(await api.updateRoutine(m.dataset.routineMorning,{when:m.checked?'morning':null,auto:false}));notice(m.checked?'Offered at the start of your day.':'No longer offered in the morning.');});
+    else if(a)run(async()=>{paintRoutines(await api.updateRoutine(a.dataset.routineAuto,{auto:a.checked}));notice(a.checked?'It starts by itself each morning.':'It asks first each morning.');});
+  };
+  // Diary: the switch, Delete all (asks once), and Delete on each line.
+  $('#diary-on').onchange=e=>run(async()=>{const on=e.target.checked;paintDiary(await api.diarySet(on));notice(on?'Diary on.':'Diary off. Nothing new is kept.');});
+  // run() turns the button back on when it finishes, so it is set again after.
+  $('#diary-clear').onclick=e=>{const b=e.currentTarget;run(async()=>{if(!confirm('Delete the whole diary? It is removed from this computer. This cannot be undone.'))return;paintDiary(await api.diaryClear());notice('Diary deleted.');},b).then(()=>{b.disabled=!$('#diary-list .diary-row');});};
+  $('#diary-list').onclick=e=>{const b=e.target.closest('[data-diary-remove]');if(b)run(async()=>paintDiary(await api.diaryRemove(b.dataset.diaryRemove)),b);};
+  // Watches: remove one.
+  $('#watch-list').onclick=e=>{const b=e.target.closest('[data-remove-watch]');if(b)run(async()=>{paintWatches(await api.removeWatch(b.dataset.removeWatch));notice('Watch removed.');},b);};
+  // My list.
+  // Paint the list and keep any Done group the person had unfolded open.
+  function showList(p){
+    const open=new Set($$('#list-sources details[open]').map(d=>d.dataset.doneOf));
+    listNow=p;paintList(p);
+    $$('#list-sources details').forEach(d=>{if(open.has(d.dataset.doneOf))d.open=true;});
+  }
+  function clearListError(){const n=$('#list-preview').nextElementSibling;if(n&&n.classList.contains('row-error'))n.remove();}
+  function listCount(){const all=$$('#list-preview [data-cand-pick]'),el=$('#list-add-count');if(el)el.textContent=all.length?all.filter(b=>b.checked).length+' of '+all.length+' ticked':'';}
+  $('#list-on').onchange=e=>run(async()=>{const on=e.target.checked;showList(await api.listSet(on));notice(on?'Your list is on.':'Your list is off. It is left out of the morning and the Knot.');});
+  $('#morning-setup').onclick=e=>run(async()=>{await api.morningSetup();$('#morning-setup-note').hidden=false;},e.currentTarget);
+  // Find tasks only reads the paste and shows what it found. Nothing is kept yet.
+  $('#list-paste-form').onsubmit=e=>{e.preventDefault();run(async()=>{
+    const text=$('#list-paste').value;
+    if(!text.trim())throw new Error('Paste or type a line first.');
+    const rows=await api.listPreview(text);
+    listCands=Array.isArray(rows)?rows:[];clearListError();paintListPreview(listCands,true);listCount();
+  },e.submitter);};
+  // Enter in a row is not "add everything": only the button adds.
+  $('#list-preview').onkeydown=e=>{if(e.key==='Enter'&&e.target.tagName==='INPUT')e.preventDefault();};
+  $('#list-preview').onchange=e=>{
+    listCount();
+    // A changed date is written out again, so what gets ticked is what is shown.
+    const due=e.target.closest('[data-cand-due]');if(!due)return;
+    const full=due.closest('[data-cand]').querySelector('[data-cand-full]');
+    if(full)full.textContent=fullDay(due.value)||'No date.';
+  };
+  // Add to my list: only the ticked rows, with the words and dates as they stand.
+  $('#list-preview').onsubmit=e=>{e.preventDefault();run(async()=>{
+    if(listNow&&listNow.on===false)throw new Error('Switch on Use my list first.');
+    const rows=$$('#list-preview [data-cand]'), picks=[];
+    for(const row of rows){
+      const c=listCands[Number(row.dataset.cand)];
+      if(!c||!row.querySelector('[data-cand-pick]').checked)continue;
+      const label=row.querySelector('[data-cand-label]').value.trim(), due=row.querySelector('[data-cand-due]');
+      if(!label)throw new Error('A ticked line has no words. Type the task or untick it.');
+      if(due.validity&&due.validity.badInput)throw new Error('A ticked line has a half-typed date. Finish it or clear it.');
+      picks.push({key:c.key,label,due:due.value||null});
+    }
+    if(!picks.length)throw new Error('Tick at least one line to add.');
+    showList(await api.listAdd($('#list-source-name').value,picks));
+    const left=rows.length-picks.length;
+    listCands=[];clearListError();paintListPreview([],false);$('#list-paste').value='';
+    notice('Added '+picks.length+' to your list.'+(left?' '+left+' left out.':''));
+  },e.submitter);};
+  // An item's date. Picked from the calendar it saves at once. Typed, it saves
+  // on Enter or on leaving the box, because the box reports a full date after
+  // every key and saving each one would move the task to dates nobody meant.
+  // A half-typed date saves nothing, and a refused one puts the old date back.
+  function moveTask(input){
+    delete input.dataset.typed;
+    if(input.validity&&input.validity.badInput)return;
+    const due=input.value||null, was=input.dataset.was||null;
+    if(due===was)return;
+    input.dataset.was=due||'';
+    run(async()=>{
+      try{showList(await api.listMove(input.dataset.taskDue,due));notice(due?'Date moved.':'Date removed.');}
+      catch(err){input.value=was||'';input.dataset.was=was||'';throw err;}
+    },input);
+  }
+  $('#list-sources').onkeydown=e=>{const d=e.target.closest('[data-task-due]');if(!d)return;if(e.key==='Enter'){e.preventDefault();moveTask(d);}else if(e.key!=='Tab')d.dataset.typed='1';};
+  $('#list-sources').addEventListener('focusout',e=>{const d=e.target.closest('[data-task-due]');if(d&&d.dataset.typed)moveTask(d);});
+  $('#list-sources').onchange=e=>{
+    const d=e.target.closest('[data-task-due]'), s=e.target.closest('[data-source-on]');
+    if(d){if(!d.dataset.typed)moveTask(d);}
+    else if(s)run(async()=>{showList(await api.listSource(s.dataset.sourceOn,s.checked));notice(s.checked?'Source on.':'Source off. Its items are left out.');},s);
+  };
+  $('#list-sources').onclick=e=>{
+    const done=e.target.closest('[data-task-done]'), forget=e.target.closest('[data-task-forget]'), src=e.target.closest('[data-source-forget]');
+    if(done)run(async()=>{showList(await api.listDone(done.dataset.taskDone));notice('Done.');},done);
+    else if(forget)run(async()=>{showList(await api.listForgetTask(forget.dataset.taskForget));notice('Forgotten.');},forget);
+    else if(src)run(async()=>{
+      // Asks once, with the name and the count as the list has them.
+      const id=src.dataset.sourceForget, row=((listNow&&listNow.sources)||[]).find(x=>x.id===id)||{}, n=(row.tasks||[]).length;
+      if(!confirm('Forget "'+(row.label||'this source')+'" and its '+n+(n===1?' item':' items')+'? They are removed from this computer. This cannot be undone. A note Nūs already wrote for you stays: that file is yours.'))return;
+      showList(await api.listForgetSource(id));notice('Source forgotten.');
+    },src);
+  };
   // What Nūs knows: add, forget one, copy the import prompt, import a paste, drop an import.
   $('#memory-add').onsubmit=e=>{e.preventDefault();run(async()=>{const v=$('#memory-value').value.trim();if(!v)return;await renderMemory(await api.memoryAdd($('#memory-key').value,v));$('#memory-value').value='';$('#memory-note').textContent='Saved.';},e.submitter);};
   $('#memory-list').onclick=e=>{const b=e.target.closest('[data-memory-remove]');if(b)run(async()=>{await renderMemory(await api.memoryRemove(b.dataset.memoryRemove));$('#memory-note').textContent='Forgotten.';},b);};
@@ -516,7 +742,7 @@
     openSettings:section=>run(async()=>{await setView('settings');if(section==='voice'){await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const box=$('#own-voice');if(box){box.closest('.card').scrollIntoView({block:'start'});box.focus({preventScroll:true});notice('Fable needs one download first. Turn on the Knot voice switch here.');}}}),
     onError:e=>notice(e.message||String(e),true)});
   // A switch flipped anywhere: the home row and the Settings page both follow.
-  function mirrorSettings(s){homeView.onSettings(s);if(view!=='settings')return;for(const [id,on] of [['open-mic',!!s.openMic],['sounds',s.sounds!==false],['draw-on-screen',s.drawOnScreen!==false],['channel-messages',s.channelMessages!==false],['start-with-windows',s.startWithWindows===true],['hands',s.hands===true],['tasks',s.tasks===true],['knot-island',s.knotIsland===true],['hide-from-capture',s.hideFromCapture!==false],['speak-replies-home',!!s.speakReplies]]){const box=$('#'+id);if(box&&box!==document.activeElement)box.checked=on;}}
+  function mirrorSettings(s){homeView.onSettings(s);if(view!=='settings')return;for(const [id,on] of [['open-mic',!!s.openMic],['sounds',s.sounds!==false],['draw-on-screen',s.drawOnScreen!==false],['channel-messages',s.channelMessages!==false],['start-with-windows',s.startWithWindows===true],['morning-greeting',s.morningGreeting!==false],['greeting-spoken',s.greetingSpoken!==false],['hands',s.hands===true],['tasks',s.tasks===true],['knot-island',s.knotIsland===true],['hide-from-capture',s.hideFromCapture!==false],['speak-replies-home',!!s.speakReplies]]){const box=$('#'+id);if(box&&box!==document.activeElement)box.checked=on;}}
   api.on('home:settings',mirrorSettings);
   api.on('home:update',paintUpdate);
   api.on('home:tasks',p=>homeView.onTask(p));

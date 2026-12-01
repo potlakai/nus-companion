@@ -45,6 +45,11 @@ const { createCaptureClient } = require('./src/guide/capture-client');
 const { dataUrlBytes } = require('./src/guide/capture-model');
 const { grayThumb, ScreenWatcher, FP_W, FP_H, GLANCE_W, GLANCE_H } = require('./src/guide/settle');
 const { createMemory, saidToForget } = require('./src/memory');
+const { createDiary } = require('./src/diary');
+const { createWatches, parseWatchAsk, applies: watchApplies } = require('./src/watches');
+const { parseRoutineAsk } = require('./src/reflex/routine-asks');
+const Routines = require('./src/reflex/routines');
+const { candidate: routineCandidate } = require('./src/reflex/learn');
 const { createChats } = require('./src/recall/chats');
 const { createVault } = require('./src/recall/vault');
 const { createRecall } = require('./src/recall/recall');
@@ -55,7 +60,9 @@ const { readExportZip, importedLine } = require('./src/recall/ingest');
 const { needsScreen, isTask, carriesText, handsTakes, launchClause, rewriteAsk, readsPage, greeting, messageAsk, bareLaunch, fieldFollowUp, endsMidPhrase, trimCutOff } = require('./src/reflex/rules');
 const { buildPageAsk, preparePage } = require('./src/page-read');
 const { screenAsk, vagueAsk, CLARIFY_LINE } = require('./src/guide/screen-ask');
-const { findAsk, locate, growToItem, foundLine } = require('./src/guide/find');
+const { findAsk, actAsk, actLine, actHits, locate, growToItem, foundLine } = require('./src/guide/find');
+const { askFromLedger } = require('./src/ask-speed');
+const { missedLines, buildSheet, readSheet, mergeReread } = require('./src/guide/reread');
 const { rewriteInPlace } = require('./src/rewrite');
 const { parseReminder, createReminders, whenLabel, durationWords, describeList, panelRows: reminderRows } = require('./src/reminders');
 const { tellText, thanksText } = require('./src/feedback');
@@ -69,7 +76,7 @@ const { normRectFromPhys: normRect } = require('./src/guide/verify');
 const { createLedger, activityView } = require('./src/usage-ledger');
 const { createThisWeek } = require('./src/this-week');
 const { createVoice } = require('./src/voice');
-const { createParakeet } = require('./src/voice/parakeet');
+const { createParakeet, pressLoads } = require('./src/voice/parakeet');
 const { createTouchPad } = require('./src/touch-pad');
 // Points to physical pixels and back, on a Mac too (Electron has the calls on Windows only).
 const { createScreenPoints } = require('./src/screen-points');
@@ -694,6 +701,8 @@ async function channelTick() {
   try { free = await win.webContents.executeJavaScript('window.__knotSlotFree ? window.__knotSlotFree() : false'); } catch (_) { free = false; }
   if (free !== true || !channelQuiet()) return;
   if (rtTryQuietMoment()) return;
+  // Nothing to say first: a page a watch names, if it is in front, is read now.
+  watchTick().catch((e) => console.log('[watch] ' + e.message));
   const settings = store.getSettings();
   let item = null;
   try { item = hooks.channel.next(settings.channelMessages !== false && settings.proactive !== false); } catch (_) { item = null; }
@@ -796,15 +805,20 @@ function rtFree() {
 }
 // The person is at the computer: input in the last minute.
 function rtPersonHere() {
-  try { return require('electron').powerMonitor.getSystemIdleTime() < 60; } catch (_) { return true; }
+  // Typing a PIN on the lock screen is input too, so "here" also means the
+  // screen is not locked: nothing greets or starts behind a lock screen.
+  try { const pm = require('electron').powerMonitor; return pm.getSystemIdleTime() < 60 && pm.getSystemIdleState(60) !== 'locked'; } catch (_) { return true; }
 }
 function rtShow(hook, kicker, text, actions, extra) {
   const R = getRetention();
   if (!R.canPop(hook) || !rtFree()) return false;
   R.popped(hook);
   rtShowing = Object.assign({ hook, timer: setTimeout(() => rtEnd('ignored'), RT_IGNORE_MS) }, extra || {});
-  send('guide:bubble', { text, anchor: 'knot', task: 'ask', kicker, actions, sessionId: null });
-  noteHook('shown', hook);
+  // speak: the line is also said, in the Knot's own voice (the greeting).
+  send('guide:bubble', { text, anchor: 'knot', task: 'ask', kicker, actions, sessionId: null, speak: extra && extra.speak ? extra.speak : undefined });
+  // statsHook: the name the stats server already knows (the morning greeting
+  // counts as the morning line until the server learns a name of its own).
+  noteHook('shown', (extra && extra.statsHook) || hook);
   return true;
 }
 // How the bubble ended: used, dismissed (seen, said no) or ignored (timed out).
@@ -822,6 +836,8 @@ function rtEnd(how) {
 function rtAfterWin() {
   if (hooks.autostart && getRetention().autostartDue(hooks.autostart.enabled())) rtAutostartPending = true;
   if (rtAutostartPending || rtMilestonePending) setTimeout(rtTryAfterWin, 6000);
+  // Neither is waiting: the one morning question may take the moment.
+  else setTimeout(() => { try { rtTryMorningAsk(); } catch (_) { /* a question, never a failure */ } }, 6000);
 }
 // What waits for the answer to be out of the way: the start-with-Windows offer,
 // then a milestone ("That is 50 things I have done for you").
@@ -881,12 +897,20 @@ function rtTryDictationNews() {
   return shown;
 }
 function rtTryQuietMoment() {
+  // The greeting is the first thing of the day. A routine the person asked to
+  // start by itself still starts with "speak first" switched off, so it is
+  // tried before that switch is read.
+  if (rtTryGreeting()) return true;
   if (store.getSettings().proactive === false || !rtPersonHere()) return false;
   const R = getRetention();
   const report = R.knotReport();
   if (report && rtShow('knot_report', 'your week', report.text, report.actions)) { R.knotReportShown(report.week); return true; }
   if (rtTryDictationNews()) return true;
-  const wb = R.winback({ projects: rtProjects() });
+  // An install that had Nus before this update is offered the morning set-up once.
+  if (rtTryMorningNews()) return true;
+  if (rtTryRoutineOffer()) return true;
+  // Greeted today already: a win-back line on top of it would be a second nudge.
+  const wb = greetedToday() ? null : R.winback({ projects: rtProjects() });
   if (wb && rtShow(wb.hook, wb.step === 'd30' ? 'from the Knot' : 'still here', wb.text, wb.actions, wb.projectId ? { projectId: wb.projectId } : null)) { R.winbackShown(wb.step); return true; }
   if (rtTryMorning()) return true;
   if (rtTryContact()) return true;
@@ -968,11 +992,16 @@ function rtOfferCheckin(answer) {
 }
 function retentionAction(id) {
   const R = getRetention();
+  // The morning set-up's buttons and the list's buttons have their own handlers.
+  if (/^rt-ms-/.test(id)) { setupAction(id); return; }
+  if (/^rt-ls-/.test(id)) { listAction(id); return; }
   if (id === 'rt-autostart-yes') {
     rtEnd('used'); guideDismiss('retention');
     R.autostartAnswer('yes'); noteHook('used', 'autostart_offer'); noteStep('autostart_on');
     try { hooks.autostart.set(true); } catch (_) { /* the switch in Settings still works */ }
     flash('Done. I will be here when your PC starts. Settings can turn this off.', 5000);
+    // Here at every start now: the natural moment to ask what to have ready.
+    setTimeout(() => { try { rtTryMorningAsk(); } catch (_) { /* a question, never a failure */ } }, 6500);
   } else if (id === 'rt-autostart-later') {
     rtEnd('dismissed'); guideDismiss('retention');
     R.autostartAnswer('later'); noteStep('autostart_off');
@@ -1005,13 +1034,973 @@ function retentionAction(id) {
   } else if (id === 'rt-contact-no') {
     rtEnd('dismissed'); guideDismiss('retention');
     contactDecline();
+  } else if (id === 'rt-routine-run') {
+    // "Run it" on the morning greeting: the person pressed it, so it counts.
+    const s = rtEnd('used'); guideDismiss('retention');
+    noteHook('used', 'morning_line');
+    if (s && s.routine) runRoutineNow(s.routine, { counts: true, thenWatch: true }).catch(() => {});
+  } else if (id === 'rt-routine-stop') {
+    rtEnd('dismissed'); guideDismiss('retention');
+    clearTimeout(rtRoutineTimer); rtRoutineTimer = null; rtRoutineRun++; rtRoutineLiveUntil = 0;
+    flash('OK, not today.', 2500);
+  } else if (id === 'rt-pickup') {
+    const s = rtEnd('used'); guideDismiss('retention');
+    noteHook('used', 'morning_line');
+    if (s && s.leftOff) pickUp(s.leftOff).catch(() => {});
+  } else if (id === 'rt-routine-auto' || id === 'rt-routine-askfirst') {
+    // A routine Nus noticed, accepted: it becomes the morning routine. "Yes,
+    // every morning" lets it start by itself; "Ask me first" keeps the button.
+    const s = rtEnd('used'); guideDismiss('retention');
+    if (!s || !s.candidate) return;
+    const auto = id === 'rt-routine-auto';
+    let saved = null;
+    // A morning the person set up is added to, never replaced by what Nus noticed.
+    try {
+      const have = Routines.find(routinesFile(), 'morning');
+      if (have) saved = Routines.addSteps(routinesFile(), have.savedAt, s.candidate.steps) ? Routines.update(routinesFile(), have.savedAt, { when: 'morning', auto }) : null;
+      else saved = Routines.save(routinesFile(), s.candidate.steps, Date.now(), { name: 'morning', when: 'morning', auto, learned: !s.candidate.told, minSteps: 1 });
+    } catch (e) { console.log('[routine] save failed: ' + e.message); }
+    if (saved) R.routineSet();
+    flash(saved ? (auto ? 'Done. From your next morning I will open ' + Routines.stepNames(saved.steps) + ' each morning. The dashboard can turn it off.' : 'Saved. From your next morning I will offer it.') : 'That did not save.', 5000);
+  } else if (id === 'rt-routine-no') {
+    const s = rtEnd('dismissed'); guideDismiss('retention');
+    if (s && s.candidate) { try { Routines.decline(routinesFile(), s.candidate.signature); } catch (_) { /* asked again another day at worst */ } }
+    flash('OK. I will not ask about that again.', 3000);
+  } else if (id === 'rt-watch-help') {
+    rtEnd('used'); guideDismiss('retention');
+    const finds = lastWatchFinds; lastWatchFinds = null;
+    if (finds) answerPlain('Help me with what my watches found', 'typed', Date.now(), { prompt: getWatches().helpPrompt(finds), maxTokens: 350, feature: 'recall', note: 'watch finds', style: 'recall' }).catch((e) => console.log('[watch] ' + e.message));
+  } else if (id === 'rt-watch-remind') {
+    rtEnd('used'); guideDismiss('retention');
+    const finds = lastWatchFinds; lastWatchFinds = null;
+    const first = finds && finds[0] && finds[0].hits[0];
+    if (!first) return;
+    const item = getReminders().add({ kind: 'reminder', at: Date.now() + 60 * 60000, what: 'Look at: ' + String(first.text).slice(0, 90) });
+    if (item) flash('Set. I will remind you ' + whenLabel(item.at) + '.', 4000);
   } else if (id === 'rt-ok') {
     const s = rtEnd('used'); guideDismiss('retention');
-    if (s) noteHook('used', s.hook);
+    // "OK" on a greeting is not use: the stats count a hook used as an engaged
+    // day, and a greeting must not win its own test by asking for a tap. Only
+    // "Pick it up" and "Run it", which do something, are sent as used.
+    if (s && !s.statsHook) noteHook('used', s.hook);
   } else {
     const s = rtEnd('dismissed'); guideDismiss('retention');
     if (s && s.hook === 'checkin') R.checkinAnswered('no');
+    // "Not now" to the one morning question is an answer: it is not asked again.
+    if (s && s.hook === 'morning_ask' && !s.candidate) { morningAsk = null; R.morningAskAnswered('not now'); }
   }
+}
+
+// -------- the diary, the morning greeting, routines and watches (2026-11-27) --------
+// What makes the Knot a helper that knows the person's day. Each piece decides
+// in a pure module and is shown here:
+//   src/diary.js                 what they asked and what the Knot did, on this computer only
+//   src/retention.js greeting    the first quiet moment of the day: their routine, where they left off
+//   src/reflex/routine-asks.js   "remember how I did that", "do my morning routine", by code
+//   src/reflex/learn.js          the same things opened on three days: offered once as a routine
+//   src/watches.js               "tell me when anything mentions OA": words looked for on a page they have open
+// Nothing here is sent anywhere, and nothing here runs for someone who did not
+// ask: a routine starts by itself only after "every morning" in their own
+// words or a press of "Yes, every morning", and then it only opens things.
+let diary = null, watches = null;
+let rtRoutineTimer = null;
+let rtRoutineRun = 0;            // "Not today" moves this on, so a start already waiting does nothing
+let rtRoutineLiveUntil = 0;      // a routine that started by itself is counting down or running until then
+let greetTimer = null;
+let lastWatchFinds = null;
+let lastDiaryAsk = { text: '', at: 0 };
+let watchTickAt = 0;
+const ROUTINE_AUTO_DELAY_MS = 5000;     // "Not today" has this long to stop it
+const WATCH_TICK_MS = 3 * 60000;        // how often the window in front is matched against the watches
+const WATCH_RECHECK_MS = 10 * 60000;    // one watch reads its page at most this often
+function routinesFile() { return path.join(app.getPath('userData'), 'reflex-routines.json'); }
+function diaryOn() { return store.getSettings().diary !== false; }
+function getDiary() {
+  if (!diary) diary = createDiary({ file: path.join(app.getPath('userData'), 'companion', 'diary.jsonl'), enabled: diaryOn, log: (m) => console.log('[diary]', m) });
+  return diary;
+}
+function getWatches() {
+  if (!watches) watches = createWatches({ file: path.join(app.getPath('userData'), 'companion', 'watches.json'), log: (m) => console.log('[watch]', m) });
+  return watches;
+}
+// "Book1 - Excel" -> "Excel": the app in the words its own title bar uses.
+function appWords(fg) {
+  if (!fg) return '';
+  const parts = String(fg.title || '').split(/\s+[-–—|]\s+/).map((s) => s.trim()).filter(Boolean);
+  const last = parts.length > 1 ? parts[parts.length - 1] : '';
+  if (last && last.length <= 40) return last;
+  const p = String(fg.process || '').replace(/\.exe$/i, '');
+  return p ? p.charAt(0).toUpperCase() + p.slice(1).toLowerCase() : '';
+}
+// The steady end of a window title: the last two parts of "Inbox (3) - me -
+// Gmail - Google Chrome" (the site and the browser), the last part of "Book1 -
+// Excel", or all of a title with no parts. Cut from the title itself, so it is
+// still found inside tomorrow's title.
+function titleTail(title) {
+  const t = String(title || '').trim();
+  const seps = Array.from(t.matchAll(/\s+[-–—|]\s+/g));
+  // One part and a browser ("Grades - Google Chrome") is kept whole: cut to the
+  // browser's name it would match every page in that browser.
+  if (seps.length < 2) return t;
+  const s = seps[seps.length - 2];
+  return t.slice(s.index + s[0].length);
+}
+// An ask, as it is routed: kept once, with the app that was in front.
+function diaryAsk(text) {
+  if (!diaryOn()) return;
+  const t = String(text || '').trim();
+  if (!t || (t === lastDiaryAsk.text && Date.now() - lastDiaryAsk.at < 3000)) return;
+  const mine = lastDiaryAsk = { text: t, at: Date.now(), typed: false };
+  let done = false;
+  const keep = (fg) => { if (done) return; done = true; try { getDiary().note({ kind: 'ask', text: t, app: appWords(fg), typed: mine.typed }); } catch (_) { /* the diary never breaks an ask */ } };
+  try { Promise.resolve(getGuide().foreground()).then(keep, () => keep(null)); } catch (_) { keep(null); }
+  setTimeout(() => keep(null), 1500);
+}
+// Nus typed for the ask that was just made: the diary keeps none of its words
+// (the ask may not be written yet, so the flag rides along with it too).
+// withinMs: how far back the ask can be. A quick command types at once; Hands
+// may type minutes into a task (the host passes thirty minutes for it).
+function diaryTyped(withinMs) {
+  try { if (lastDiaryAsk) lastDiaryAsk.typed = true; getDiary().typedFor({ withinMs: withinMs || 60000 }); } catch (_) { /* no diary */ }
+}
+function greetedToday() {
+  try { const d = new Date(); const day = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); return getRetention().state().greetDay === day; } catch (_) { return false; }
+}
+// Run a routine now. counts: the person started it (by voice or a button), so
+// it is an ask and a win. Started by itself it is neither: nobody did anything,
+// and counting it would pad the engaged numbers.
+async function runRoutineNow(routine, opts = {}) {
+  const steps = opts.only ? opts.only(routine) : ((routine && routine.steps) || []);
+  let results = [];
+  try { results = await runSteps(steps, { auto: !opts.counts, shouldStop: opts.shouldStop }); } catch (e) { console.log('[routine] ' + e.message); }
+  const ran = results.filter((r) => r.ok).length;
+  routeLog('routine "' + routine.name + '": ran ' + ran + ' of ' + steps.length + (opts.counts ? '' : ' (started by itself)')
+    + results.filter((r) => !r.ok).map((r) => ', failed ' + r.step.intent + (r.why ? ' (' + r.why + ')' : '')).join(''));
+  try { getDiary().note({ kind: 'routine', name: routine.name }); } catch (_) { /* no diary */ }
+  if (opts.counts && ran) { noteAsk(opts.mode || 'text', 'reflex'); noteWin('reflex'); }
+  // A site the routine opened may be one a watch looks at: read it once it has drawn.
+  if (opts.thenWatch && ran && getWatches().count) setTimeout(() => { checkWatches('routine').catch(() => {}); }, 9000);
+  return { ran, skipped: steps.length - ran, results };
+}
+// The steps of a routine, one after another. Opening things goes through the
+// reflex layer, as a spoken command would. Two kinds are run here and nowhere
+// else (src/reflex/routines.js HOST_STEPS):
+//   write_fresh  a line the person reviewed, written into a fresh Notepad
+//                document this run opened (writeFresh below)
+//   show_list    their list for today, in that same document or in a bubble
+// Writing steps that follow one another go into ONE document. -> [{ step, ok, why }]
+function writesToNote(s) { return !!s && (s.intent === 'write_fresh' || (s.intent === 'show_list' && s.where === 'notepad')); }
+async function runSteps(steps, opts = {}) {
+  const out = [];
+  const list = (steps || []).filter(Boolean);
+  for (let i = 0; i < list.length;) {
+    // "Not today" or "stop" after the run has begun: nothing more is started.
+    if (opts.shouldStop && opts.shouldStop()) break;
+    const s = list[i];
+    if (writesToNote(s)) {
+      const group = [];
+      let text = '';
+      while (i < list.length && writesToNote(list[i])) {
+        const g = list[i++];
+        group.push(g);
+        const piece = g.intent === 'write_fresh' ? String(g.text || '') : listText(opts.auto);
+        if (piece) text += (text && !text.endsWith('\n') ? '\n' : '') + piece;
+      }
+      let r = { ok: true, why: '' };
+      if (text.trim()) {
+        r = await writeFresh(text.endsWith('\n') ? text : text + '\n');
+        // The note could not be written where it was meant to go: the words
+        // are shown by the Knot, never typed into some other window.
+        if (!r.ok) send('guide:bubble', { text, anchor: 'knot', task: 'ask', style: 'recall', kicker: 'your morning', actions: [{ id: 'dismiss', label: 'OK' }], sessionId: null });
+      }
+      for (const g of group) out.push({ step: g, ok: r.ok, why: r.why || '' });
+      continue;
+    }
+    if (s.intent === 'show_list') { showListCard(!opts.auto); out.push({ step: s, ok: true, why: '' }); i++; continue; }
+    // "Open Notepad" just before a writing step: the writer opens its own
+    // fresh document, so the two are one act and Notepad is not opened twice.
+    if (s.intent === 'open_app' && /notepad/i.test(String(s.appName || '')) && writesToNote(list[i + 1])) { out.push({ step: s, ok: true, why: '', merged: true }); i++; continue; }
+    let r = { ran: 0 };
+    try { r = await getReflex().runRoutine({ name: 'steps', steps: [s] }, {}); } catch (e) { console.log('[routine] ' + e.message); }
+    out.push({ step: s, ok: r.ran > 0, why: r.ran ? '' : 'did not open' });
+    i++;
+  }
+  // A merged "Open Notepad" worked only if the writing after it did.
+  for (let k = 0; k < out.length; k++) if (out[k].merged && out[k + 1]) out[k].ok = out[k + 1].ok;
+  return out;
+}
+// A fresh Notepad document, opened by this run, and the words typed into it.
+// The rules are the first-run hello's (src/hello.js): only that window, only
+// while it is in front, only into a document that reads as empty, and it stops
+// at once if the person touches the keyboard or the mouse. The words are never
+// logged. -> { ok, why }
+async function writeFresh(text) {
+  if (process.platform !== 'win32') return { ok: false, why: 'not on Windows' };
+  try { await getHands().request('ping', {}, 8000); } catch (e) { return { ok: false, why: 'the typing helper is not ready' }; }
+  const { spawn } = require('child_process');
+  const winBuild = Number(String(require('os').release()).split('.')[2]) || 0;
+  let result = { outcome: 'skipped', why: '', typed: 0 };
+  try {
+    result = await Hello.run({
+      text, charMs: 12, linePauseMs: 60,
+      launch: () => { const c = spawn('notepad.exe', [], { detached: true, stdio: 'ignore', windowsHide: false }); c.on('error', (e) => routeLog('write: notepad: ' + e.message)); c.unref(); },
+      front: () => (probeReady() ? probe.request('fg', {}, 1500) : Promise.resolve(null)),
+      slow: (args) => getHands().request('keys.slow', args, 3000 + String(args.text || '').length * (Hello.CHAR_MS + 40)),
+      nudge: () => getHands().request('win.activate', { name: 'Notepad' }, 2500),
+      press: (keys, hwnd) => getHands().request('keys.press', { keys: keys === 'ctrl+n' ? [0x11, 0x4E] : [], hwnd, selfPid: process.pid }, 2000),
+      aborted: () => false,
+      win11: winBuild >= 22000,
+    });
+  } catch (e) { result = { outcome: 'skipped', why: e.message, typed: 0 }; }
+  routeLog('write: ' + result.outcome + (result.why ? ' (' + result.why + ')' : '') + ', ' + result.typed + ' characters');
+  return { ok: result.outcome === 'finished', why: result.why || '' };
+}
+
+// -------- the person's list (src/todo.js, src/rundown.js, src/list-asks.js) --------
+// Things they confirmed, each with where it came from. A correction ("that
+// moved to Friday") changes the one record every surface reads, so the bubble,
+// the dashboard and tomorrow's note all show the same date. No model is asked:
+// the list works with no allowance left.
+let todo = null;
+let listPending = null;     // { kind: 'add' | 'move' | 'done', ... } waiting for a button
+function getTodo() {
+  if (!todo) { const { createTodo } = require('./src/todo'); todo = createTodo({ file: path.join(app.getPath('userData'), 'companion', 'todo.json'), log: (m) => console.log('[list]', m) }); }
+  return todo;
+}
+function todayKey() { return require('./src/retention').localDay(Date.now()); }
+function longDay(day) {
+  const [y, m, d] = String(day).split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+}
+function listRows() {
+  const { rundown } = require('./src/rundown');
+  const today = todayKey();
+  let tasks = [], reminderList = [], leftOff = null;
+  try { tasks = getTodo().list(today); } catch (e) { console.log('[list] ' + e.message); }
+  try { reminderList = getReminders().list(); } catch (_) { reminderList = []; }
+  try { leftOff = diaryOn() ? getDiary().leftOff({ includeToday: true }) : null; } catch (_) { leftOff = null; }
+  return rundown({ today, now: Date.now(), tasks, reminders: reminderList, goal: null, leftOff });
+}
+const LIST_EMPTY = 'Your list is empty. Say "add send the report by Friday to my list", or "remind me at 4 to call the dentist".';
+// The list as the lines typed into a note. Started by itself with nothing on
+// it, nothing is written: an empty list is not worth a document.
+function listText(auto) {
+  let rows = [];
+  try { rows = listRows(); } catch (e) { console.log('[list] ' + e.message); }
+  if (!rows.length) return auto ? '' : LIST_EMPTY;
+  return require('./src/rundown').renderText(rows, { today: todayKey() });
+}
+function showListCard(asked) {
+  let rows = [];
+  try { rows = listRows(); } catch (e) { console.log('[list] ' + e.message); }
+  if (!rows.length && !asked) return;
+  const lines = rows.length ? require('./src/rundown').renderCard(rows) : '';
+  const body = Array.isArray(lines) ? lines.join('\n') : String(lines || '');
+  send('guide:bubble', { text: rows.length ? 'Your list is ready.\n' + body : LIST_EMPTY, anchor: 'knot', task: 'ask', style: 'recall', kicker: 'your list', actions: [{ id: 'dismiss', label: 'OK' }], sessionId: null });
+}
+// The source every spoken or typed item belongs to, made once.
+function myListSource() {
+  const T = getTodo();
+  const have = (T.inspect().sources || []).find((s) => s.label === 'My list');
+  return have ? have.id : T.addSource('My list', { kind: 'spoken' });
+}
+// The words about the list (src/list-asks.js). True when they were.
+async function listFromWords(text, source, heardAt) {
+  const a = require('./src/list-asks').parseListAsk(text);
+  if (!a) return false;
+  const T = getTodo();
+  if (a.kind === 'show') { routeLog('-> list show'); noteAsk(askModeFor(source), 'recall'); noteWin('recall'); showListCard(true); restoreKnotState(); return true; }
+  if (a.kind === 'add') {
+    const { extractLines } = require('./src/todo-lines');
+    const c = (extractLines(a.what, { today: todayKey() }) || [])[0];
+    if (!c) { sayShort('I will not keep that on your list.', source, heardAt, 'list'); return true; }
+    routeLog('-> list add' + (c.due ? ', dated' : ''));
+    if (!c.due) {
+      try { T.confirmTask(myListSource(), c.key, c.label, null, { again: true }); } catch (e) { sayShort('That did not save: ' + e.message + '.', source, heardAt, 'list'); return true; }
+      sayShort('Added to your list: ' + c.label + '.', source, heardAt, 'list');
+      return true;
+    }
+    // A date is where mistakes happen: it is said back in full before it is kept.
+    listPending = { kind: 'add', candidate: c, at: Date.now() };
+    noteAsk(askModeFor(source), 'recall');
+    send('guide:bubble', { text: 'Add "' + c.label + '" for ' + longDay(c.due) + '?', anchor: 'knot', task: 'ask', kicker: 'your list', actions: [{ id: 'rt-ls-yes', label: 'Add', primary: true }, { id: 'rt-ls-nodate', label: 'Add with no date' }, { id: 'rt-ls-no', label: 'Skip' }], sessionId: null });
+    restoreKnotState();
+    return true;
+  }
+  // "Done" and "move" are only meant for the list when the words name something on it.
+  let hits = [];
+  try { hits = T.find(a.words) || []; } catch (_) { hits = []; }
+  // "From my list" leaves no doubt what is meant, so a miss is said; "I
+  // finished the essay" with no essay on the list routes on as before.
+  if (!hits.length) { if (a.kind !== 'forget' || a.sure === false) return false; sayShort('I do not see that on your list.', source, heardAt, 'list'); return true; }
+  if (a.kind === 'forget') {
+    routeLog('-> list forget (' + hits.length + ' match)');
+    if (hits.length === 1) { try { T.forgetTask(hits[0].id); } catch (e) { console.log('[list] ' + e.message); } sayShort('Removed: ' + hits[0].label + '.', source, heardAt, 'list'); return true; }
+    listPending = { kind: 'forget', hits: hits.slice(0, 3), at: Date.now() };
+    noteAsk(askModeFor(source), 'recall');
+    send('guide:bubble', { text: 'Which one should I remove?', anchor: 'knot', task: 'ask', kicker: 'your list', actions: hits.slice(0, 3).map((h, i) => ({ id: 'rt-ls-pick:' + i, label: String(h.label).slice(0, 28) })), sessionId: null });
+    restoreKnotState();
+    return true;
+  }
+  if (a.kind === 'done') {
+    routeLog('-> list done (' + hits.length + ' match)');
+    // Only the list's own verbs mark at once ("mark the lab done", "cross off
+    // the lab"). "I finished the lab" is a guess that they mean the list, and
+    // a done task cannot be reopened, so it asks first (review 2026-12-01:
+    // "Did it send?" marked "send the report" done).
+    if (hits.length === 1 && a.sure === true) { try { T.markDone(hits[0].id); } catch (e) { console.log('[list] ' + e.message); } sayShort('Done: ' + hits[0].label + '.', source, heardAt, 'list'); return true; }
+    if (hits.length === 1) {
+      listPending = { kind: 'done', hits: [hits[0]], at: Date.now() };
+      noteAsk(askModeFor(source), 'recall');
+      send('guide:bubble', { text: 'Mark "' + hits[0].label + '" done on your list?', anchor: 'knot', task: 'ask', kicker: 'your list', actions: [{ id: 'rt-ls-pick:0', label: 'Mark done', primary: true }, { id: 'rt-ls-no', label: 'No' }], sessionId: null });
+      restoreKnotState();
+      return true;
+    }
+    listPending = { kind: 'done', hits: hits.slice(0, 3), at: Date.now() };
+    noteAsk(askModeFor(source), 'recall');
+    send('guide:bubble', { text: 'Which one is done?', anchor: 'knot', task: 'ask', kicker: 'your list', actions: hits.slice(0, 3).map((h, i) => ({ id: 'rt-ls-pick:' + i, label: String(h.label).slice(0, 28) })), sessionId: null });
+    restoreKnotState();
+    return true;
+  }
+  const { extractLines } = require('./src/todo-lines');
+  const c = (extractLines('x ' + a.dateWords, { today: todayKey() }) || [])[0];
+  if (!c || !c.due) return false;
+  routeLog('-> list move (' + hits.length + ' match)');
+  if (hits.length > 1) {
+    listPending = { kind: 'move', hits: hits.slice(0, 3), due: c.due, at: Date.now() };
+    noteAsk(askModeFor(source), 'recall');
+    send('guide:bubble', { text: 'Which one moves to ' + longDay(c.due) + '?', anchor: 'knot', task: 'ask', kicker: 'your list', actions: hits.slice(0, 3).map((h, i) => ({ id: 'rt-ls-pick:' + i, label: String(h.label).slice(0, 28) })), sessionId: null });
+    restoreKnotState();
+    return true;
+  }
+  listPending = { kind: 'move', hits: [hits[0]], due: c.due, at: Date.now() };
+  noteAsk(askModeFor(source), 'recall');
+  send('guide:bubble', { text: 'Move "' + hits[0].label + '" to ' + longDay(c.due) + '?', anchor: 'knot', task: 'ask', kicker: 'your list', actions: [{ id: 'rt-ls-pick:0', label: 'Move it', primary: true }, { id: 'rt-ls-no', label: 'Cancel' }], sessionId: null });
+  restoreKnotState();
+  return true;
+}
+// A button on one of the list's questions.
+function listAction(id) {
+  const p = listPending;
+  listPending = null;
+  guideDismiss('list');
+  if (!p || Date.now() - p.at > 5 * 60000 || id === 'rt-ls-no') return;
+  const T = getTodo();
+  try {
+    if (p.kind === 'add') {
+      T.confirmTask(myListSource(), p.candidate.key, p.candidate.label, id === 'rt-ls-nodate' ? null : p.candidate.due, { again: true });
+      flash('Added: ' + p.candidate.label + (id === 'rt-ls-nodate' ? '.' : ', ' + longDay(p.candidate.due) + '.'), 4000);
+      noteWin('recall');
+      return;
+    }
+    const m = /^rt-ls-pick:(\d)$/.exec(id);
+    const hit = m ? p.hits[Number(m[1])] : null;
+    if (!hit) return;
+    if (p.kind === 'done') { T.markDone(hit.id); flash('Done: ' + hit.label + '.', 3500); }
+    else if (p.kind === 'forget') { T.forgetTask(hit.id); flash('Removed: ' + hit.label + '.', 3500); }
+    else { T.correctDate(hit.id, p.due); flash('Moved: ' + hit.label + ', now ' + longDay(p.due) + '.', 4500); }
+    noteWin('recall');
+  } catch (e) { flash('That did not save: ' + e.message + '.', 4000); }
+}
+// The greeting: the person's morning routine, a reminder due today, where they
+// left off. Once a day; nothing at all when there is nothing of theirs to say.
+function rtTryGreeting() {
+  if (!rtPersonHere()) return false;
+  const s = store.getSettings();
+  const greetOn = s.morningGreeting !== false && s.proactive !== false;
+  const R = getRetention();
+  let routine = null;
+  try { routine = Routines.morning(routinesFile()); } catch (_) { routine = null; }
+  // Started by itself only when it has something safe to start. When that is
+  // (the start of the person's day, whatever the clock says) is decided in
+  // src/retention.js: the first time they are back after six hours away.
+  const autoSteps = routine ? Routines.autoSteps(routine) : [];
+  if (routine && routine.auto && !autoSteps.length) routine = Object.assign({}, routine, { auto: false });
+  if (!greetOn && !(routine && routine.auto)) return false;
+  let leftOff = null, reminderList = [];
+  if (greetOn) {
+    try { leftOff = diaryOn() ? getDiary().leftOff({ includeToday: true }) : null; } catch (_) { leftOff = null; }
+    try { reminderList = getReminders().list(); } catch (_) { reminderList = []; }
+  }
+  let firstName = '';
+  try { const prof = getMemory().profile() || {}; firstName = String(prof['name.first'] || prof['name.full'] || ''); } catch (_) { firstName = ''; }
+  const g = R.greeting({ reminders: reminderList, projects: greetOn ? rtProjects() : [], leftOff, routine: greetOn || (routine && routine.auto) ? routine : null,
+    routineWords: routine ? Routines.stepNames(routine.auto ? autoSteps : routine.steps) : '', name: firstName });
+  if (!g) return false;
+  // Five seconds for "Not today". Right after sign-in the list of apps may
+  // still be loading, so the start waits for it (up to 20 s) and never skips
+  // an app it simply has not heard of yet.
+  const start = () => {
+    const run = ++rtRoutineRun;
+    rtRoutineLiveUntil = Date.now() + 120000;
+    rtRoutineTimer = setTimeout(async () => {
+      rtRoutineTimer = null;
+      if (autoSteps.some((s) => s.intent === 'open_app')) await reflexAppsReady(20000);
+      if (run !== rtRoutineRun) return;
+      // The greeting has done its job: what the routine shows next (their list)
+      // must not be closed by the greeting's own timer.
+      if (rtShowing && rtShowing.hook === 'morning_routine') { rtEnd('used'); guideDismiss('retention'); }
+      runRoutineNow(g.routine, { only: Routines.autoSteps, thenWatch: true, shouldStop: () => run !== rtRoutineRun }).catch(() => {}).then(() => { if (run === rtRoutineRun) rtRoutineLiveUntil = 0; });
+    }, ROUTINE_AUTO_DELAY_MS);
+  };
+  if (!greetOn) {
+    // Greetings are off, the routine is theirs: one small line, then it starts.
+    // Greetings off still means the promised five seconds and a way to say no:
+    // the same bubble, shown and never spoken.
+    if (g.kind !== 'routine_auto') return false;
+    if (!rtShow(g.hook, 'your morning', g.text, g.actions, { statsHook: 'morning_line', routine: g.routine || null })) return false;
+    R.greetingShown(); start();
+    return true;
+  }
+  const p = g.kind === 'project' ? rtProjects().find((x) => x.name === g.project) : null;
+  const kicker = g.kind === 'left_off' ? 'pick up' : g.kind === 'project' ? 'pick up' : g.kind === 'reminder' ? 'today' : 'your morning';
+  // A routine greeting is said out loud unless the person switched that off
+  // (Settings). A "where you left off" greeting quotes their last ask, so it
+  // is only ever shown: a laptop opened in a lecture must not read it to the room.
+  const shown = rtShow(g.hook, kicker, g.text, g.actions, { statsHook: 'morning_line', routine: g.routine || null, leftOff: g.leftOff || null, projectId: p ? p.id : null, speak: s.greetingSpoken !== false && /^routine_/.test(g.kind) ? (g.say || g.text) : '' });
+  if (!shown) return false;
+  R.greetingShown();
+  if (g.kind === 'routine_auto') start();
+  return true;
+}
+// The list of apps the Knot can open, loaded a few seconds after the window helper is up.
+async function reflexAppsReady(ms) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    try { if ((getReflex().apps || []).length) return true; } catch (_) { /* not up yet */ }
+    await sleep(500);
+  }
+  return false;
+}
+// The greeting belongs to the moment the person is back: the app starting at
+// sign-in, the laptop waking, the screen being unlocked (asked for after the
+// first days of use, 2026-11-30). It comes
+// a few seconds in, once the Knot and its voice are up, or after the wait the
+// person chose in Settings. Whether there is anything to say, and whether this
+// is the start of their day at all, is still decided in rtTryGreeting. The
+// five-minute quiet tick stays as the fallback.
+const GREET_SETTLE_MS = 4000;
+function greetSoon(why) {
+  const s = store.getSettings();
+  const wait = [120, 180].includes(Number(s.greetingDelay)) ? Number(s.greetingDelay) * 1000 : 0;
+  clearTimeout(greetTimer);
+  let tries = 0;
+  try { if (s.greetingSpoken !== false) { const v = getVoice(); if (v.status().installed) v.warm(); } } catch (_) { /* shown, not spoken */ }
+  const attempt = () => {
+    greetTimer = null;
+    let shown = false;
+    try { shown = rtTryGreeting(); } catch (e) { console.log('[greet] ' + e.message); }
+    if (shown) { routeLog('greeting: shown ' + Math.round((wait + GREET_SETTLE_MS) / 1000 + tries * 10) + ' s after ' + why); return; }
+    // The Knot may still be busy coming up: a few more looks, ten seconds apart.
+    if (++tries < 6) greetTimer = setTimeout(attempt, 10000);
+  };
+  greetTimer = setTimeout(attempt, wait + GREET_SETTLE_MS);
+}
+// A catalog app by the name on its title bar, as a step the reflex layer can run.
+function appStepFor(name) {
+  const want = String(name || '').toLowerCase().trim();
+  if (!want) return null;
+  const apps = getReflex().apps || [];
+  const a = apps.find((x) => x.name.toLowerCase() === want) || apps.find((x) => x.name.toLowerCase().includes(want) || want.includes(x.name.toLowerCase()));
+  return a ? { intent: 'open_app', appKey: a.key, appName: a.name, label: a.name } : null;
+}
+// "Pick it up": the app they were in comes back, and their last asks are shown.
+async function pickUp(l) {
+  const step = l.launch || appStepFor(l.app);
+  if (step) { try { await getReflex().runRoutine({ name: 'pick up', steps: [step] }, {}); } catch (e) { console.log('[pickup] ' + e.message); } }
+  const asks = (l.asks || []).slice(-3);
+  const text = (asks.length ? 'Last time you asked:\n' + asks.map((a) => '· ' + a).join('\n') : l.line) + '\nHold the talk key and carry on.';
+  send('guide:bubble', { text, anchor: 'knot', task: 'ask', style: 'recall', kicker: 'where you left off', actions: [{ id: 'dismiss', label: 'OK' }], sessionId: null });
+  noteAsk('text', 'recall'); noteWin('recall');
+}
+// The same things opened at the start of three days: offered once as a routine.
+function rtTryRoutineOffer() {
+  if (store.getSettings().proactive === false || !diaryOn()) return false;
+  const R = getRetention();
+  if (!R.routineOfferDue() || !rtFree()) return false;
+  let c = null;
+  try { c = routineCandidate(getDiary().list({ sinceMs: Date.now() - 11 * 86400000, limit: 1500 }), { now: Date.now(), known: Routines.load(routinesFile()), declined: Routines.declined(routinesFile()) }); } catch (e) { console.log('[routine] learn failed: ' + e.message); }
+  if (!c) return false;
+  const shown = rtShow('routine_offer', 'routine', 'You have opened ' + Routines.stepNames(c.steps, 4) + ' at the start of ' + c.days + ' days. Want me to do that for you each morning?',
+    [{ id: 'rt-routine-auto', label: 'Yes, every morning', primary: true }, { id: 'rt-routine-askfirst', label: 'Ask me first' }, { id: 'rt-routine-no', label: 'No' }], { candidate: c });
+  if (shown) R.routineOffered();
+  return shown;
+}
+// Setting up the morning (src/reflex/morning-plan.js; storyboard 2026-11-30,
+// after the first real try). The person describes their morning in their own
+// words. It comes back as numbered steps BEFORE anything runs: every part of
+// what they said is a step, a question, or marked as something the Knot cannot
+// do yet. They can fix one step, try it once, save it, and choose when it runs.
+// Nothing here calls a model, so it works with no allowance.
+//
+// It starts three ways: the one question after something has worked
+// (rtTryMorningAsk), once for an install that took this update
+// (rtTryMorningNews), and whenever the person says "set up my morning".
+// This is also how a morning is learned from things the person opens by hand
+// without ever watching which windows are open: it asks.
+const MS = {
+  kicker: 'your morning',
+  question: 'What do you want ready when you start your day?',
+  hint: 'Type it, or hold the talk key and say it, in any words.',
+  news: 'New: I can get your morning ready. Tell me once what you want open, and I do it each day.',
+  examplesLine: 'Pick one to start from. You can change any step.',
+  review: 'Here is the morning I heard. Try it once?',
+  editPrompt: 'What should I change? For example: change step 2 to Calculator, or remove step 1.',
+  whichStep: 'Which step?',
+  trying: 'Trying it now.',
+  ranAll: 'That ran. Keep this as your morning?',
+  ranNone: 'None of that ran. Change it, or leave it for now?',
+  schedule: 'Saved. When should I run it?\nEvery morning means the first time you sit down each day, whatever the hour, weekends too. You get five seconds to skip.',
+  keptEvery: 'Saved. It still starts every morning, unless you pick another.',
+  keptAsk: 'Saved. I will still ask each morning, unless you pick another.',
+  scheduleAgain: 'Every morning, or should I ask first?',
+  doneEvery: 'Done. It starts the first time you sit down each day. Say "set up my morning" to change it.',
+  doneAsk: 'Done. I will ask the first time you sit down each day. Say "set up my morning" to change it.',
+  doneManual: 'Done. Say "do my morning routine" when you want it.',
+  needsOpen: ' It can only run while Nūs is open: Settings can start Nūs with Windows.',
+  later: 'OK. Say "set up my morning" any time.',
+  noSteps: 'I could not make steps from that. Tell me what to open, in any words.',
+  notSaved: 'That did not save. Try again.',
+};
+// Starters that make sense as a morning for most people (never the test lines
+// the founder used): each fills in as steps the person can edit before a try.
+const MS_EXAMPLES = [
+  { id: 'mail', label: 'Email and calendar', text: 'Open Gmail and Google Calendar, then show my list' },
+  { id: 'docs', label: 'Docs and Drive', text: 'Open Google Docs and Google Drive, then show my list' },
+  { id: 'code', label: 'Code and GitHub', text: 'Open Visual Studio Code and GitHub, then show my list' },
+];
+const SETUP_IDLE_MS = 4 * 60000;      // a set-up left alone this long is over
+let morningAsk = null;                // { until }: the words right after the question bubble may answer it
+let morningSetup = null;              // { stage, plan, question, results, savedAt, until }
+function morningPlan() { return require('./src/reflex/morning-plan'); }
+function setupActive() { return !!(morningSetup && Date.now() < morningSetup.until); }
+function morningAskPending() { return setupActive() || !!(morningAsk && Date.now() < morningAsk.until); }
+let setupIdleTimer = null;
+const SCHEDULE_BUTTONS = [{ id: 'rt-ms-every', label: 'Every morning', primary: true }, { id: 'rt-ms-askfirst', label: 'Ask me first' }, { id: 'rt-ms-manual', label: 'Only when I ask' }];
+// How an ordinary ask opens. Said in the middle of a set-up, these are not a
+// step, a line to write or a change to the plan: they route on as an ask.
+const ASK_LED = /^(?:(?:hey|ok|okay|so|um|uh|please|nus)[\s,]+)*(?:what|whats|what's|which|who|whose|why|how|where|when|is|are|was|were|does|do|did|should|explain|summari[sz]e|describe|translate|define|tell me|remind me|take a screenshot|turn (?:on|off)|mute|unmute)\b/i;
+// How a change to the plan opens ("change step two to Calculator", "remove the first one").
+const EDIT_LED = /^(?:(?:no|actually|wait|and|also|then|please)[\s,]+)*(?:change|replace|swap|switch|remove|delete|drop|take out|add|move|put|make|use|step|the (?:first|second|third|fourth|fifth|last)|first|second|third|fourth|fifth|last|instead|not|without|don'?t)\b/i;
+function setupBubble(text, actions) {
+  if (morningSetup) morningSetup.until = Date.now() + SETUP_IDLE_MS;
+  // A card left alone is closed when its time is up. Left on screen after the
+  // set-up was over, its answer ran as live commands (review 2026-12-01).
+  clearTimeout(setupIdleTimer);
+  setupIdleTimer = setTimeout(() => { if (morningSetup && Date.now() >= morningSetup.until) { routeLog('morning set-up: left alone, closed'); setupEnd(''); } }, SETUP_IDLE_MS + 1000);
+  send('guide:bubble', { text, anchor: 'knot', task: 'ask', kicker: MS.kicker, actions, sessionId: null });
+}
+function setupEnd(line) {
+  clearTimeout(setupIdleTimer); setupIdleTimer = null;
+  morningSetup = null; morningAsk = null;
+  guideDismiss('morning setup');
+  if (line) flash(line, 6000);
+}
+function setupApps() { try { return getReflex().apps || []; } catch (_) { return []; } }
+function setupTypeLine() { if (win && !win.isDestroyed()) { if (!win.isVisible()) toggleOverlay(); send('quick:open', {}); } }
+// The one question, after something has worked, for someone with no morning routine.
+function rtTryMorningAsk() {
+  if (store.getSettings().proactive === false || !rtFree() || setupActive()) return false;
+  const R = getRetention();
+  let has = false;
+  try { has = !!Routines.morning(routinesFile()); } catch (_) { has = false; }
+  if (!getReflex().enabled() || !R.morningAskDue({ hasMorningRoutine: has })) return false;
+  const shown = rtShow('morning_ask', 'one question', MS.question, [{ id: 'rt-ms-start', label: 'Tell you', primary: true }, { id: 'rt-ms-examples', label: 'See examples' }, { id: 'rt-notnow', label: 'Not now' }]);
+  // Words count as the answer only while the question is on screen: once the
+  // bubble has gone, "no" or "later" is about something else.
+  if (shown) { R.morningAskShown(); morningAsk = { until: Date.now() + RT_IGNORE_MS }; }
+  return shown;
+}
+// Once, for an install that had Nus before this update: the same set-up,
+// offered at a quiet moment. A new install meets it through the question above.
+function rtTryMorningNews() {
+  if (store.getSettings().proactive === false || !rtFree() || setupActive()) return false;
+  const R = getRetention();
+  let has = false;
+  try { has = !!Routines.morning(routinesFile()); } catch (_) { has = false; }
+  if (!getReflex().enabled() || !R.morningNewsDue({ hasMorningRoutine: has })) return false;
+  const shown = rtShow('morning_news', 'new', MS.news, [{ id: 'rt-ms-start', label: 'Set it up', primary: true }, { id: 'rt-ms-examples', label: 'See examples' }, { id: 'rt-notnow', label: 'Not now' }]);
+  if (shown) R.morningNewsShown();
+  return shown;
+}
+// The set-up, from its first card. said: a line shown first ("You have no morning routine yet.").
+function setupStart(said) {
+  if (rtShowing) { rtEnd('used'); }
+  morningAsk = null;
+  morningSetup = { stage: 'ask', plan: null, question: null, results: null, savedAt: null, until: Date.now() + SETUP_IDLE_MS };
+  setupBubble((said ? said + ' ' : '') + MS.question + '\n' + MS.hint, [{ id: 'rt-ms-examples', label: 'See examples' }, { id: 'rt-ms-skip', label: 'Skip' }]);
+  setupTypeLine();
+}
+function setupExamples() {
+  if (rtShowing) { rtEnd('used'); }
+  if (!morningSetup) morningSetup = { stage: 'ask', plan: null, question: null, results: null, savedAt: null, until: Date.now() + SETUP_IDLE_MS };
+  morningSetup.stage = 'ask';
+  setupBubble(MS.examplesLine, MS_EXAMPLES.map((e, i) => ({ id: 'rt-ms-ex:' + e.id, label: e.label, primary: i === 0 })));
+}
+// The plan as it stands: a question that has to be settled first, or the review.
+function setupShow(note) {
+  const S = morningSetup, P = morningPlan();
+  if (!S || !S.plan) return;
+  const lines = P.planLines(S.plan).join('\n');
+  const q = P.nextQuestion(S.plan);
+  if (q) {
+    S.stage = 'question'; S.question = q;
+    setupBubble((note ? note + '\n' : '') + lines + '\n' + q.text, (q.actions || []).slice(0, 3).map((a, i) => ({ id: 'rt-ms-q:' + a.id, label: a.label, primary: i === 0 })));
+    return;
+  }
+  if (!P.ready(S.plan)) {
+    S.stage = 'ask'; S.plan = null;
+    setupBubble(MS.noSteps, [{ id: 'rt-ms-examples', label: 'See examples' }, { id: 'rt-ms-skip', label: 'Skip' }]);
+    setupTypeLine();
+    return;
+  }
+  S.stage = 'review';
+  setupBubble((note ? note + '\n' : '') + MS.review + '\n' + lines, [{ id: 'rt-ms-try', label: 'Try it', primary: true }, { id: 'rt-ms-edit', label: 'Edit' }, { id: 'rt-ms-skip', label: 'Skip' }]);
+}
+// Run the reviewed steps once, on the person's press, and say what happened.
+async function setupTry() {
+  const S = morningSetup, P = morningPlan();
+  if (!S || !S.plan || S.stage === 'trying') return;
+  const steps = P.toSteps(S.plan);
+  S.stage = 'trying'; S.until = Date.now() + SETUP_IDLE_MS;
+  guideDismiss('morning setup');
+  flash(MS.trying, 2500);
+  let results = [];
+  try { results = await runSteps(steps, { auto: false }); } catch (e) { console.log('[setup] ' + e.message); }
+  if (morningSetup !== S) return;
+  const ok = results.filter((r) => r.ok), bad = results.filter((r) => !r.ok);
+  routeLog('morning set-up: tried ' + results.length + ' steps, ' + ok.length + ' worked');
+  S.results = results; S.stage = 'tried';
+  noteAsk('text', 'reflex');
+  if (ok.length) noteWin('reflex');
+  await sleep(1500);
+  if (morningSetup !== S) return;
+  if (!ok.length) { setupBubble(MS.ranNone, [{ id: 'rt-ms-edit', label: 'Edit', primary: true }, { id: 'rt-ms-skip', label: 'Leave it' }]); return; }
+  if (!bad.length) { setupBubble(MS.ranAll, [{ id: 'rt-ms-save', label: 'Save', primary: true }, { id: 'rt-ms-edit', label: 'Edit' }, { id: 'rt-ms-skip', label: 'Discard' }]); return; }
+  setupBubble(ok.length + ' of ' + results.length + ' steps worked. This one did not: ' + String(bad[0].step.label || bad[0].step.intent) + '.',
+    [{ id: 'rt-ms-save', label: 'Keep working steps', primary: true }, { id: 'rt-ms-edit', label: 'Edit' }, { id: 'rt-ms-skip', label: 'Discard' }]);
+}
+// Only what worked in the trial is kept. Saved without a schedule: when it
+// runs is the next question, and no answer means "only when I ask".
+function setupSave() {
+  const S = morningSetup;
+  if (!S || !S.results) return;
+  const steps = S.results.filter((r) => r.ok).map((r) => r.step);
+  let saved = null;
+  // A morning that was already starting keeps its schedule until the person
+  // picks again: a card left unanswered must not quietly stop their mornings.
+  let old = null;
+  try { old = Routines.morning(routinesFile()); } catch (_) { old = null; }
+  try { saved = Routines.save(routinesFile(), steps, Date.now(), Object.assign({ name: 'morning', minSteps: 1 }, old ? { when: 'morning', auto: old.auto === true } : {})); } catch (e) { console.log('[setup] save failed: ' + e.message); }
+  if (!saved) { setupBubble(MS.notSaved, [{ id: 'rt-ms-save', label: 'Try again', primary: true }, { id: 'rt-ms-skip', label: 'Leave it' }]); return; }
+  S.savedAt = saved.savedAt; S.stage = 'schedule';
+  try { getRetention().morningAskAnswered('saved'); getRetention().routineSet(); } catch (_) { /* the routine is saved either way */ }
+  setupBubble(old ? (old.auto === true ? MS.keptEvery : MS.keptAsk) : MS.schedule, SCHEDULE_BUTTONS);
+}
+function setupSchedule(choice) {
+  const S = morningSetup;
+  if (!S || !S.savedAt) return;
+  let next = null;
+  try { next = Routines.update(routinesFile(), S.savedAt, choice === 'manual' ? { when: null } : { when: 'morning', auto: choice === 'every' }); } catch (e) { console.log('[setup] schedule failed: ' + e.message); }
+  routeLog('morning set-up: saved, ' + choice);
+  let line = !next ? MS.notSaved : choice === 'every' ? MS.doneEvery : choice === 'askfirst' ? MS.doneAsk : MS.doneManual;
+  // A morning can only run while Nus is open: the start-with-Windows offer
+  // follows when it has not been answered, and a plain line when it was a no.
+  const scheduled = next && choice !== 'manual';
+  let offer = false;
+  try { if (scheduled && hooks.autostart && !hooks.autostart.enabled()) { offer = getRetention().autostartDue(false); if (!offer) line += MS.needsOpen; } } catch (_) { /* no offer */ }
+  setupEnd(line);
+  if (offer) { rtAutostartPending = true; setTimeout(() => { try { rtTryAutostart(); } catch (_) { /* an offer, never a failure */ } }, 6500); }
+}
+// A press on one of the set-up's buttons.
+function setupAction(id) {
+  if (id === 'rt-ms-start') { setupStart(''); return; }
+  if (id === 'rt-ms-examples') { setupExamples(); return; }
+  const S = morningSetup;
+  if (!S || !setupActive()) { morningSetup = null; guideDismiss('morning setup'); flash(MS.later, 4000); return; }
+  const P = morningPlan();
+  const ex = /^rt-ms-ex:(\w+)$/.exec(id);
+  if (ex) {
+    const e = MS_EXAMPLES.find((x) => x.id === ex[1]);
+    const a = e ? P.planMorning(e.text, { apps: setupApps(), explicit: true }) : null;
+    if (a && a.kind === 'plan') { S.plan = a; setupShow(); } else setupStart('');
+    return;
+  }
+  const q = /^rt-ms-q:(.+)$/.exec(id);
+  if (q && S.question) { try { S.plan = P.answer(S.plan, S.question.rowId, q[1], { apps: setupApps() }); } catch (e) { console.log('[setup] ' + e.message); } S.question = null; setupShow(); return; }
+  if (id === 'rt-ms-try') { setupTry().catch((e) => console.log('[setup] ' + e.message)); return; }
+  if (id === 'rt-ms-edit') { S.stage = 'edit'; setupBubble(MS.editPrompt, [{ id: 'rt-ms-back', label: 'Back' }]); setupTypeLine(); return; }
+  if (id === 'rt-ms-back') { setupShow(); return; }
+  if (id === 'rt-ms-save') { setupSave(); return; }
+  if (id === 'rt-ms-every') { setupSchedule('every'); return; }
+  if (id === 'rt-ms-askfirst') { setupSchedule('askfirst'); return; }
+  if (id === 'rt-ms-manual') { setupSchedule('manual'); return; }
+  // Skip, Discard, Leave it. A saved routine stays saved, to be run when asked.
+  try { if (S.stage !== 'schedule') getRetention().morningAskAnswered('not now'); } catch (_) { /* asked again at worst */ }
+  setupEnd(S.stage === 'schedule' ? MS.doneManual : MS.later);
+}
+// Words while a set-up is going on. True when they belonged to it.
+async function setupWords(text, source) {
+  const S = morningSetup, P = morningPlan();
+  const t = String(text || '').trim();
+  if (!S || !t) return false;
+  const apps = setupApps();
+  if (source === 'typed' && win && !win.isDestroyed() && win.isFocused()) { try { win.blur(); } catch (_) { /* gone */ } }
+  // "Skip it" while a question about one step is up removes that step; it
+  // does not throw the whole set-up away.
+  const skipsStep = S.stage === 'question' && S.question && /^skip(?:\s+(?:it|that|this))?[.!]*$/i.test(t);
+  if (!skipsStep && /^(?:cancel|never ?mind|stop|quit|forget it|skip(?: it)?|later|not now|leave it)[.!]*$/i.test(t)) { setupAction('rt-ms-skip'); return true; }
+  // "No" ends it too, except where "no" answers a question the Knot asked.
+  if (S.stage !== 'question' && S.stage !== 'schedule' && /^(?:no|nope|nah|no thanks|no thank you)[.!]*$/i.test(t)) { setupAction('rt-ms-skip'); return true; }
+  // An ordinary ask in the middle of a set-up ("how do I center this div?") is
+  // answered as one, at every stage; the set-up waits where it was.
+  // (At the first card a question mark alone is not enough: "gmail and my
+  // calendar?" is an answer.)
+  const ordinary = opensLikeGuideAsk(t) || (S.stage !== 'ask' && /\?\s*$/.test(t));
+  if (ordinary && S.stage !== 'schedule') return false;
+  if (S.stage === 'ask') {
+    let a = null;
+    try { a = P.planMorning(t, { apps, explicit: true }); } catch (e) { console.log('[setup] ' + e.message); }
+    routeLog('-> morning set-up: ' + (a ? a.kind + (a.rows ? ', ' + a.rows.length + ' rows' : '') : 'nothing'));
+    // "What time is it", asked while the first card is up, is a question and
+    // not a morning with one unknown step in it.
+    if (ASK_LED.test(t) && (!a || a.kind !== 'plan' || a.rows.every((x) => x.kind === 'unknown'))) return false;
+    if (!a || a.kind !== 'plan') { setupAction('rt-ms-skip'); return true; }
+    S.plan = a; setupShow();
+    return true;
+  }
+  if (S.stage === 'question' && S.question) {
+    // "What does this error mean", asked while a step's question is up, is
+    // not the line to write or the name of an app.
+    if (ASK_LED.test(t)) return false;
+    try { S.plan = P.answer(S.plan, S.question.rowId, t, { apps }); } catch (e) { console.log('[setup] ' + e.message); }
+    S.question = null; setupShow();
+    return true;
+  }
+  if (S.stage === 'schedule') {
+    // Only a whole short answer counts. "How do I select every other row" has
+    // the word "every" in it and must stay an ordinary ask (review 2026-11-30):
+    // the bubble and its three buttons wait, and the words route on.
+    // "Do it every morning" and "every morning please" are this card's answer
+    // too. Left to route on, "do it every morning" was read as "do the last
+    // thing I did every morning" and replaced the morning just saved (review
+    // 2026-12-01).
+    const said = t.replace(/[\s,]+(?:please|pls|thanks|thank you)[.!]*$/i, '').replace(/[.!]+$/, '');
+    const c = /^(?:(?:yes|yeah|yep|ok|okay|sure)[,\s]+)?(?:(?:do|run|start|open)\s+(?:it|that|this|them)\s+)?(?:every\s+(?:morning|day)|each\s+(?:morning|day)|automatically|by itself|start it(?: by itself)?)$/i.test(said) ? 'every'
+      : /^(?:(?:yes|yeah|yep|ok|okay|sure)[,\s]+)?ask(?:\s+me)?(?:\s+first)?$/i.test(said) ? 'askfirst'
+      : /^(?:only when i ask|when i ask|manual(?:ly)?|i(?:'ll| will) ask|nah[,\s]+i(?:'ll| will) ask|no|nope|nah)$/i.test(said) ? 'manual' : '';
+    // A bare "yes" does not say which: the card asks again, and nothing is sent to a model.
+    if (!c && /^(?:yes|yeah|yep|ok|okay|sure)$/i.test(said)) { setupBubble(MS.scheduleAgain, SCHEDULE_BUTTONS); return true; }
+    if (!c) return false;
+    setupSchedule(c);
+    return true;
+  }
+  if (S.stage === 'review' && /^(?:yes|yeah|yep|sure|ok|okay|try it|run it|do it|go)[.!]*$/i.test(t)) { setupTry().catch((e) => console.log('[setup] ' + e.message)); return true; }
+  if (S.stage === 'tried' && /^(?:yes|yeah|yep|save|save it|keep it|keep)[.!]*$/i.test(t)) { setupSave(); return true; }
+  if (S.stage === 'review' || S.stage === 'edit' || S.stage === 'tried') {
+    let r = null;
+    try { r = P.editPlan(S.plan, t, { apps }); } catch (e) { console.log('[setup] ' + e.message); }
+    if (r && r.ok) { S.plan = r.plan; S.results = null; setupShow(r.say || ''); return true; }
+    // Words of approval are the card's main button.
+    if (/^(?:(?:that )?looks? (?:good|right|fine)|good|great|perfect|fine|that works|that'?s (?:right|it|good|fine)|correct|all good|save it|keep it)[.!]*$/i.test(t)) {
+      if (S.stage === 'tried') setupSave(); else setupTry().catch((e) => console.log('[setup] ' + e.message));
+      return true;
+    }
+    // Not a change to the plan: "open chrome", "remind me at 4 to call mom"
+    // and "summarize this page" route on as what they are, and the set-up
+    // waits where it was. After Edit was pressed, anything that is not
+    // plainly an ask is taken as the change.
+    if (S.stage === 'edit' ? ASK_LED.test(t) : !EDIT_LED.test(t)) return false;
+    S.stage = 'edit';
+    setupBubble((r && r.ask) || MS.whichStep, [{ id: 'rt-ms-back', label: 'Back' }]);
+    setupTypeLine();
+    return true;
+  }
+  return false;
+}
+// The words while the question is up or a set-up is going on. True when they
+// answered it; false when they were about something else, and then they route
+// as they always would.
+async function morningAnswer(text, source, heardAt) {
+  if (setupActive()) return setupWords(text, source);
+  morningSetup = null;
+  // While the question bubble is up with nothing pressed: only words
+  // that plainly describe a morning are taken as the answer.
+  let a = null;
+  try { a = morningPlan().planMorning(text, { apps: setupApps(), explicit: false }); } catch (e) { console.log('[setup] ' + e.message); }
+  morningAsk = null;
+  if (!a) return false;
+  if (rtShowing && rtShowing.hook === 'morning_ask') { rtEnd('used'); guideDismiss('retention'); }
+  routeLog('-> morning question: ' + a.kind);
+  if (a.kind !== 'plan') { try { getRetention().morningAskAnswered(a.kind === 'no' ? 'no' : 'not now'); } catch (_) { /* asked again at worst */ } sayShort(MS.later, source, heardAt, 'morning question'); return true; }
+  if (source === 'typed' && win && !win.isDestroyed() && win.isFocused()) { try { win.blur(); } catch (_) { /* gone */ } }
+  morningSetup = { stage: 'review', plan: a, question: null, results: null, savedAt: null, until: Date.now() + SETUP_IDLE_MS };
+  setupShow();
+  return true;
+}
+// Words still being spoken that open like something for the set-up, the list,
+// a routine or a watch. Nothing is acted on from a half-heard sentence of these
+// (review 2026-11-30: a spoken morning opened Chrome and Gmail while the person
+// was still describing it). The whole sentence is read once it is finished.
+const LAYER_OPEN = /^\s*(?:(?:hey|ok|okay|so|um|uh|please|nus|can you|could you|would you|will you|just|now|and|then)[\s,]+)*(?:set\s?up my|change my morning|do my|run my|start my|remember how|save (?:that|this) as|make (?:that|this) my|watch\b|keep an eye|tell me (?:when|if)|let me know (?:when|if)|stop watching|check my watch|add\b|put\b|i'?d\b|show my|open my (?:to|list)|pull up my|can i see|let me see|what(?:'s| is) (?:on|left on|in) my|what(?:'s| is) my morning|what do i have left|new (?:task|to-?do)|mark\b|move\b|remove\b|take\b|tick\b|cross\b|check (?:off|the)|reschedule\b|i finished|i(?:'ve| have) (?:finished|completed)|i did\b|i'?m done|i am done|notify me|alert me|flag\b|keep watching|cancel\b|delete\b|clear my|did my|what watches|list my|turn off my|disable my|don'?t\b|do not\b|help me set|i want to set|i need to (?:set|change)|set my|run the|start the|play my|(?:create|make|build) (?:a|my|me a) (?:new )?morning|stop\b|not today)/i;
+function layerWords(text) { return LAYER_OPEN.test(String(text || '')); }
+// The words about routines (src/reflex/routine-asks.js). True when they were.
+async function routineFromWords(text, source, heardAt) {
+  // "Stop" or "not today", said while a routine that started by itself is
+  // counting down or running, is the Not today button. The routine stays
+  // saved and stays on its mornings.
+  if (rtRoutineLiveUntil > Date.now() && /^(?:stop|stop it|stop that|not today|not now|cancel|cancel that|wait|no|nope|don'?t)[.!]*$/i.test(String(text || '').trim())) {
+    routeLog('-> routine: stopped by words');
+    retentionAction('rt-routine-stop');
+    restoreKnotState();
+    return true;
+  }
+  const a = parseRoutineAsk(text);
+  if (!a) return false;
+  const file = routinesFile();
+  const r = getReflex();
+  const spoken = (routine) => Routines.norm(routine.name) || 'routine';
+  routeLog('-> routine ' + a.kind + (a.name ? ' "' + a.name + '"' : '') + (a.when ? ', ' + a.when : '') + (a.auto ? ', by itself' : ''));
+  if (a.kind === 'list') {
+    const all = Routines.load(file);
+    sayShort(all.length ? 'Your routines: ' + all.map((x) => x.name + (x.when === 'morning' ? ' (morning)' : '')).join(', ') + '.' : 'No routines yet. Do a few things by voice, then say: remember how I did that.', source, heardAt, 'routines');
+    return true;
+  }
+  if (a.kind === 'save') {
+    const steps = r.recentSteps();
+    if (!steps.length) { sayShort('I have no steps to save yet. Ask me to open or do a few things first, then say it again.', source, heardAt, 'routine'); return true; }
+    let saved = null;
+    try { saved = Routines.save(file, steps, Date.now(), { name: a.name, when: a.when, auto: a.auto, minSteps: 1 }); } catch (e) { console.log('[routine] save failed: ' + e.message); }
+    if (!saved) { sayShort('That did not save. Try again.', source, heardAt, 'routine'); return true; }
+    if (saved.when === 'morning') getRetention().routineSet();
+    const tail = saved.when === 'morning' ? (saved.auto && Routines.autoSteps(saved).length ? ' From your next morning I will start it by myself.' : ' From your next morning I will offer it.') : ' Say "do my ' + spoken(saved) + ' routine" to run it.';
+    sayShort('Saved as ' + saved.name + ': ' + Routines.stepNames(saved.steps, 4) + '.' + tail, source, heardAt, 'routine');
+    return true;
+  }
+  if (a.kind === 'setup') { setupStart(''); restoreKnotState(); return true; }
+  if (a.kind === 'run') {
+    const routine = Routines.find(file, a.name);
+    // "Do my morning routine" with none saved: the set-up starts, so the
+    // person is never told to go and learn a command first.
+    if (!routine && /^morning$/i.test(a.name)) { setupStart('You have no morning routine yet.'); restoreKnotState(); return true; }
+    if (!routine) { sayShort('No routine called ' + a.name + ' yet. Do the steps once, then say: remember how I did that as my ' + a.name + ' routine.', source, heardAt, 'routine'); return true; }
+    if (!r.enabled()) { sayShort('Quick commands are off, so I cannot run routines right now.', source, heardAt, 'routine'); return true; }
+    sayAck('sure', source, heardAt);
+    await runRoutineNow(routine, { counts: true, heardAt, mode: askModeFor(source), thenWatch: true });
+    restoreKnotState();
+    return true;
+  }
+  if (a.kind === 'every') {
+    let routine = a.name ? Routines.find(file, a.name) : null;
+    // A morning that is already there is added to, never replaced: "open
+    // Spotify", then "do that every morning" once turned a set-up morning
+    // (Gmail, Calendar, the list) into Spotify alone (review 2026-12-01).
+    let addedTo = null;
+    if (!routine) {
+      const steps = a.name ? [] : r.recentSteps();
+      const have = steps.length ? Routines.find(file, 'morning') : null;
+      if (have) { try { addedTo = Routines.addSteps(file, have.savedAt, steps); } catch (_) { addedTo = null; } routine = addedTo ? addedTo.routine : null; }
+      else if (steps.length) { try { routine = Routines.save(file, steps, Date.now(), { name: 'morning', when: 'morning', auto: true, minSteps: 1 }); } catch (_) { routine = null; } }
+    }
+    if (!routine) { sayShort(a.name ? 'No routine called ' + a.name + ' yet.' : 'I have nothing to repeat yet. Do the steps once, then say it again.', source, heardAt, 'routine'); return true; }
+    const safe = Routines.autoSteps(routine);
+    let next = null;
+    try { next = Routines.update(file, routine.savedAt, { when: 'morning', auto: safe.length > 0 }); } catch (_) { next = null; }
+    if (!next) { sayShort('That did not save. Try again.', source, heardAt, 'routine'); return true; }
+    getRetention().routineSet();
+    sayShort(addedTo
+      ? (addedTo.added ? 'Added to your morning routine.' : 'That is already in your morning routine.') + (safe.length ? ' From your next morning I will open ' + Routines.stepNames(safe, 6) + '.' : '') + (addedTo.dropped ? ' A routine holds eight steps, so ' + addedTo.dropped + ' did not fit.' : '')
+      : safe.length
+      ? 'Done. From your next morning I will open ' + Routines.stepNames(safe, 4) + ' for you. Say "stop doing that every morning" to end it.'
+      : 'That one types or moves windows, so I will offer it each morning with one button and not start it by myself.', source, heardAt, 'routine');
+    return true;
+  }
+  if (a.kind === 'stop') {
+    const routine = a.name ? Routines.find(file, a.name) : Routines.morning(file);
+    if (!routine || routine.when !== 'morning') { sayShort('Nothing is set to start in the morning.', source, heardAt, 'routine'); return true; }
+    try { Routines.update(file, routine.savedAt, { when: null }); } catch (_) { /* said below either way */ }
+    clearTimeout(rtRoutineTimer); rtRoutineTimer = null; rtRoutineRun++;
+    sayShort('Stopped. ' + routine.name + ' is still saved: say "do my ' + spoken(routine) + ' routine" when you want it.', source, heardAt, 'routine');
+    return true;
+  }
+  return false;
+}
+// The front window's words, read the way "summarize this page" reads them
+// (the probe's read-only text, never a password field). null: nothing readable.
+async function frontText() {
+  if (!probeReady()) return null;
+  let fg = null;
+  try { fg = await getGuide().foreground(); } catch (_) { fg = null; }
+  if (!fg || !fg.hwnd) return null;
+  const once = () => probe.request('uia.text', { hwnd: fg.hwnd, ignorePid: process.pid, max: 200000, budgetMs: 2500 }, 6000).catch(() => null);
+  let r = await once();
+  // A Chromium window's first UI Automation read can come back bare.
+  if (!r || String(r.text || '').length < 80) { await sleep(400); r = await once(); }
+  return r && r.text ? { fg, text: String(r.text) } : null;
+}
+// Read the window in front and look for what the watches ask for. What is
+// found is words off a page: shown to the person and kept in the diary as
+// "found", never a memory fact, and it reaches a model only on "Help me with
+// this" (retentionAction rt-watch-help), inside an untrusted block.
+// why: 'asked' ("check my watches"), 'tick', 'routine', 'added'. -> finds count.
+async function checkWatches(why, source, heardAt) {
+  const W = getWatches();
+  const asked = why === 'asked';
+  if (!W.count) { if (asked) sayShort('You have no watches yet. Say, for example: watch this page for grades posted.', source, heardAt, 'watches'); return 0; }
+  if (!asked && (knotBusyWithSomething() || tour || !rtFree())) return 0;
+  const page = await frontText();
+  if (!page) { if (asked) sayShort('I could not read this window. Open the page you want checked and say it again.', source, heardAt, 'watches'); return 0; }
+  let results = [];
+  try { results = W.check({ title: page.fg.title, process: page.fg.process }, page.text); } catch (e) { console.log('[watch] ' + e.message); }
+  const sum = W.summary(results);
+  routeLog('watches (' + why + '): ' + (sum ? sum.count + ' new' : 'nothing new') + ' in ' + (page.fg.process || '?'));
+  if (!sum) { if (asked) sayShort('Nothing new here for your watches.', source, heardAt, 'watches'); return 0; }
+  const where = appWords(page.fg);
+  for (const r of results) for (const h of r.hits) { try { getDiary().note({ kind: 'found', text: h.text, where }); } catch (_) { /* no diary */ } }
+  lastWatchFinds = results;
+  const actions = [{ id: 'rt-watch-help', label: 'Help me with this', primary: true }, { id: 'rt-watch-remind', label: 'Remind me in an hour' }, { id: 'rt-ok', label: 'OK' }];
+  if (asked) { noteAsk(askModeFor(source), 'memory'); noteWin('memory'); send('guide:bubble', { text: sum.say + '\n' + sum.show, anchor: 'knot', task: 'ask', style: 'recall', kicker: 'your watches', actions, sessionId: null, speak: source === 'voice' ? sum.say : undefined }); restoreKnotState(); }
+  else rtShow('watch_found', 'your watches', sum.say + '\n' + sum.show, actions);
+  return sum.count;
+}
+// Between asks: when the window in front is one a watch names, it is read, at
+// most once every ten minutes per watch. A watch on "any page" is only ever
+// checked when the person says "check my watches".
+async function watchTick() {
+  if (Date.now() - watchTickAt < WATCH_TICK_MS) return;
+  // A find is shown once and then only on the dashboard, so it is not looked
+  // for while nobody is there to see it: the next tick with the person here does.
+  if (!rtPersonHere()) return;
+  watchTickAt = Date.now();
+  const W = getWatches();
+  if (!W.count || !probeReady() || !rtFree()) return;
+  let fg = null;
+  try { fg = await getGuide().foreground(); } catch (_) { fg = null; }
+  if (!fg) return;
+  const due = W.list().some((w) => w.where && w.where.kind !== 'any' && Date.now() - (w.lastAt || 0) > WATCH_RECHECK_MS && watchApplies(w, { title: fg.title, process: fg.process }));
+  if (due) await checkWatches('tick');
+}
+// The words about watches (src/watches.js). True when they were.
+async function watchFromWords(text, source, heardAt) {
+  const a = parseWatchAsk(text);
+  if (!a) return false;
+  const W = getWatches();
+  routeLog('-> watch ' + a.kind);
+  if (a.kind === 'list') {
+    const all = W.list();
+    sayShort(all.length ? 'I am watching for ' + all.map((w) => w.describe).join('; ') + '.' : 'Nothing yet. Say, for example: watch this page for grades posted.', source, heardAt, 'watches');
+    return true;
+  }
+  if (a.kind === 'remove') { sayShort(W.remove(a.about, { all: a.all === true }).say, source, heardAt, 'watches'); return true; }
+  if (a.kind === 'check') { await checkWatches('asked', source, heardAt); return true; }
+  // "This page" is kept as the end of the window's title ("Gmail - Google
+  // Chrome"), not the whole of it: the front of a title changes all day
+  // ("Inbox (3) - ..."), and a watch tied to it would stop matching.
+  let front = null;
+  if (a.where && a.where.kind === 'here') { try { const fg = await getGuide().foreground(); front = fg ? { title: titleTail(fg.title), process: fg.process } : null; } catch (_) { front = null; } }
+  const r = W.add({ words: a.words, where: a.where, front });
+  sayShort(r.say + (r.ok ? ' I look when that page is open, or say "check my watches".' : ''), source, heardAt, 'watches');
+  return true;
 }
 
 
@@ -1930,6 +2919,14 @@ function registerIpc() {
       { const fc = parseFocusCommand(p.text, store.getSettings().focusGuardFeeds); if (fc) { handleFocusCommand(fc, p.source || 'typed'); return; } }
       // "Forget what I said about CS 2110": only the person's own words drop a fact.
       if (forgetFromWords(p.text)) return;
+      // The typed answer to "What do you open first every day?", and the typed
+      // words about routines and watches, whether or not quick commands are on.
+      if (!(agent && agent.active())) {
+        if (morningAskPending() && await morningAnswer(p.text, p.source || 'typed', Date.now())) return;
+        if (await routineFromWords(p.text, p.source || 'typed', Date.now())) return;
+        if (await watchFromWords(p.text, p.source || 'typed', Date.now())) return;
+        if (await listFromWords(p.text, p.source || 'typed', Date.now())) return;
+      }
       // A question about a dropped file goes straight to the file (for five
       // minutes after the drop; then the drop is forgotten).
       if (fileContext && Date.now() - fileContext.at > 300000) fileContext = null;
@@ -1948,6 +2945,10 @@ function registerIpc() {
       if (!wasActive && ownPath(p.text)) { routeUtteranceSlow(p.text, p.source || 'typed', Date.now()); return; }
       // Typing is a first-class path: a typed command is as instant as a spoken one.
       if (getReflex().enabled() && !wasActive) { routeUtterance(p.text, p.source || 'typed', undefined, undefined, true); return; }
+      // With the reflex layer off (no TypeSafe key) a typed ask skips routeUtterance, and so
+      // skipped find-on-the-screen too: "where is ...", "play the ... video" typed were never
+      // looked for on the screen (live check 2026-11-23). Looked for here first, as spoken asks are.
+      if (!wasActive && await findOnScreen(p.text, p.source || 'typed', Date.now())) return;
       if (!wasActive && (handsOn() || (agent && agent.active()))) { routeUtteranceSlow(p.text, p.source || 'typed', Date.now()); return; }
       getGuide().start(p.text, p.source || 'typed', { askedAt: Date.now() });
     }
@@ -2020,7 +3021,11 @@ function startProbe() {
   if (process.platform !== 'win32') return;
   if (!probe) {
     probe = createProbe({ resourcesPath: process.resourcesPath, log: (m) => console.log('[probe]', m) });
-    probe.on('availability', (v) => { console.log('[probe] available:', v); notifyDesktopState(); if (v) getReflex(); registerPttShortcut(); });
+    probe.on('availability', (v) => {
+      console.log('[probe] available:', v); notifyDesktopState(); if (v) getReflex(); registerPttShortcut();
+      // In route.log too: a slow start at sign-in is what a "slow after a restart" report needs to show.
+      if (v) { const st = probe.status(); routeLog('probe: up in ' + st.firstPingMs + ' ms' + (st.restarts ? ' after ' + st.restarts + ' restart(s)' : '')); } else routeLog('probe: down (' + String(probe.status().lastError || 'exited').slice(0, 80) + ')');
+    });
   }
   wireProbeEvents();
   probe.start();
@@ -2116,7 +3121,11 @@ function getReflex() {
       log: (m) => console.log(m),
       vaultDir: STANDALONE ? '' : process.env.NUS_JARVIS_VAULT || '',
       notesFile: STANDALONE ? path.join(app.getPath('userData'), 'companion', 'notes.md') : null,
-      routinesFile: path.join(app.getPath('userData'), 'reflex-routines.json'),
+      routinesFile: routinesFile(),
+      // Each thing the Knot did goes in the person's diary (what was opened,
+      // never typed text), and the third morning of the same openings is offered
+      // as a routine once the chip for this action has gone.
+      onStep: (step) => { try { if (step && step.intent === 'type_text') diaryTyped(); getDiary().note({ kind: 'action', step }); } catch (_) { /* no diary */ } setTimeout(() => { try { rtTryRoutineOffer(); } catch (_) { /* an offer, never a failure */ } }, 8000); },
       // After a run of actions: ask once, out loud, whether to keep it.
       onOffer: (steps) => send('guide:bubble', {
         text: 'Save those ' + steps.length + ' steps as a routine? Next time, just say "run my routine".',
@@ -2425,7 +3434,7 @@ function getVault() {
   return vault;
 }
 function getRecall() {
-  if (!recall) recall = createRecall({ chats: getChats(), vault: getVault(), vaultRoot });
+  if (!recall) recall = createRecall({ chats: getChats(), vault: getVault(), vaultRoot, diary: getDiary() });
   return recall;
 }
 function recallPanel() {
@@ -2455,7 +3464,7 @@ async function answerRecall(text, source, heardAt) {
   // An ask the model answers: "Let me check." at once (a cached line), and its
   // Claude Code process starting, while the passages are found.
   const kind = (parseRecallAsk(text) || {}).kind;
-  if (!['brief', 'today'].includes(kind)) { sayAck('recall', source, heardAt); warmRecallBrain(); }
+  if (!['brief', 'today', 'leftoff'].includes(kind)) { sayAck('recall', source, heardAt); warmRecallBrain(); }
   let r = null;
   state.busy = true;
   send('guide:state', { state: 'thinking', task: 'guide' });
@@ -2464,9 +3473,12 @@ async function answerRecall(text, source, heardAt) {
   routeLog('recall: ' + (r ? r.kind + ', ' + r.mode + (r.note ? ', ' + r.note : '') : 'not a memory ask'));
   if (!r) { restoreKnotState(); routeAnswer(classifyUtterance(text), text, source, heardAt); return; }
   if (r.mode === 'say') {
-    noteAsk(askModeFor(source), 'memory');
-    noteWin('memory');
-    const kicker = r.kind === 'brief' ? 'your brief' : r.kind === 'today' ? 'today' : 'your notes and chats';
+    // A diary question counts as recall, a name no shipped build has sent since
+    // 2026-11-16, so it can be told apart from a memory fact in the stats.
+    const feat = r.kind === 'leftoff' || (r.kind === 'recent' && !vaultRoot()) ? 'recall' : 'memory';
+    noteAsk(askModeFor(source), feat);
+    noteWin(feat);
+    const kicker = r.kind === 'brief' ? 'your brief' : r.kind === 'today' ? 'today' : r.kind === 'leftoff' ? 'where you left off' : r.kind === 'recent' && !vaultRoot() ? 'what you asked me' : 'your notes and chats';
     send('guide:bubble', { text: r.show, anchor: 'knot', task: 'ask', style: 'recall', kicker, actions: [{ id: 'dismiss', label: 'OK' }], sessionId: null, speak: voice ? r.say : undefined });
     restoreKnotState();
     return;
@@ -2626,7 +3638,7 @@ function buildActions() {
   const os = require('os');
   return createActions({
     probe: { request: (op, p, ms) => probe.request(op, p, ms) },
-    hands: { request: (op, p, ms) => { if (!/^mouse[.]/.test(op)) return getHands().request(op, p, ms); overlayMouse.set(true); handsMouseOps++; handsMouseAt = Date.now(); return Promise.resolve(getHands().request(op, p, ms)).finally(() => { handsMouseOps--; handsMouseAt = Date.now(); }); } },
+    hands: { request: (op, p, ms) => { if (op === 'keys.text') diaryTyped(30 * 60000); if (!/^mouse[.]/.test(op)) return getHands().request(op, p, ms); overlayMouse.set(true); handsMouseOps++; handsMouseAt = Date.now(); return Promise.resolve(getHands().request(op, p, ms)).finally(() => { handsMouseOps--; handsMouseAt = Date.now(); }); } },
     shell,
     pointAt: (rect, o) => {
       if (!win || win.isDestroyed()) return;
@@ -2687,10 +3699,24 @@ function getLedger() {
       if (rec && !(rec.timings && rec.timings.first_sound != null)) { const n = takeNeutral(); if (n) rec = Object.assign({}, rec, { timings: Object.assign({}, rec.timings || {}, { first_sound: n.ms }) }); }
       const out = record(rec);
       if (rec && rec.outcome === 'ok') noteWin(rec.feature);
+      try { noteAskSpeed(rec); } catch (_) { /* stats never break an answer */ }
       return out;
     };
   }
   return ledger;
+}
+// How long an answered ask took, and how long since the ask before it in this run (stats
+// ask_speed, tenth edition): the ledger's own numbers, one row per ask, nothing of what was said.
+// A walkthrough and a Hands task count once, at their first step; a solve noticed by itself, a
+// drawing and a background task are not asks. Which rows count is decided in src/ask-speed.js
+// (askFromLedger), where it is tested by what it does.
+let lastSpeedAsk = null;
+function noteAskSpeed(rec) {
+  if (typeof hooks.onAskSpeed !== 'function') return;
+  const ask = askFromLedger(rec, lastSpeedAsk, Date.now());
+  if (!ask) return;
+  lastSpeedAsk = { feature: ask.feature, startedAt: ask.startedAt };
+  hooks.onAskSpeed({ feature: ask.feature, ms: ask.ms, gapMs: ask.gapMs });
 }
 // The task system (companion/src/tasks), behind the tasks switch: a journal
 // under companion/tasks on this machine, one
@@ -3012,7 +4038,12 @@ function companionGuideContext(llm) {
 // answers, or when the pool is not available.
 function warmGuideBrain() {
   // The voice model loads while the person talks, so the first line is not late.
-  try { if (store.getSettings().voice && store.getSettings().voice !== 'system') getVoice().warm(); } catch (_) { /* never breaks an ask */ }
+  // Fable is the voice unless the Windows one was chosen: no choice made counts as
+  // Fable (src/voice voiceName). Before 0.1.40 only a voice picked by hand was
+  // loaded again here, so after Fable's 30 quiet minutes every reply was in the
+  // Windows voice for the rest of the day: the renderer speaks in Fable only
+  // when it is loaded, and nothing else loaded it.
+  try { const st = getVoice().status(); if (st.installed && st.voice !== 'system' && !st.ready) getVoice().warm(); } catch (_) { /* never breaks an ask */ }
   if (typeof hooks.desktopWarm !== 'function') return;
   try {
     const own = createLLM(store.getSettings());
@@ -3427,15 +4458,63 @@ async function guideWords(cap) {
   const t0 = Date.now();
   const words = await ocrWords(jpeg, capturesDir(), probe);
   console.log('[guide] marks: ' + words.lines.length + ' lines of words read in ' + (Date.now() - t0) + 'ms (' + words.width + 'x' + words.height + ')');
+  // The picture these boxes are in, for a second read of what this one left out.
+  Object.defineProperty(words, 'picture', { value: jpeg, enumerable: false });
   return words;
+}
+// The second read (src/guide/reread.js): Windows OCR leaves out a line made of
+// one-character words ("x = 9") and now and then half of a short one. Each
+// line of ink the first read did not cover is put behind a word from the same
+// page on one sheet, the sheet is read, and the words go back where their ink
+// is. -> { ocr, lines, words } with the lines it added, or null. About a tenth
+// of a second here and one more read in the probe.
+async function guideReread(words) {
+  const jpeg = words && words.picture;
+  if (!jpeg) return null;
+  const t0 = Date.now();
+  const img = nativeImage.createFromBuffer(jpeg);
+  const size = img.getSize();
+  if (size.width !== words.width || size.height !== words.height) return null;
+  const bgra = img.toBitmap();
+  const found = missedLines(bgra, size.width, size.height, words);
+  const sheet = buildSheet(bgra, size.width, size.height, words, found);
+  const findMs = Date.now() - t0;
+  if (!sheet) { console.log('[guide] marks: second read: no missed lines (' + findMs + ' ms)'); return null; }
+  const png = nativeImage.createFromBitmap(sheet.buf, { width: sheet.width, height: sheet.height }).toPNG();
+  const read = await ocrWords(png, capturesDir(), probe, '.png');
+  const back = readSheet(read, sheet);
+  const merged = mergeReread(words, sheet, back);
+  console.log('[guide] marks: second read of ' + sheet.rows.length + ' missed line(s): ' + merged.lines + ' put in (' + merged.words + ' words), ' + findMs + ' ms to find them, ' + (Date.now() - t0) + ' ms in all');
+  // NUS_GUIDE_DEBUG=1: the sheet and what came back, beside the other guide logs (never leaves this computer).
+  if (process.env.NUS_GUIDE_DEBUG === '1') {
+    try {
+      const dbg = path.join(app.getPath('userData'), 'companion', 'debug');
+      fs.mkdirSync(dbg, { recursive: true });
+      fs.writeFileSync(path.join(dbg, 'reread-sheet.png'), png);
+      fs.writeFileSync(path.join(dbg, 'reread-last.json'), JSON.stringify({ rows: sheet.rows.map((r, i) => ({ box: r.box, read: back[i].map((w) => w.t).join(' ') })), added: merged.lines, findMs, ms: Date.now() - t0 }));
+    } catch (_) { /* a debug file never breaks a mark */ }
+  }
+  return merged.lines ? merged : null;
 }
 // Find on the screen (src/guide/find.js): the ask's words are looked for among
 // the words Windows reads off the screen, before the reflex layer, Hands or a
 // model see them. -> true when the thing was there and is now ringed. One
 // capture and one word read, about half a second; false costs the ask that
 // and nothing else, and it then routes exactly as it did before.
+// "Play the Mourinho video", "click Save" (find.js actAsk) are found and ringed
+// the same way; then, only with Hands on, one place found and the ask not from
+// the open mic (which hears the whole room), Hands clicks it with its own
+// consent (HandsAgent.clickFound) a beat after the ring, so the person sees
+// where it is going. Hands off: the ring and a line say where it is.
+// What keeps that click honest (security review 2026-11-24): an act uses only a
+// place that has every word said (actHits); the card is judged on the whole
+// label read off the screen and on what Windows says is under the point, never
+// on the matched words alone (hits[].control, clickFound); several places with
+// Hands on go to Hands, which sees the screen and picks, as before 0.1.40; and
+// the click lands on the picture or the words said, not on a line under them.
+const FOUND_CLICK_DELAY_MS = 600;
 async function findOnScreen(text, source, heardAt) {
-  const ask = findAsk(text);
+  const ask = findAsk(text) || actAsk(text);
   if (!ask) return false;
   const g = getGuide();
   if (!g.drawOn()) return false;
@@ -3451,8 +4530,14 @@ async function findOnScreen(text, source, heardAt) {
     words = cap ? await guideWords(cap) : null;
   } catch (e) { routeLog('find: could not read the screen (' + String(e.message || e).slice(0, 80) + '), routing on'); return false; }
   if (!cap || !words || !cap.display) return false;
-  const hits = locate(ask, words);
+  let hits = locate(ask, words);
+  if (ask.act) hits = actHits(ask, hits);
   if (!hits.length) { routeLog('find: "' + ask.phrase.slice(0, 60) + '" is not on the screen (' + (Date.now() - t0) + ' ms), routing on'); return false; }
+  const roomMic = source === 'voice' && OPEN_MIC;
+  const handsClicks = Boolean(ask.act && handsOn() && !roomMic);
+  if (handsClicks && hits.length > 1) { routeLog('find: "' + ask.phrase.slice(0, 60) + '" is in ' + hits.length + ' places, Hands takes it (' + (Date.now() - t0) + ' ms)'); return false; }
+  // Three rings at most, as for a find (an act is handed more places than that so none is missed).
+  if (hits.length > 3) hits = hits.slice(0, 3);
   const origin = screen.dipToScreenPoint({ x: cap.display.bounds.x, y: cap.display.bounds.y });
   const fx = cap.pxWidth / words.width, fy = cap.pxHeight / words.height;
   const toPhys = (r) => ({ x: Math.round(origin.x + r.x * fx), y: Math.round(origin.y + r.y * fy), w: Math.max(1, Math.round(r.w * fx)), h: Math.max(1, Math.round(r.h * fy)) });
@@ -3462,8 +4547,12 @@ async function findOnScreen(text, source, heardAt) {
   let whole = 0;
   let pixels = null;
   if (ask.item && cap.image) { try { const sz = cap.image.getSize(); pixels = { buf: cap.image.toBitmap(), w: sz.width, h: sz.height, k: sz.width / words.width }; } catch (_) { pixels = null; } }
+  // Where a click would go: the picture when the thing was framed with one, else
+  // the words that were said. Never the middle of the block, which can be the
+  // line under the title (who posted it).
+  const clickAt = [];
   const rects = hits.map((h) => {
-    if (!ask.item) return toPhys(h.rect);
+    if (!ask.item) { clickAt.push({ rect: toPhys(h.rect), onWords: true }); return toPhys(h.rect); }
     let item = null;
     if (pixels) {
       const k = pixels.k, b = { x: h.block.x * k, y: h.block.y * k, w: h.block.w * k, h: h.block.h * k };
@@ -3471,6 +4560,8 @@ async function findOnScreen(text, source, heardAt) {
       if (grown) item = { x: grown.x / k, y: grown.y / k, w: grown.w / k, h: grown.h / k };
     }
     if (item) whole += 1;
+    const picture = item && h.block.y - item.y > h.lineHeight * 2 ? { x: item.x, y: item.y, w: item.w, h: h.block.y - item.y } : null;
+    clickAt.push({ rect: toPhys(picture || h.rect), onWords: !picture });
     return Object.assign(toPhys(item || h.block), { frame: true });
   });
   // NUS_GUIDE_DEBUG=1: what this find saw, kept beside the other guide logs (the picture never leaves this computer).
@@ -3479,12 +4570,29 @@ async function findOnScreen(text, source, heardAt) {
       const dbg = path.join(app.getPath('userData'), 'companion', 'debug');
       fs.mkdirSync(dbg, { recursive: true });
       if (cap.jpeg) fs.writeFileSync(path.join(dbg, 'find-last.jpg'), cap.jpeg);
-      fs.writeFileSync(path.join(dbg, 'find-last.json'), JSON.stringify({ ask, words: { width: words.width, height: words.height }, picture: pixels ? { w: pixels.w, h: pixels.h, k: pixels.k, bytes: pixels.buf.length } : null, hits: hits.map((h) => ({ rect: h.rect, block: h.block, lineHeight: h.lineHeight, text: h.text })), rects }));
+      fs.writeFileSync(path.join(dbg, 'find-last.json'), JSON.stringify({ ask, words: { width: words.width, height: words.height }, picture: pixels ? { w: pixels.w, h: pixels.h, k: pixels.k, bytes: pixels.buf.length } : null, hits: hits.map((h) => ({ rect: h.rect, block: h.block, lineHeight: h.lineHeight, text: h.text, control: h.control })), rects, clickAt }));
     } catch (_) { /* a debug file never breaks a find */ }
   }
   if (g.active()) g.dismiss('find');
   routeLog('-> found on the screen: "' + ask.phrase.slice(0, 60) + '" at "' + hits[0].text.slice(0, 60) + '"' + (hits.length > 1 ? ' and ' + (hits.length - 1) + ' more' : '') + ' (' + hits[0].matched + ' of ' + hits[0].of + ' words' + (ask.item ? ', ' + whole + ' with its picture' : '') + ', ' + (Date.now() - t0) + ' ms)');
-  if (!g.found(text, source === 'typed' ? 'typed' : 'voice', { rects, cap, line: foundLine(hits), askedAt: heardAt })) return false;
+  const clicks = handsClicks && hits.length === 1;
+  // The words read off the screen inside a rectangle (physical pixels): what is written on the control a click lands on.
+  const wordsInside = (r) => {
+    if (!r) return '';
+    const out = [];
+    for (const l of words.lines || []) for (const w of l.words || []) {
+      const p = toPhys(w), cx = p.x + p.w / 2, cy = p.y + p.h / 2;
+      if (cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h) { out.push(String(w.t)); if (out.length >= 40) return out.join(' '); }
+    }
+    return out.join(' ');
+  };
+  if (!g.found(text, source === 'typed' ? 'typed' : 'voice', { rects, cap, line: ask.act ? actLine(ask, hits, clicks) : foundLine(hits), askedAt: heardAt })) return false;
+  if (ask.act) routeLog('find: ' + ask.verb + (clicks ? ', Hands clicks it' : hits.length > 1 ? ', ' + hits.length + ' places, all ringed' : handsOn() ? ' (room mic: not clicked)' : ' (Hands off: ringed, not clicked)'));
+  if (clicks) {
+    setTimeout(() => {
+      try { getAgent().clickFound({ rect: clickAt[0].rect, onWords: clickAt[0].onWords, name: hits[0].text, control: hits[0].control, said: text, tokens: ask.tokens, content: Boolean(ask.media), inside: wordsInside, cap, originPhys: origin, source: source === 'typed' ? 'typed' : 'voice', double: ask.double }).catch((e) => routeLog('find: the click failed (' + String(e.message || e).slice(0, 80) + ')')); } catch (e) { routeLog('find: no Hands to click (' + String(e.message || e).slice(0, 80) + ')'); }
+    }, FOUND_CLICK_DELAY_MS);
+  }
   noteAsk(askModeFor(source), 'guide'); noteWin('guide');
   return true;
 }
@@ -3553,7 +4661,7 @@ function getGuide() {
     // wait, which brain answered, how it ended), and in the debug log when asked.
     onTiming: (rec) => {
       guideDebugLog('guide-timing.jsonl', rec);
-      getLedger().record({ feature: 'guide', provider: rec.provider, outcome: rec.end === 'explain' ? 'explain' : 'ok', ms: rec.total, warm: rec.prefetch !== 'miss' && rec.prefetch !== 'off',
+      getLedger().record({ feature: 'guide', step: rec.step, provider: rec.provider, outcome: rec.failed ? 'error' : rec.end === 'explain' ? 'explain' : 'ok', ms: rec.total, warm: rec.prefetch !== 'miss' && rec.prefetch !== 'off',
         timings: { looked: rec.cap, first_speech: rec.firstSpeech, first_point: rec.point, model_done: rec.model, jev: rec.jev }, note: rec.how + ' in ' + (rec.app || '') });
     },
     onFast: (rec) => guideDebugLog('fastpoint.jsonl', rec),
@@ -3570,6 +4678,7 @@ function getGuide() {
     // and draw almost nothing.
     drawOn: () => process.platform === 'win32' && process.env.NUS_DRAW !== '0' && store.getSettings().drawOnScreen !== false,
     readWords: guideWords,
+    rereadWords: guideReread,
     brightness: captureBrightness,
     // The front window's own words (uia.text, never a password field), for a
     // drawing answer about the whole page. null when the window gives none.
@@ -3586,7 +4695,7 @@ function getGuide() {
       guideDebugLog('marks.jsonl', Object.assign({ at: Date.now() }, rec));
       // What an answer drew and what it could not place, in the route log (words quoted off the
       // screen, on this computer only, like the asks beside them).
-      routeLog('marks: ' + rec.drawn + ' of ' + rec.asked + ' drawn' + (rec.model ? ' (' + rec.model + ')' : '') + (rec.firstMs != null ? ', first word ' + rec.firstMs + ' ms, done ' + rec.modelMs + ' ms' : '') + (rec.missed && rec.missed.length ? ', not placed: ' + rec.missed.join('; ') : ''));
+      routeLog('marks: ' + rec.drawn + ' of ' + rec.asked + ' drawn' + (rec.model ? ' (' + rec.model + ')' : '') + (rec.reread ? ', ' + rec.reread + ' by the second read' : '') + (rec.firstMs != null ? ', first word ' + rec.firstMs + ' ms, done ' + rec.modelMs + ' ms' : '') + (rec.missed && rec.missed.length ? ', not placed: ' + rec.missed.join('; ') : ''));
       getLedger().record({ feature: 'draw', provider: rec.provider, outcome: rec.drawn ? 'ok' : 'none', ms: 0, note: rec.drawn + ' of ' + rec.asked + ' marks' + (rec.sources.length ? ' (' + rec.sources.join(', ') + ')' : '') + ' in ' + (rec.app || '') });
     },
     get probe() { return probe; },
@@ -3751,7 +4860,7 @@ const PTT_TAP_MS = 300;
 const PTT_MAX_MS = 20000;
 const PTT_MIN_BYTES = Math.floor(16000 * 2 * 0.35);
 const VK_SPACE = 32;
-const ptt = { held: false, chunks: [], startedAt: 0, timer: null, accelerator: null, vk: VK_SPACE, chord: null, streaming: false, finals: 0, press: 0 };
+const ptt = { held: false, chunks: [], startedAt: 0, timer: null, accelerator: null, vk: VK_SPACE, chord: null, streaming: false, finals: 0, press: 0, lastPressAt: 0 };
 // Open mic for the reflex layer: one press starts listening, the next ends it.
 let OPEN_MIC = process.env.NUS_REFLEX_OPENMIC === '1';
 const OPEN_MIC_MAX_MS = 180000;
@@ -3771,7 +4880,7 @@ function getListener() {
         routeUtterance(text, 'voice', meta.heardAt, meta.seg);
         return true;
       },
-      onPartial: (text, meta) => { showHeard(text); if (ptt.heldText || heardBack(text) || selection || assignment?.isOn() || classifyAsk(text, false)) return; if (parseRecallAsk(text)) { warmRecallBrain(); return; } earlyGuideRead(text, 'voice'); if (!state.busy && !ownPath(text) && !handsClaims(text) && !handsFollowUp(text) && !(agent && agent.active())) getReflex().handle(text, { final: false, uttId: meta && meta.seg, keyed: !OPEN_MIC }).catch(() => {}); },
+      onPartial: (text, meta) => { showHeard(text); if (ptt.heldText || heardBack(text) || selection || assignment?.isOn() || classifyAsk(text, false)) return; if (morningAskPending() || layerWords(text)) return; if (parseRecallAsk(text)) { warmRecallBrain(); return; } earlyGuideRead(text, 'voice'); if (!state.busy && !ownPath(text) && !handsClaims(text) && !handsFollowUp(text) && !(agent && agent.active())) getReflex().handle(text, { final: false, uttId: meta && meta.seg, keyed: !OPEN_MIC }).catch(() => {}); },
       // Names whisper should know: the product, and the people and courses in memory.
       vocabulary: () => whisperVocabulary(),
       // The optional engine for finished sentences; nothing changes until it is on and loaded.
@@ -3998,8 +5107,14 @@ function pttStart() {
   warmGuideBrain();
   // The resident whisper (src/whisper-server.js) loads while the person talks.
   try { require('../src/stt-local').warm(); } catch (_) { /* whisper-cli carries on */ }
-  // So does Parakeet, when it is switched on and installed; whisper covers until it is up.
-  try { getParakeet().warm(); } catch (_) { /* whisper answers */ }
+  // So does Parakeet, when it is switched on and installed, but only in a run of
+  // asks (src/voice/parakeet.js pressLoads): the press that loads it is written
+  // down by whisper anyway, and the load slows that ask. Whisper covers until it is up.
+  try {
+    const pk = getParakeet(), at = Date.now();
+    if (pressLoads({ ready: pk.ready(), loading: pk.status().loading, lastPressAt: ptt.lastPressAt, now: at })) pk.warm();
+    ptt.lastPressAt = at;
+  } catch (_) { /* whisper answers */ }
   if (ptt.streaming) getListener().reset();
   send('ptt:state', { held: true });
   send('guide:state', { state: 'listening', task: 'guide' });
@@ -4902,6 +6017,19 @@ async function routeUtterance(text, source, heard, uttId, assignmentAlreadyCheck
   // "Good job", "thanks", "that was fast": one word back, no model. More words
   // after it ("thanks, now open Word") drop the small talk and route the rest.
   { const st = knotBusyWithSomething() ? null : smallTalk(text); if (st) { if (!st.rest) { sayShort(st.line, source, heardAt, 'small talk'); return; } routeLog('small talk dropped, rest "' + st.rest.slice(0, 80) + '"'); text = st.rest; } }
+  // "Remember how I did that", "do my morning routine", "stop doing that every
+  // morning", "watch my Gmail for OA", "stop watching for OA": routines and
+  // watches, read by code. Ahead of the stop check below, which would take
+  // "stop doing that every morning" for a plain stop, and ahead of the reflex
+  // layer, whose "remember ..." rule would save "how I did that" as a note.
+  if (!(agent && agent.active()) && !(assignment && assignment.isOn())) {
+    // The words right after "What do you open first every day?" may be the answer.
+    if (morningAskPending() && await morningAnswer(text, source, heardAt)) return;
+    if (await routineFromWords(text, source, heardAt)) return;
+    if (await watchFromWords(text, source, heardAt)) return;
+    // "Add ... to my list", "move the lab to Friday", "mark it done", "show my list".
+    if (await listFromWords(text, source, heardAt)) return;
+  }
   // "Stop", "I got it from here": the Knot stops talking at once and winds up
   // whatever it was doing. No model, no reflex layer. (Assignment mode reads
   // its own words, "stop" included, as it always has.)
@@ -4918,7 +6046,7 @@ async function routeUtterance(text, source, heard, uttId, assignmentAlreadyCheck
   // to the guide, which looked for a dashboard on the screen).
   if (/^\s*(?:(?:no|hey|ok|okay|so|please|nus)[,\s]+)*(?:open|show|bring up|pull up|go to)\b[^.?!]{0,40}\b(?:dashboard|home window)\b/i.test(text)) { routeLog('-> dashboard'); if (hooks.showDesktop) hooks.showDesktop(); sayAck('sure', source, heardAt); restoreKnotState(); return; }
   // "What did I ask you earlier": this session's own asks, read back, no model.
-  if (/\bwhat\s+(?:did|have)\s+i\s+(?:ask(?:ed)?|tell|told|say|said)\s+(?:you|to you)\b.*\b(?:earlier|before|today|so far|this session|last time|a minute ago|just now)\b|\bwhat\s+(?:did|have)\s+i\s+ask(?:ed)?\s+you\s*(?:to do)?\s*[?.!]*$/i.test(text)) { const prior = recentAsks.filter((a) => Date.now() - a.at < 6 * 3600000).slice(-6); const line = prior.length ? 'Earlier you asked: ' + prior.map((a) => '"' + a.text.replace(/[.?!]+$/, '') + '"').join(', ') + '.' : 'Nothing yet this session.'; routeLog('-> recent asks (' + prior.length + ')'); sayShort(line, source, heardAt, 'recent asks'); return; }
+  if (/\bwhat\s+(?:did|have)\s+i\s+(?:ask(?:ed)?|tell|told|say|said)\s+(?:you|to you)\b.*\b(?:earlier|before|today|so far|this session|last time|a minute ago|just now)\b|\bwhat\s+(?:did|have)\s+i\s+ask(?:ed)?\s+you\s*(?:to do)?\s*[?.!]*$/i.test(text)) { const prior = recentAsks.filter((a) => Date.now() - a.at < 6 * 3600000).slice(-6); const line = prior.length ? 'Earlier you asked: ' + prior.map((a) => '"' + a.text.replace(/[.?!]+$/, '') + '"').join(', ') + '.' : ((() => { try { return (getDiary().leftOff({ includeToday: true }) || {}).line; } catch (_) { return ''; } })() || 'Nothing yet this session.'); routeLog('-> recent asks (' + prior.length + ')'); sayShort(line, source, heardAt, 'recent asks'); return; }
   noteAsked(text);
   if (handsFollowUp(text)) { routeLog('-> Hands, same task: "' + String(text).slice(0, 80) + '"'); sayAck('hands', source, heardAt); noteAsk(askModeFor(source), 'hands'); if (guide && guide.active()) guide.dismiss('voice'); agent.followUp(text, source === 'typed' ? 'typed' : 'voice', { askedAt: heardAt }); return; }
   // "Sorry, it's room 212" right after "remember my dorm is Clark Hall, room 211":
@@ -4999,6 +6127,9 @@ function noteAsked(text) {
   const t = String(text).trim();
   recentAsks.push({ text: t.slice(0, 80), full: t.slice(0, 400), at: Date.now() });
   if (recentAsks.length > 40) recentAsks.shift();
+  // And in the diary, which outlives a restart (src/diary.js keeps no typed
+  // text and nothing that looks like a card number or a password).
+  diaryAsk(t);
 }
 // The switches a person can flip by voice. Keys are settings keys; the label
 // is what the Knot says back.
@@ -5977,6 +7108,39 @@ function initCompanion(providedHooks = {}) {
     contactStatus,
     contactGive: (email) => contactGive(email, 'home'),
     contactDecline,
+    // The diary on the dashboard: read it, delete a line or all of it, switch it off.
+    diaryPanel: () => getDiary().panel(),
+    diaryRemove: (id) => { getDiary().remove(String(id || '')); return getDiary().panel(); },
+    diaryClear: () => { getDiary().clear(); return getDiary().panel(); },
+    diarySetOn: (on) => { applySettingsPatch({ diary: on !== false }); return getDiary().panel(); },
+    // Watches on the dashboard: what is looked for, what was found, and Remove.
+    watchesList: () => getWatches().list(),
+    watchRemove: (id) => { getWatches().remove(String(id || '')); return getWatches().list(); },
+    // The person's list on the dashboard (src/todo.js): read it with where each
+    // item came from, paste a list and pick its lines, fix a date, tick one
+    // off, and forget an item or a whole source. Nothing here asks a model.
+    listPanel: () => getTodo().panel(todayKey()),
+    listPreview: (text) => require('./src/todo-lines').extractLines(String(text || '').slice(0, 8000), { today: todayKey() }),
+    listAddPasted: (label, picks) => {
+      const T = getTodo();
+      const rows = (Array.isArray(picks) ? picks : []).slice(0, 40).filter((p) => p && p.key && p.label);
+      if (!rows.length) return T.panel(todayKey());
+      const src = T.addSource(String(label || 'Pasted list').slice(0, 60), { kind: 'pasted' });
+      for (const p of rows) T.confirmTask(src, String(p.key).slice(0, 80), String(p.label).slice(0, 200), p.due ? String(p.due) : null);
+      return T.panel(todayKey());
+    },
+    listDone: (id) => { getTodo().markDone(String(id || '')); return getTodo().panel(todayKey()); },
+    listMove: (id, due) => { getTodo().correctDate(String(id || ''), due ? String(due) : null); return getTodo().panel(todayKey()); },
+    listForgetTask: (id) => { getTodo().forgetTask(String(id || '')); return getTodo().panel(todayKey()); },
+    listForgetSource: (id) => { getTodo().forgetSource(String(id || '')); return getTodo().panel(todayKey()); },
+    listSourceOn: (id, on) => { getTodo().setSourceEnabled(String(id || ''), on === true); return getTodo().panel(todayKey()); },
+    listSetOn: (on) => { getTodo().setEnabled(on === true); return getTodo().panel(todayKey()); },
+    // The morning set-up from the dashboard: the same first card the Knot shows.
+    morningSetup: () => { forceShow(); setupStart(''); return true; },
+    // The person is back (app start, wake, unlock): the greeting gets its moment.
+    greetSoon,
+    // A morning routine was switched on from the dashboard: it first runs at the next start of day.
+    routineSet: () => { try { getRetention().routineSet(); } catch (_) { /* it runs a little early at worst */ } return true; },
   };
 }
 // My Nus for the dashboard (companion/src/my-nus.js): worked out here, sent nowhere.

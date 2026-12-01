@@ -162,6 +162,20 @@ function createActions({ probe, hands, shell, pointAt, settleThread, launchApp, 
   // into the Companion itself.
   const keyTarget = (ctx) => ({ hwnd: ctx && ctx.fg && ctx.fg.hwnd ? ctx.fg.hwnd : undefined, selfPid: selfPid > 0 ? selfPid : undefined });
 
+  // What Windows says sits at a point. One read serves the card and the click
+  // that follows it at once (HandsAgent.lookUnder, then click), so a click by
+  // place does not ask Windows twice; a click that waited on a card reads again.
+  const UNDER_KEEP_MS = 400;
+  let lastUnder = null;
+  async function elementAt(p) {
+    if (!probe) return null;
+    if (lastUnder && lastUnder.x === p.x && lastUnder.y === p.y && Date.now() - lastUnder.at < UNDER_KEEP_MS) return lastUnder.element;
+    let el = null;
+    try { const r = await probe.request('uia.frompoint', { x: p.x, y: p.y, ignorePid: selfPid }, 1200); el = (r && r.element) || null; } catch (_) { el = null; }
+    lastUnder = { x: p.x, y: p.y, at: Date.now(), element: el };
+    return el;
+  }
+
   // The point to act on, from an element (its centre) or a fraction of the screen.
   async function resolvePoint(args, ctx) {
     const el = findElement(args, ctx.elements);
@@ -169,8 +183,7 @@ function createActions({ probe, hands, shell, pointAt, settleThread, launchApp, 
     const p = fractionToPhys(args, ctx.cap, ctx.originPhys);
     if (!p) return null;
     // A point on the screenshot: ask Windows what sits there, so the report (and the card) can name it.
-    let under = null;
-    if (probe) { try { const r = await probe.request('uia.frompoint', { x: p.x, y: p.y, ignorePid: selfPid }, 1200); under = r && r.element; } catch (_) { under = null; } }
+    const under = await elementAt(p);
     return { point: p, rect: under && under.rect ? under.rect : { x: p.x - 4, y: p.y - 4, w: 8, h: 8 }, name: under ? under.name || '' : '', type: under ? under.type || '' : '', element: under };
   }
 
@@ -361,7 +374,20 @@ function createActions({ probe, hands, shell, pointAt, settleThread, launchApp, 
     catch (e) { say('[hands] ' + name + ' failed: ' + e.message); return { ok: false, report: name + ' failed: ' + clip(e.message, 100) }; }
   }
 
-  return { run, names: Object.keys(actions), findElement, parseKeys };
+  // What Windows says sits under a click by place (x and y on the screenshot),
+  // read before the click so its card can be judged on the control itself
+  // (HandsAgent.lookUnder). -> { name, type, rect, fallback } or null. fallback: the
+  // hit test found no control a person acts on there, only what frames it (a
+  // pane, the page), whose name is not a label. Read-only, one probe call.
+  async function under(args, ctx) {
+    if (!probe) return null;
+    const p = fractionToPhys(args || {}, ctx && ctx.cap, ctx && ctx.originPhys);
+    if (!p) return null;
+    const el = await elementAt(p);
+    return el ? { name: String(el.name || ''), type: String(el.type || ''), rect: el.rect || null, fallback: Boolean(el.fallback) } : null;
+  }
+
+  return { run, names: Object.keys(actions), findElement, parseKeys, under };
 }
 
 // Windows search over the home folders, by name, newest first. PowerShell is

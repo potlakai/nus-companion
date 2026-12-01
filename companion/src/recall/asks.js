@@ -7,6 +7,7 @@
 //   chats    "what did I ask Claude about FPL", "across my chats, ...", "in my chats ..."
 //   recent   "what was I working on last week"
 //   vault    "what's in my vault about the telemetry contract", "search my notes for ..."
+//   leftoff  "where did I leave off", "what did I ask you yesterday"
 //
 // -> { kind, query, sinceMs, label, picks } or null. Anything else routes as before.
 
@@ -38,6 +39,17 @@ const RECENT = [
   /\bwhat\s+(was|were|have|had)\s+(i|we)\s+(been\s+)?(working on|doing|busy with|focused on|up to|building|thinking about)\b/i,
   /\b(last|this|past)\s+(week|few days|couple of days|month)\b.*\b(i|we)\s+(was|were|have been|had been)?\s*(working on|doing|busy with|focused on|building)\b/i,
   /\b(i|we)\s+(was|were)\s+(working on|doing|building)\b.*\b(last|this|past)\s+(week|few days|month)\b/i,
+];
+// Where they left off with Nus itself, answered from the diary (src/diary.js)
+// with no model: "where did I leave off", "where was I", "pick up where I left
+// off", "what did I ask you yesterday". Checked after RECENT, so "what was I
+// working on last week" still reads the notes and chats as before.
+const LEFTOFF = [
+  /\bwhere\s+(?:did|have|was|were)\s+(?:i|we)\s+(?:leave|left|leaving)\s+off\b/i,
+  /^\s*(?:(?:hey|ok|okay|so|um|uh|please|nus|wait|now|and)[\s,]+)*where\s+was\s+i\s*[?.!]*\s*$/i,
+  /\b(?:pick|picking)\s+(?:it\s+|this\s+|that\s+|things\s+)?(?:back\s+)?up\s+where\s+(?:i|we)\s+left\s+off\b/i,
+  /\b(?:continue|resume|carry\s+on\s+with|get\s+back\s+to|go\s+back\s+to)\s+(?:what|where)\s+(?:i|we)\s+(?:was|were|left)\b/i,
+  /\bwhat\s+did\s+i\s+(?:do|ask(?:\s+you)?|work\s+on)\s+(?:yesterday|last\s+time|last\s+night)\b/i,
 ];
 const VAULT = [
   /\b(in|from|across|search|check|through)\s+(my|the)\s+(vault|notes|second brain|obsidian)\b/i,
@@ -88,6 +100,7 @@ function parseRecallAsk(text, { now = Date.now() } = {}) {
   if (CHATS.some((re) => re.test(t)) && QUESTION.test(t)) return { kind: 'chats', query: t, ...win };
   if (RECENT.some((re) => re.test(t))) return { kind: 'recent', query: t, ...(win.sinceMs ? win : { sinceMs: now - 7 * 86400000, label: 'the last week' }) };
   if (VAULT.some((re) => re.test(t))) return { kind: 'vault', query: t, ...win };
+  if (LEFTOFF.some((re) => re.test(t))) return { kind: 'leftoff', query: t, ...win };
   return null;
 }
 

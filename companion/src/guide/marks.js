@@ -42,7 +42,7 @@ function clip(s, n) { s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim()
 // be placed is not drawn.
 const PEN_RULES = [
   'You are checking their work the way a good teacher does, with a red pen on their own screen.',
-  'After the sentence that names a mistake, mark it: [WRONG:"27" = 15]. In the quotes goes the smallest wrong piece exactly as written on the screen: the wrong number or the wrong word or two, not the whole line. After the equals sign goes what it should be: one number or at most four words. The pen rings the mistake and writes the fix beside it. With no short fix, leave that part out: [WRONG:"their going"]',
+  'After the sentence that names a mistake, mark it: [WRONG:"27" = 15]. In the quotes goes the smallest wrong piece exactly as written on the screen: the wrong number or the wrong word or two, not the whole line. One digit or one letter alone is too small to find: quote it with what is beside it, like "x = 9". After the equals sign goes what it should be: one number or at most four words. The pen rings the mistake and writes the fix beside it. With no short fix, leave that part out: [WRONG:"their going"]',
   'After a sentence that says a part is right, you may tick it: [RIGHT:"x = 4"]',
   'A tag goes after its sentence, never inside it, and never all together at the end. Mark every real mistake, up to five, and at most one tick. If nothing is wrong, say so plainly and mark nothing as wrong.',
   'Say the fix in the sentence as well. Only mark what is really on this screen. Never say a tag out loud.',
@@ -159,6 +159,8 @@ function parseOcrWords(raw) {
 }
 
 const norm = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu, '');
+// A word of working: letters, digits and the signs of a sum, nothing else.
+const MATHS = /^[\p{L}\p{N}+\-−=×÷*/^().,:<>]+$/u;
 
 function editWithin(a, b, max) {
   if (Math.abs(a.length - b.length) > max) return false;
@@ -232,7 +234,28 @@ function findWords(query, ocr, opts = {}) {
       }
     }
   }
-  // 3. For the red pen only (opts.partial): the one line that holds most of the
+  // 3. For the red pen only (opts.partial): a number OCR ran together with what
+  // is round it ("3x=27" read as one word, the quote "27"), on its own share of
+  // that word's box, by its place among the letters. Only a whole number, only
+  // in a short word of working, and only when it is there once.
+  if (!hits.length && opts.partial && /^\d{2,}$/.test(String(query).trim())) {
+    const q = String(query).trim();
+    const cuts = [];
+    for (const e of flat) {
+      const t = String(e.w.t);
+      if (t.length > 14 || /^\d+$/.test(t) || !MATHS.test(t)) continue;
+      for (let at = t.indexOf(q); at >= 0; at = t.indexOf(q, at + 1)) {
+        const end = at + q.length;
+        const digit = (i) => i >= 0 && i < t.length && /\d/.test(t[i]);
+        // Part of a longer number ("1,250", "2.75", "127"): not this number.
+        if (digit(at - 1) || digit(end) || (/[.,]/.test(t[at - 1] || '') && digit(at - 2)) || (/[.,]/.test(t[end] || '') && digit(end + 1))) continue;
+        const k = e.w.w / t.length;
+        cuts.push({ s: q, li: e.li, w: { t: q, x: e.w.x + at * k, y: e.w.y, w: q.length * k, h: e.w.h } });
+      }
+    }
+    if (cuts.length === 1 && inside(cuts)) hits.push({ ws: cuts, score: 0.5 });
+  }
+  // 4. For the red pen only (opts.partial): the one line that holds most of the
   // words, when OCR dropped a sign or a letter of the rest ("3x = 27" read as
   // "3x 27", or only "27"). It must hold at least half of them, one of two or
   // more characters, and no other line may hold as many.
@@ -468,6 +491,26 @@ function wordsToTheRight(rect, fix, ctx) {
   return false;
 }
 
+// The words around a mark (physical pixels), for placing the fix the pen
+// writes so it covers none of them (renderer/marks.js placeNote): those inside
+// a box this many line heights above and below the mark and this many pixels
+// either side. At most MAX_NEAR, nearest first.
+const MAX_NEAR = 160;
+function nearWords(rects, ctx, { lines = 7, across = 640 } = {}) {
+  if (!rects || !rects.length || !ctx || !hasOcr(ctx)) return [];
+  const u = unionRect(rects);
+  const lh = Math.max(...rects.map((r) => r.h));
+  const area = { x: u.x - across, y: u.y - lines * lh, w: u.w + across * 2, h: u.h + lines * lh * 2 };
+  const out = [];
+  for (const line of ctx.ocr.lines) for (const w of line.words || []) {
+    const r = imageToPhys(w, ctx.ocr, ctx);
+    if (r.x < area.x + area.w && r.x + r.w > area.x && r.y < area.y + area.h && r.y + r.h > area.y) out.push(r);
+  }
+  const c = centre(u);
+  out.sort((a, b) => Math.hypot(a.x + a.w / 2 - c.x, a.y + a.h / 2 - c.y) - Math.hypot(b.x + b.w / 2 - c.x, b.y + b.h / 2 - c.y));
+  return out.slice(0, MAX_NEAR);
+}
+
 // The same place marked twice is drawn once.
 function sameMark(a, b) {
   if (!a || !b || a.shape !== b.shape) return false;
@@ -475,4 +518,4 @@ function sameMark(a, b) {
   return iou(a.rects[0], b.rects[0]) > 0.8;
 }
 
-module.exports = { DRAW_RULES, PEN_RULES, SHAPES, MAX_MARKS, MAX_LINES, parseTarget, parseMarkTag, parseOcrWords, findWords, resolveMark, sameMark, bboxPhys, elementByName, norm };
+module.exports = { DRAW_RULES, PEN_RULES, SHAPES, MAX_MARKS, MAX_LINES, parseTarget, parseMarkTag, parseOcrWords, findWords, resolveMark, sameMark, bboxPhys, elementByName, nearWords, norm };

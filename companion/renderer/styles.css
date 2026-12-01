@@ -1017,6 +1017,9 @@ html:not(.standalone) [data-standalone-only]{display:none!important}
 #marks-layer .mark-wrong .mark-ink, #marks-layer .mark-right .mark-ink { stroke: rgb(13,15,25); }
 #marks-layer .mark-note { font-family: 'Ink Free', 'Segoe Print', 'Bradley Hand ITC', 'Comic Sans MS', cursive; font-weight: 700; fill: #ff4d4f; stroke: rgb(13,15,25); stroke-width: 4.5px; paint-order: stroke fill; stroke-linejoin: round; opacity: 0; animation: markNote 260ms ease-out forwards; }
 #marks-layer .mark-on-light .mark-note { fill: #d92d20; stroke: #fff; }
+/* A fix written further off, where it covers no writing, is joined to its mistake by a thin red line. */
+#marks-layer .mark-leader.mark-ink { stroke-width: 4.2; }
+#marks-layer .mark-leader.mark-core { stroke-width: 1.8; }
 #marks-layer text.mark-still { animation: none; opacity: 1; }
 @keyframes markNote { from { opacity: 0; } to { opacity: 1; } }
 /* A mark Windows could not confirm: lighter, it says "about here". */

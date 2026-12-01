@@ -78,6 +78,20 @@ const DEFAULTS = {
   // growth-os/TELEMETRY-CONTRACT.md). Default on; the Settings switch turns it
   // off, which sends one stats_off and then nothing. Never coursework or text.
   sendStats: true,
+  // The diary (companion/src/diary.js, 2026-11-27): what the person asked and
+  // what the Knot did for them, kept on this computer only, so it can pick up
+  // where they left off and notice a routine. Off, nothing is written; what is
+  // there stays until they delete it on the dashboard.
+  diary: true,
+  // The morning greeting: the first quiet moment of the day, the Knot says
+  // where they left off or offers their morning routine. Off, it says nothing
+  // first; a routine they asked to start by itself still starts.
+  morningGreeting: true,
+  // When the greeting comes: seconds after the person is back, 0 for at
+  // once, 120 or 180 for those who want a moment first. And whether the Knot
+  // says it out loud or only shows it.
+  greetingDelay: 0,
+  greetingSpoken: true,
   // Start with Windows (plan 2026-11-06): null = never asked. The Knot offers
   // it after the first thing that worked; Settings has the switch. On, Windows
   // starts Nus at sign-in with --autostart, quietly, without the dashboard.

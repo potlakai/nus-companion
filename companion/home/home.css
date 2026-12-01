@@ -74,3 +74,53 @@ kbd{font:12px var(--mono);color:var(--marble);background:var(--fill-2);border:1p
 .mic-row select { flex: 1; min-width: 0; }
 .mic-meter { height: 8px; border-radius: 4px; background: rgba(255,255,255,.08); overflow: hidden; margin: 6px 0 2px; }
 .mic-meter i { display: block; height: 100%; width: 0; background: #b9f0cc; transition: width 80ms linear; }
+
+/* Saved: Routines switches, Diary and Watches (0.1.41). */
+.routine-badge { margin-left: 8px; vertical-align: middle; }
+.routine-switch { margin: 12px 0 0; }
+.rename-form { display: flex; gap: 8px; align-items: center; }
+.rename-form input { flex: 1; min-width: 0; }
+.diary-head { margin-bottom: 14px; padding: 16px 22px; }
+.diary-head p { margin: 10px 0 0; }
+.diary-day { margin-bottom: 14px; padding: 16px 22px; }
+.diary-row { padding: 10px 0; border-top: 1px solid var(--bd-hair); }
+.diary-row:first-of-type { border-top: 0; }
+.diary-row p { margin: 0; overflow-wrap: anywhere; }
+.watch-note { margin: 0 0 14px; }
+.watch-found { margin: 10px 0 0; padding-left: 18px; }
+.watch-found li { margin: 0 0 8px; overflow-wrap: anywhere; }
+
+/* Saved, My list: the switch, paste and confirm, then each source with its items. */
+.saved-tabs { flex-wrap: wrap; }
+.list-head, .list-paste, .list-source { margin-bottom: 14px; padding: 16px 22px; }
+.list-head .check { margin: 0; }
+.list-head p { margin: 10px 0 0; }
+#list-paste { display: block; width: 100%; min-height: 84px; resize: vertical; font: inherit; background: #101218; border: 1px solid var(--bd-hair); color: var(--tx-1); border-radius: 7px; padding: 10px; }
+#list-paste:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.list-actions { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
+#list-preview { margin-top: 14px; }
+.list-cand { padding: 12px 0; border-top: 1px solid var(--bd-hair); }
+.list-cand-main, .list-task-main { display: flex; align-items: center; gap: 10px; }
+.list-cand-main input[type=text] { flex: 1; }
+.list-cand-main input[type=checkbox] { flex: none; }
+.list-cand-main input[type=date], .list-task-main input[type=date] { flex: none; width: 150px; }
+.list-check { margin: 8px 0 0 26px; font-size: 12px; color: var(--accent-hi); }
+.list-check strong { font-weight: 500; margin-right: 6px; }
+.list-line { display: block; margin: 6px 0 0 26px; overflow-wrap: anywhere; }
+.list-add { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding-top: 12px; border-top: 1px solid var(--bd-hair); }
+.list-add label { margin: 0; }
+.list-add input { flex: 1; min-width: 140px; max-width: 280px; }
+.list-add .muted { margin-left: auto; }
+.list-empty { padding: 12px 0 2px; text-align: left; }
+.list-source .item-head h3 { margin: 0; overflow-wrap: anywhere; }
+.list-source .check { margin: 10px 0 4px; }
+.list-task { padding: 10px 0; border-top: 1px solid var(--bd-hair); }
+.list-task-main p { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.list-task.done p { color: var(--stone); }
+.list-done { border-top: 1px solid var(--bd-hair); }
+.list-done summary { margin: 10px 0; font-size: 12px; }
+.list-done .list-task:first-of-type { border-top: 0; }
+.list-source.off .list-task-main p { color: var(--stone); }
+@media (max-width: 950px) { .list-cand-main, .list-task-main { flex-wrap: wrap; } }
+/* An error sits under the row that caused it, clear of the row's own small print. */
+#saved-list .row-error { margin: 8px 0 0; }

@@ -87,6 +87,21 @@ test('the voice stays loaded through a 30 minute break, not five', () => {
   assert.equal(IDLE_UNLOAD_MS, 30 * 60 * 1000);
 });
 
+// Security review 2026-11-24: since 0.1.40 the voice is warmed on every ask, and only a spoken
+// line started the clock that unloads it. A typed ask, or an answer that is only shown, left
+// about 300 MB loaded for as long as the app ran.
+test('a voice that was only warmed still unloads after its quiet time', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const r = rig();
+  await r.v.warm();
+  assert.equal(r.v.status().ready, true);
+  t.mock.timers.tick(IDLE_UNLOAD_MS - 1000);
+  assert.equal(r.v.status().ready, true, 'still loaded just before');
+  t.mock.timers.tick(2000);
+  assert.equal(r.v.status().ready, false, 'unloaded, with no line ever spoken');
+  assert.equal(r.spawned[0].killed, true);
+});
+
 // Unpacking the voice (2026-11-11): a plain "tar" on a PC with Git or MSYS first on the PATH is
 // GNU tar, which reads "C:" as another computer and fails, so the voice never installed there.
 // The live check is scripts/lag/unpack-check.cjs.

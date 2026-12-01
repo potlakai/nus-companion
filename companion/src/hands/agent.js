@@ -21,6 +21,8 @@ const { SYSTEM, userTurn } = require('./prompt');
 const { AgentStream } = require('./reply');
 const { settleSignature } = require('../guide/settle');
 const { plainAskError } = require('../ask-error');
+const { previewFound, riskyLabel } = require('./consent');
+const { sameWord } = require('../guide/find');
 
 const MAX_STEPS = 15;
 const EXTRA_STEPS = 10;            // granted a few at a time while clearly progressing
@@ -32,6 +34,39 @@ const FOLLOW_UP_WINDOW_MS = 2 * 60 * 1000;
 const HISTORY_CARRY = 6;           // steps carried into a "keep going" run
 
 function clip(s, n) { s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
+
+// Does this text, on a control of this type, say what a click does? A button's
+// name does, and so do the words written on it. A link's or a list row's does
+// only when it is short: a long one is a headline or a row of content ("How to
+// pay less tax in 2026" is a page to read, not a button that pays), unless it
+// opens with the risky word ("Delete my account and all of my data").
+// opts.picture: the click lands on a picture, or on something asked for as a
+// video or an article, where a link is named by the title of what it opens. A
+// short link there that shares no word with what was asked for (opts.said) is
+// something else laid over it ("Buy now"). opts.written: the text is the words
+// read off the screen inside the control, not its name. Inside a picture's link
+// those are the picture's own lettering ("TRANSFER NEWS" on a thumbnail), never
+// a label.
+const BUTTONS = new Set(['button', 'menuitem', 'splitbutton', 'checkbox', 'radiobutton', 'tabitem']);
+const wordsOf = (s) => String(s || '').toLowerCase().replace(/['’]/g, '').split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 2);
+function asLabel(type, text, opts = {}) {
+  const t = String(text || '').trim();
+  if (!t) return '';
+  const kind = String(type || '').toLowerCase();
+  if (BUTTONS.has(kind)) return t;
+  const n = wordsOf(t).length;
+  if (kind === 'hyperlink') {
+    if (opts.picture) return !opts.written && n <= 5 && !sharesWord(t, opts.said || '') ? t : '';
+    if (n <= 5) return t;
+    return riskyLabel(t.split(/\s+/).slice(0, 2).join(' ')) ? t : '';
+  }
+  if (!opts.picture && (kind === 'listitem' || kind === 'treeitem')) return n <= 3 ? t : '';
+  return '';
+}
+const labelOf = (under, picture, said) => (under ? asLabel(under.type, under.name, { picture, said }) : '');
+// Two names share a word: "Save (Ctrl+S)" and "Save", "Mourinho's best" and
+// "Mourinhos best", and a letter read wrong off the screen ("Sett1ngs").
+function sharesWord(a, b) { const seen = wordsOf(b); return wordsOf(a).some((w) => seen.some((s) => sameWord(w, s))); }
 
 // Windows' own Alt+Tab switcher ("Task Switching", explorer.exe) was read as
 // the front window twice live 2026-10-11. It is never the app the task is
@@ -213,6 +248,10 @@ class HandsAgent {
         // (live 2026-10-22: the same text click failed four times, 8 s, before
         // the model used x,y). The second ask gets the hint and no click.
         if (T.failed && T.failed.has(key)) { results.push({ action: action.name, ok: false, report: 'that exact action already failed; do it another way (x and y from the screenshot, a different control, or keys) or stop' }); halted = true; break; }
+        // A click by place (x and y, no listed control): what Windows says is under
+        // it is read first, so the card is judged on the control itself and not
+        // only on what the model called it (security review 2026-11-24).
+        if (action.name === 'click') { await this.lookUnder(action, ctx); if (gen !== this.gen) return; }
         const card = this.cardFor(action, ctx);
         if (card) {
           const answered = await this.askFirst(card, action, gen);
@@ -236,7 +275,7 @@ class HandsAgent {
       T.history.push({ prose, results, modelMs });
       T.steps++;
       T.spoke = said > 0;
-      if (this.d.ledger) { try { this.d.ledger.record({ feature: 'hands', provider: llm.provider || '', outcome: results.every((x) => x.ok) ? 'ok' : 'step-failed', ms: this.d.now() - t0, timings: { model_done: modelMs, first_speech: said ? 1 : null }, warm: typeof llm.warmHint === 'function' ? llm.warmHint() === true : undefined, note: clip(T.goal, 80) }); } catch (_) { /* never breaks a step */ } }
+      if (this.d.ledger) { try { this.d.ledger.record({ feature: 'hands', step: T.steps, provider: llm.provider || '', outcome: results.every((x) => x.ok) ? 'ok' : 'step-failed', ms: this.d.now() - t0, timings: { model_done: modelMs, first_speech: said ? 1 : null }, warm: typeof llm.warmHint === 'function' ? llm.warmHint() === true : undefined, note: clip(T.goal, 80) }); } catch (_) { /* never breaks a step */ } }
 
       // A clearly progressing task earns a few more steps, once.
       if (T.steps === T.budget - 2 && results.length && results.every((x) => x.ok) && T.budget < MAX_STEPS + EXTRA_STEPS) T.budget += 5;
@@ -261,12 +300,105 @@ class HandsAgent {
     }
   }
 
+  // A thing find-on-the-screen already found and ringed ("play the Mourinho
+  // video", "click Save"), clicked as one Hands step (0.1.40): the same card
+  // first when its label sends, buys, deletes or submits (cardFor, askFirst),
+  // the same click, which never touches a private field (actions.click and the
+  // sidecar both refuse one). No model call: the place came from the words
+  // Windows read on the screen. rect is physical pixels on the captured display.
+  //
+  // What the card is judged on (security review 2026-11-24, two passes;
+  // consent.previewFound has the rule):
+  //   name     the words on the screen that matched what was said. Always.
+  //   under    what Windows says is under the point, when it is a button or a
+  //            short link: its name (labelOf) and the words written on it
+  //            (inside: the host's reader of the words in a rectangle).
+  //   control  with no such name, the words read off the screen round the match
+  //            (find.js controlText): "Turn in" when only "turn" matched, "Place
+  //            order" for "order". Those were clicked with no card before this.
+  // onWords: the click lands on the words themselves, not on a picture found
+  // over them. content: it was asked for as a video, an article, a photo. In
+  // both of those cases the words round it are a title, not a label, so they
+  // are not read as one. And when the click lands on the words and a button or
+  // link under them shares no word with them or with what was said (tokens),
+  // something else has come up over the place since the picture was taken:
+  // nothing is clicked. said is the person's own ask: it is the task a
+  // follow-up builds on, so words read off the screen are never taken for theirs.
+  async clickFound({ rect, name, control, said, tokens, onWords, content, inside, cap, originPhys, source, double } = {}) {
+    if (!rect || !cap || !originPhys || !(cap.pxWidth > 0) || !(cap.pxHeight > 0)) return false;
+    if (this.active()) { this.d.send('status', { message: 'Still on the last task. Esc stops it.' }); return false; }
+    const gen = ++this.gen;
+    this.runId++;
+    const t0 = this.d.now();
+    const matched = clip(name || '', 400);
+    const label = clip(matched, 80);
+    const request = clip(said || 'click what I asked for', 160);
+    this.task = { request, goal: request, source: source || 'typed', askedAt: t0, history: [], steps: 0, spoke: false, apps: new Set(), openGrace: 0, repeats: new Map(), budget: 1, rejections: 0, lastSig: null, sameScreen: 0, files: null, outcome: 'ok', note: '' };
+    this.setState('running');
+    this.d.log('run: click what was found, "' + label + '"');
+    const action = { name: 'click', args: { x: (rect.x + rect.w / 2 - originPhys.x) / cap.pxWidth, y: (rect.y + rect.h / 2 - originPhys.y) / cap.pxHeight, label, double: Boolean(double) } };
+    const ctx = { elements: [], cap, originPhys, fg: null, files: null, browser: null, target: null };
+    try {
+      const under = await this.lookUnder(action, ctx);
+      if (gen !== this.gen) return true;
+      const type = under ? under.type.toLowerCase() : '';
+      // What is written on the screen inside the control Windows found there
+      // (inside: the host reads the words in a rectangle).
+      let seen = '';
+      if (under && under.rect && typeof inside === 'function') { try { seen = clip(inside(under.rect), 400); } catch (_) { seen = ''; } }
+      const asked = matched + ' ' + (Array.isArray(tokens) ? tokens.join(' ') : '');
+      if (onWords && under && (BUTTONS.has(type) || type === 'hyperlink') && wordsOf(under.name).length && !sharesWord(under.name, asked + ' ' + (control || '') + ' ' + seen)) {
+        this.d.log('click what was found: "' + under.name + '" (' + under.type + ') is under it, not "' + label + '"; not clicked');
+        this.finish('error', 'Something else is over it now, so I did not click. It is ringed, so you can click it yourself.');
+        return true;
+      }
+      const picture = !onWords || Boolean(content);
+      // More words in there than a label holds: a card or a pane, not a button's words.
+      const written = under && wordsOf(seen).length <= 12 ? asLabel(under.type, seen, { picture, said: asked, written: true }) : '';
+      const card = previewFound({ matched, underName: labelOf(under, picture, asked), underWords: written, around: picture ? '' : control });
+      if (card) {
+        const yes = await this.askFirst(card, action, gen);
+        if (gen !== this.gen) return true;
+        if (!yes) { this.finish('declined', 'Okay, not doing that.'); return true; }
+      }
+      const r = await this.d.actions.run('click', action.args, ctx);
+      if (gen !== this.gen) return true;
+      this.d.log('do click ' + JSON.stringify(action.args).slice(0, 120) + ' -> ' + (r.ok ? 'ok' : 'FAILED') + ': ' + (r.report || ''));
+      this.task.history.push({ prose: '', results: [{ action: 'click', ok: Boolean(r.ok), report: r.report || '' }], modelMs: 0 });
+      this.task.steps = 1;
+      if (r.ok) this.finish('ok', '', { quiet: true });
+      else if (r.refused === 'password') this.finish('guarded', 'That is a private field, so I will not click it. You fill that in.');
+      else this.finish('error', 'I could not click it. It is ringed, so you can click it yourself.');
+    } catch (e) { if (gen === this.gen) this.finish('error', 'I could not click it (' + clip(e.message, 80) + ').'); }
+    return true;
+  }
+
+  // What Windows says sits under a click that names no listed control (a point
+  // on the screenshot): { name, type, rect } kept on ctx.under for the card, or null.
+  // Only a control a person acts on counts. The hit test's own fallback is a
+  // pane or the page itself, whose name is the window's title, not a label.
+  async lookUnder(action, ctx) {
+    ctx.under = null;
+    try {
+      if (!this.d.actions.under) return null;
+      const listed = this.d.actions.findElement ? this.d.actions.findElement({ id: action.args.id, text: action.args.text, near: action.args.near }, ctx.elements) : null;
+      if (listed) return null;
+      const u = await this.d.actions.under(action.args, ctx);
+      if (u && !u.fallback && (u.name || u.rect)) ctx.under = { action, name: clip(u.name || '', 80), type: String(u.type || ''), rect: u.rect || null };
+    } catch (_) { ctx.under = null; }
+    return ctx.under;
+  }
+
   cardFor(action, ctx) {
     let targetName = '', fieldName = '', toName = '', fileName = '';
     try {
       // A type step names its box with text_target (its text is the words to
       // type); a click names it with text. Same lookup the action itself uses.
-      if (action.name === 'click') { const el = this.d.actions.findElement ? this.d.actions.findElement({ id: action.args.id, text: action.args.text, near: action.args.near }, ctx.elements) : null; if (el) { targetName = el.name || ''; fieldName = el.name || ''; } }
+      // A click by place has no listed control: the button or short link
+      // Windows says is under it (lookUnder, labelOf) names it instead. A long
+      // link, a row of a list or a text box there is named by what it holds,
+      // not by what a click does, so those are left out.
+      if (action.name === 'click') { const el = this.d.actions.findElement ? this.d.actions.findElement({ id: action.args.id, text: action.args.text, near: action.args.near }, ctx.elements) : null; if (el) { targetName = el.name || ''; fieldName = el.name || ''; } else if (ctx.under && ctx.under.action === action) targetName = labelOf(ctx.under, false, ''); }
       if (action.name === 'type') { const el = this.d.actions.findElement ? this.d.actions.findElement({ id: action.args.id, text: action.args.text_target, near: action.args.near }, ctx.elements) : null; if (el) { targetName = el.name || ''; fieldName = el.name || ''; } }
       if (action.name === 'drag') { const el = this.d.actions.findElement ? this.d.actions.findElement({ id: action.args.to_id, text: action.args.to_text }, ctx.elements) : null; if (el) toName = el.name || ''; }
       if (action.name === 'open_file') { const hit = ctx.files && ctx.files[Number(action.args.index) - 1]; if (hit) fileName = hit.name || ''; }

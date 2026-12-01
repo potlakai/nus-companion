@@ -50,7 +50,7 @@ const { regionFor } = require('./region');
 const { plainAskError } = require('../ask-error');
 const { buildScreenAnswer, answerMs } = require('./screen-answer');
 const { answerish, handsAskBack, noClickLine } = require('./screen-ask');
-const { resolveMark, sameMark, MAX_MARKS } = require('./marks');
+const { resolveMark, sameMark, nearWords, MAX_MARKS } = require('./marks');
 const { difference } = require('./settle');
 
 const MAX_STEPS = 12;
@@ -67,6 +67,7 @@ const MARKS_SETTLE_MS = 1500;     // the bubble and the strokes land before the 
 const MARKS_WATCH_MS = 700;       // how often the screen is looked at while marks are up
 const FOUND_MS = 12000;           // a thing found on the screen stays ringed this long
 const FOUND_FRAME_SHARE = 0.3;    // wider than this share of the screen, it gets a frame, not a ring
+const STEP_FRAME_SHARE = 0.25;    // a walkthrough step this big a share of its window is framed, not ringed
 const PAGE_WAIT_MS = 1500;        // how long a drawing answer waits for the window's own words
 const PEN_WAIT_LINE = 'Checking it line by line.';
 const PEN_PUBLIK_MODEL = 'publik-smart';   // a check of someone's work, on publik: the careful tier
@@ -321,6 +322,8 @@ class GuideSession {
     s.epoch += 1;
     s.prevTarget = null;
     s.clickAt = this.d.now();
+    // The step's ring comes off once it is taken: the page under it is about to change.
+    this.unringStep('step taken');
     // The last step, taken: done now. (A click on a quick pick the model moved
     // off is another control, so that one still reads the screen.)
     const last = !!s.lastStep && !clicked && !s.replay;
@@ -568,7 +571,7 @@ class GuideSession {
     } else walk();
     if (gen !== this.gen) return;
     if (fg) s.app = { title: fg.title || '', process: fg.process || '', hwnd: fg.hwnd };
-    if (!cap || !cap.dataUrl) { this.explain(CAPTURE_FAILED_LINE); return; }
+    if (!cap || !cap.dataUrl) { this.explain(CAPTURE_FAILED_LINE, { unanswered: true }); return; }
     const llm = this.d.llm();
     if (!llm || !llm.ready) { this.explain('No AI is set up yet, so I cannot answer. Open Settings to sign in or add a key.', { fail: true, provider: '', err: 'No AI is set up' }); return; }
     T.provider = llm.provider || '';
@@ -588,6 +591,20 @@ class GuideSession {
     const wordsP = drawing && this.d.readWords
       ? Promise.resolve().then(() => this.d.readWords(cap)).catch((e) => { this.d.log('marks: no word boxes (' + e.message + ')'); return null; })
       : Promise.resolve(null);
+    // A second, closer read of the lines the first one left out
+    // (src/guide/reread.js): at most one per answer. A check starts it at
+    // once, beside the brain, because its marks are short lines of working
+    // ("x = 9"), which Windows OCR drops; any other answer only when a mark
+    // could not be placed.
+    let rereadP = null, reread = null;
+    const second = () => {
+      if (!rereadP) {
+        rereadP = wordsP.then((ocr) => (ocr && this.d.rereadWords ? this.d.rereadWords(ocr) : null))
+          .then((r) => { reread = r && r.ocr ? r : null; return reread; }, (e) => { this.d.log('marks: no second read (' + e.message + ')'); return null; });
+      }
+      return rereadP;
+    };
+    if (pen && this.d.rereadWords) second();
     // The window's own words, for an ask about the whole page.
     let pageText = null;
     if (s.page && this.d.pageText) {
@@ -609,7 +626,7 @@ class GuideSession {
     // Each mark is placed as soon as the list and the words are in, in the
     // order the answer made them, and sent with the number of its sentence so
     // the overlay draws it as that sentence is spoken.
-    const tally = { asked: 0, drawn: 0, dropped: 0, sources: [], missed: [] };
+    const tally = { asked: 0, drawn: 0, dropped: 0, reread: 0, sources: [], missed: [] };
     const sent = [];
     let chain = Promise.resolve();
     const mark = (ev) => {
@@ -620,7 +637,18 @@ class GuideSession {
         const [ocr, res] = await Promise.all([wordsP, listP || Promise.resolve(null)]);
         if (gen !== this.gen || s.epoch !== epoch) return;
         const elements = listed || toElements(res);
-        const placed = resolveMark(ev, { elements, ocr, cap, originPhys, ids: !!listed });
+        const place = (words) => resolveMark(ev, { elements, ocr: words, cap, originPhys, ids: !!listed });
+        let used = reread ? reread.ocr : ocr;
+        let placed = place(used);
+        // The second read can hand a line back read worse than the first read
+        // had it: a mark the first read places is not lost to that.
+        if (!placed && reread && ocr) { const first = place(ocr); if (first) { placed = first; used = ocr; } }
+        if (placed && reread && !place(ocr)) tally.reread += 1;
+        if (!placed && ocr && this.d.rereadWords && !reread) {
+          const r = await second();
+          if (gen !== this.gen || s.epoch !== epoch) return;
+          if (r) { used = r.ocr; placed = place(used); if (placed) tally.reread += 1; }
+        }
         if (!placed && tally.missed.length < MAX_MARKS) tally.missed.push(ev.shape + ' ' + (ev.target.kind === 'words' ? '"' + String(ev.target.text).slice(0, 40) + '"' : ev.target.kind === 'element' ? 'id ' + ev.target.id : 'a box'));
         if (!placed || sent.some((m) => sameMark(m, placed))) { tally.dropped += 1; this.d.log('marks: not drawn (' + (placed ? 'same place twice' : 'could not place ' + ev.shape + ' ' + JSON.stringify(ev.target)) + ')'); return; }
         sent.push(placed);
@@ -630,6 +658,8 @@ class GuideSession {
         const out = placed.shape === 'arrow'
           ? Object.assign({ shape: 'arrow', from: win(placed.from), to: win(placed.to), verified: placed.verified }, placed.bow ? { bow: placed.bow } : {})
           : Object.assign({ shape: placed.shape, rects: placed.rects.map(win), verified: placed.verified }, placed.fix ? { fix: placed.fix } : {}, placed.above ? { above: true } : {});
+        // A fix to write: the words around it go too, so the overlay writes it where it covers none (renderer/marks.js placeNote).
+        if (placed.fix && used) out.near = nearWords(placed.rects, { ocr: used, cap, originPhys }).map(win);
         // A bright page under it: the overlay draws a dark line there, not a white one.
         if (this.onLight(cap, placed.shape === 'arrow' ? [placed.from, placed.to] : placed.rects)) out.light = true;
         // By voice the mark waits for its sentence; typed, it is drawn as it comes.
@@ -661,7 +691,7 @@ class GuideSession {
     // under them moves (a scroll, another window), so none sits on the wrong thing.
     chain.then(() => {
       this.d.log('marks: drew ' + tally.drawn + ' of ' + tally.asked + (tally.sources.length ? ' (' + tally.sources.join(', ') + ')' : '') + (T.firstMark != null ? ', first at ' + T.firstMark + 'ms' : ''));
-      try { if (this.d.onMarks) this.d.onMarks({ session: s.id, asked: tally.asked, drawn: tally.drawn, dropped: tally.dropped, sources: tally.sources.slice(), missed: tally.missed.slice(), model: req.pen ? 'pen' : '', modelMs: T.model, firstMs: T.firstSpeech, provider: T.provider, app: s.app ? s.app.process : '' }); } catch (_) { /* counting never breaks an answer */ }
+      try { if (this.d.onMarks) this.d.onMarks({ session: s.id, asked: tally.asked, drawn: tally.drawn, dropped: tally.dropped, reread: tally.reread, sources: tally.sources.slice(), missed: tally.missed.slice(), model: req.pen ? 'pen' : '', modelMs: T.model, firstMs: T.firstSpeech, provider: T.provider, app: s.app ? s.app.process : '' }); } catch (_) { /* counting never breaks an answer */ }
       if (tally.drawn && gen === this.gen) this.watchMarks(gen, s.id);
     });
   }
@@ -855,6 +885,8 @@ class GuideSession {
     const s = this.session;
     if (!s || gen !== this.gen) return;
     s.target = Object.assign({}, modelTarget, { rect: prov.rect, boxNorm: prov.boxNorm, confirmed: 'agree' });
+    // The quick pick is the step after all: now it is ringed.
+    this.ringStep(s.target);
     const b = this.bubbleFor(s.target, {});
     this.d.log('fast: the model agrees');
     this.logTiming('update');
@@ -865,6 +897,7 @@ class GuideSession {
     const s = this.session;
     this.stopWatch();
     this.d.log('fast: the model has no control to point at, bringing the thread back');
+    this.unringStep('taken back');
     this.d.send('guide:retract', { sessionId: s ? s.id : null });
     if (s) { s.target = null; s.hashes = null; }
   }
@@ -987,14 +1020,39 @@ class GuideSession {
     // A quick pick is silent: the one spoken sentence is the model's.
     if (opts.fast) payload.speak = undefined;
     this.d.send('guide:target', payload);
+    if (!opts.fast) this.ringStep(target);
   }
 
-  logTiming(end) {
+  // The walkthrough drawn on the screen (0.1.40): besides the thread, each step
+  // rings the control Windows confirmed (a whole window or a big panel is
+  // framed), drawn wider and lighter when it is a best guess, so a tutorial's
+  // next click is plain to see. Only with drawing on; never on a quick pick
+  // (it may be taken back); off again when the step is taken, taken back, or
+  // the walkthrough ends (guide:done clears the overlay's marks).
+  ringStep(target) {
+    const s = this.session;
+    if (!s || !target || !target.rect || !this.drawOn()) return;
+    const box = physRectToWindow(target.rect, this.d.winBounds(), this.d.screenToDip);
+    const big = s.frame && s.frame.w > 0 && s.frame.h > 0 && target.rect.w * target.rect.h >= STEP_FRAME_SHARE * s.frame.w * s.frame.h;
+    if (s.ringed) this.d.send('guide:marks:clear', { sessionId: s.id, why: 'next step' });
+    s.ringed = true;
+    this.d.send('guide:marks', { sessionId: s.id, sid: null, marks: [{ shape: big ? 'box' : 'circle', rects: [box], verified: target.verified !== false }] });
+  }
+  unringStep(why) {
+    const s = this.session;
+    if (!s || !s.ringed) return;
+    s.ringed = false;
+    this.d.send('guide:marks:clear', { sessionId: s.id, why });
+  }
+
+  // failed: the ask got no answer (no AI set up, the answer failed, the screen could not be
+  // read). The usage ledger writes that down as an error, not as an answer (index.js).
+  logTiming(end, failed) {
     const s = this.session;
     const T = s && s.T;
     if (!T) return;
     const point = this.d.now() - T.t0;
-    const rec = { at: this.d.now(), session: s.id, task: s.task, app: s.app ? s.app.process : '', step: s.steps.length + 1, how: T.how, end, wait: T.wait, fg: T.fg, cap: T.cap, uia: T.uia, uiaInfo: T.uiaInfo, jev: T.jev, model: T.model, recon: T.recon, point, total: T.wait + point, prefetch: T.prefetch, provider: T.provider, firstSpeech: T.firstSpeech == null ? null : T.firstSpeech };
+    const rec = { at: this.d.now(), session: s.id, task: s.task, app: s.app ? s.app.process : '', step: s.steps.length + 1, how: T.how, end, failed: Boolean(failed), wait: T.wait, fg: T.fg, cap: T.cap, uia: T.uia, uiaInfo: T.uiaInfo, jev: T.jev, model: T.model, recon: T.recon, point, total: T.wait + point, prefetch: T.prefetch, provider: T.provider, firstSpeech: T.firstSpeech == null ? null : T.firstSpeech };
     this.d.log(`timing step=${rec.step} how=${rec.how} end=${end} wait=${rec.wait} fg=${rec.fg} cap=${rec.cap} uia=${rec.uia}(${rec.uiaInfo}) jev=${rec.jev == null ? '-' : rec.jev} model=${rec.model == null ? '-' : rec.model} recon=${rec.recon} point=${point} total=${rec.total} prefetch=${rec.prefetch}` + (rec.provider ? ' via ' + rec.provider : '') + (rec.app ? ' in ' + rec.app : ''));
     try { if (this.d.onTiming) this.d.onTiming(rec); } catch (_) { /* logging never breaks a step */ }
   }
@@ -1004,7 +1062,7 @@ class GuideSession {
   explain(text, opts = {}) {
     const s = this.session;
     this.stopWatch();
-    this.logTiming(opts.end || 'explain');
+    this.logTiming(opts.end || 'explain', Boolean(opts.fail || opts.unanswered));
     this.setState('explaining');
     // A failed answer whose cause is the person's own key: the host may add one button (Switch to publik).
     let extra = [];

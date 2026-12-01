@@ -15,6 +15,15 @@ const { EventEmitter } = require('events');
 const childProcess = require('child_process');
 
 const PING_TIMEOUT_MS = 15000;
+// A start answers its first ping in about a second on a quiet PC. Signing in to
+// Windows is not quiet: the disk is cold, antivirus reads every new process, and
+// PowerShell compiles its C# for the first time, so the start that Start with
+// Windows makes can miss 15 s. Before 0.1.40 that one miss turned the probe off
+// for the whole day (the talk key fell back to Ctrl+Alt+Space, no dictation, no
+// controls). Now a slow start is tried again with longer to answer, and only
+// after the last try does the Companion carry on without it.
+const PING_TRIES_MS = [PING_TIMEOUT_MS, 45000, 90000];
+const SLOW_RETRY_MS = 5000;
 const DEFAULT_TIMEOUT_MS = 3000;
 const RESTART_MAX_MS = 30000;
 
@@ -34,6 +43,9 @@ function createProbe(opts = {}) {
   const spawn = typeof opts.spawn === 'function' ? opts.spawn : childProcess.spawn;
   const platform = opts.platform || process.platform;
   const script = opts.script || scriptPath(opts.resourcesPath);
+  const pingTries = Array.isArray(opts.pingTriesMs) && opts.pingTriesMs.length ? opts.pingTriesMs.slice() : PING_TRIES_MS;
+  const slowRetryMs = Number.isFinite(opts.slowRetryMs) ? opts.slowRetryMs : SLOW_RETRY_MS;
+  let slowStarts = 0;             // starts in a row that missed their ping
 
   let child = null;
   let stopped = true;
@@ -130,17 +142,31 @@ function createProbe(opts = {}) {
     child.on('error', (e) => { state.lastError = e.message; log('error: ' + e.message); });
     child.on('exit', onExit);
     // The ping is the availability gate: no answer means degrade, not hang.
+    const pingMs = pingTries[Math.min(slowStarts, pingTries.length - 1)];
+    const t0 = Date.now();
     pingTimer = setTimeout(() => {
       pingTimer = null;
-      if (!state.available && child) { log('no ping reply, giving up on the sidecar'); stopped = true; try { child.kill(); } catch (_) {} }
-    }, PING_TIMEOUT_MS);
+      if (state.available || !child) return;
+      if (slowStarts + 1 < pingTries.length) {
+        slowStarts += 1;
+        log('no ping reply in ' + Math.round(pingMs / 1000) + ' s, starting it again with ' + Math.round(pingTries[slowStarts] / 1000) + ' s to answer');
+        restartDelay = slowRetryMs;
+        try { child.kill(); } catch (_) {}
+        return;
+      }
+      log('no ping reply after ' + pingTries.length + ' tries, giving up on the sidecar');
+      stopped = true;
+      try { child.kill(); } catch (_) {}
+    }, pingMs);
     if (pingTimer.unref) pingTimer.unref();
-    request('ping', {}, PING_TIMEOUT_MS).then((r) => {
+    request('ping', {}, pingMs).then((r) => {
       if (pingTimer) { clearTimeout(pingTimer); pingTimer = null; }
       state.available = true;
       state.pid = Number(r.pid) || state.pid;
+      state.firstPingMs = Date.now() - t0;
       restartDelay = 1000;
-      log('ready (pid ' + state.pid + ', PowerShell ' + (r.ps || '?') + ')');
+      log('ready in ' + state.firstPingMs + ' ms' + (slowStarts ? ' on try ' + (slowStarts + 1) : '') + ' (pid ' + state.pid + ', PowerShell ' + (r.ps || '?') + ')');
+      slowStarts = 0;
       emitter.emit('availability', true);
     }).catch((e) => { state.lastError = 'ping: ' + e.message; });
   }
@@ -180,11 +206,12 @@ function createProbe(opts = {}) {
 
   return {
     get available() { return state.available; },
-    status() { return { available: state.available, pid: state.pid, restarts: state.restarts, lastError: state.lastError, watching: state.watching, script }; },
+    status() { return { available: state.available, pid: state.pid, restarts: state.restarts, lastError: state.lastError, watching: state.watching, script, firstPingMs: state.firstPingMs || null, slowStarts }; },
     start() {
       if (!stopped) return;
       stopped = false;
       restartDelay = 1000;
+      slowStarts = 0;
       launch();
     },
     stop() {
@@ -227,4 +254,4 @@ function createProbe(opts = {}) {
   };
 }
 
-module.exports = { createProbe, scriptPath };
+module.exports = { createProbe, scriptPath, PING_TRIES_MS };

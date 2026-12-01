@@ -23,11 +23,17 @@ const ENTER_KEY = /^(?:enter|return)$/i;
 
 function clip(s, n) { s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
 
-// The label on a control, plus what the model called it.
-function riskyLabel(text) {
+// The label on a control, plus what the model called it. A harmless word
+// clears a risky one ("Apply filters", "Reset search") unless a stronger word is
+// there. asked: the words that were asked for, when the label was read off the
+// screen around them and may have taken in a word beside it ("Back" next to
+// "Place order"): then only a harmless word that was itself asked for clears
+// anything (security review 2026-11-24).
+function riskyLabel(text, asked) {
   const t = String(text || '');
   if (!t.trim()) return false;
-  if (SAFE_LABEL.test(t) && !/\b(send|submit|buy|pay|delete|post|publish)\b/i.test(t)) return false;
+  const harmless = asked === undefined ? SAFE_LABEL.test(t) : SAFE_LABEL.test(String(asked || ''));
+  if (harmless && !/\b(send|submit|buy|pay|delete|post|publish)\b/i.test(t)) return false;
   return RISKY_LABEL.test(t);
 }
 function riskyKeys(keys) { return RISKY_KEYS.test(String(keys || '').replace(/\s+/g, '').toLowerCase()); }
@@ -38,6 +44,35 @@ function riskyTyping({ submit, fieldName, windowTitle, nearby }) {
   return MESSAGE_FIELD.test([fieldName, windowTitle, nearby].filter(Boolean).join(' '));
 }
 
+// A click on something found on the screen by its words (find and click:
+// HandsAgent.clickFound). No model named it, so there is no "what the model
+// called it": the card is judged on what is known about the place.
+//   matched    the words on the screen that matched what was said. Always judged.
+//   underName  the name Windows gives the control under the point, when that
+//              name says what a click does (a button; a short link).
+//   underWords the words on the screen inside that control. A button Windows
+//              calls "Account" can be written "Delete account" (third pass of
+//              the review): what is written on it is judged as well as its name.
+//   around     with neither of those: the words round the match read off the
+//              screen (find.js controlText), which stand in for the label. A
+//              harmless word among them clears nothing unless it was itself
+//              asked for. Not given for a click on a picture or on something
+//              named as a video or an article: those words are a title.
+// Nothing is cut short before it is judged (security review 2026-11-24, second
+// pass: "Delete account" at the end of a long row of links was cut off the
+// label and clicked with no card).
+function previewFound({ matched, underName, underWords, around } = {}) {
+  const m = clip(matched, 400), u = clip(underName, 400), v = clip(underWords, 400), a = clip(around, 1200);
+  const risky = [m, u, v].filter((t) => t && riskyLabel(t));
+  if (!u && !v && a && riskyLabel(a, m)) risky.push(a);
+  if (!risky.length) return null;
+  const what = risky.join(' / ');
+  // The card names what made it ask: the control's name or its words when they did,
+  // else the short label round the match, else the words that matched.
+  const shown = [u, v, m].find((t) => t && riskyLabel(t)) || (a && a.length <= 60 ? a : m);
+  return { title: clip('Click "' + shown + '"?', 80), detail: 'This looks like it ' + verbFor(what) + '.', firm: moneyWords(what) };
+}
+
 // -> null (go ahead) or { title, detail, firm } (a card; firm = a spoken yes is not enough).
 function preview(action, ctx = {}) {
   const name = String(action && action.name || '');
@@ -45,7 +80,11 @@ function preview(action, ctx = {}) {
   const label = clip(a.label || a.text || ctx.targetName || '', 80);
   if (name === 'click') {
     const what = [label, ctx.targetName].filter(Boolean).join(' / ');
-    if (riskyLabel(what)) return { title: clip('Click "' + (ctx.targetName || label) + '"?', 80), detail: 'This looks like it ' + verbFor(what) + '.', firm: moneyWords(what) };
+    // The control's own name is judged alone as well as with what the click was
+    // called: a harmless word in one ("Next", the model's word for it) never
+    // clears a risky one in the other ("Place order", the button). Before
+    // 2026-11-24 the two were only read as one string, and that pair got no card.
+    if (riskyLabel(what) || riskyLabel(ctx.targetName)) return { title: clip('Click "' + (ctx.targetName || label) + '"?', 80), detail: 'This looks like it ' + verbFor(what) + '.', firm: moneyWords(what) };
     return null;
   }
   if (name === 'press') {
@@ -114,4 +153,4 @@ function createPending({ now = () => Date.now() } = {}) {
   return { ask, answer, spoken, cancel, current, get pending() { return current(); } };
 }
 
-module.exports = { preview, riskyLabel, riskyKeys, riskyTyping, moneyWords, createPending, YES, NO, PENDING_TTL_MS };
+module.exports = { preview, previewFound, riskyLabel, riskyKeys, riskyTyping, moneyWords, createPending, YES, NO, PENDING_TTL_MS };

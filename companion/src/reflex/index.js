@@ -29,7 +29,7 @@ const { createWarm } = require('../guide/assignment-watch');
 const GUIDE_OPEN = /^(?:(?:hey|ok|okay|so|um|uh|please|nus|nus|can you|could you|would you)[\s,]+)*(?:how (?:do|can|would|should) (?:i|you|we)|how to|help me|show me|where is|where's|where are|where do i|where can i|walk me through|point (?:at|to|me to)|guide me|teach me)\b/i;
 function opensLikeGuideAsk(text) { return GUIDE_OPEN.test(String(text || '').trim()); }
 
-function createReflex({ probe, hands, shell, log, vaultDir, notesFile, onFire, onWillFire, onBrain, onVerb, onSpeak, onIntent, jevClient, spawnFn, routinesFile, onOffer, onOfferClosed, offerDelayMs, onUnavailable, onFocusGuard, refuseSite, rules = true }) {
+function createReflex({ probe, hands, shell, log, vaultDir, notesFile, onFire, onWillFire, onBrain, onVerb, onSpeak, onIntent, jevClient, spawnFn, routinesFile, onOffer, onOfferClosed, offerDelayMs, onUnavailable, onFocusGuard, refuseSite, onStep, rules = true }) {
   const say = log || (() => {});
   // With no classifier key the rules (src/reflex/rules.js) answer the same
   // questions, so the engine still runs: conservative, never a guess fired.
@@ -126,11 +126,42 @@ function createReflex({ probe, hands, shell, log, vaultDir, notesFile, onFire, o
   let pendingOffer = null;
   let offerTimer = null;
 
+  // "Remember how I did that" is said after the fact, often a minute later, so
+  // the last few steps are also held for ten minutes, apart from the 20 s run
+  // the offer above watches. A long pause starts a new set.
+  const RECENT_MS = 10 * 60000;
+  const RECENT_GAP_MS = 3 * 60000;
+  let recent = [];
   function noteStep(d) {
     const step = d.replay ? null : routines.toStep(d);
     if (!step) return;
     if (Date.now() - seq.lastAt > SEQ_GAP_MS) seq = { steps: [], lastAt: 0, offered: false };
     seq.steps.push(step); seq.lastAt = Date.now();
+    if (recent.length && Date.now() - recent[recent.length - 1].at > RECENT_GAP_MS) recent = [];
+    recent.push({ step, at: Date.now() });
+    if (recent.length > routines.MAX_STEPS) recent.shift();
+    // The host keeps it in the person's diary (never the text of a typed step).
+    if (onStep) { try { onStep(step); } catch (_) { /* a record, never a failure */ } }
+  }
+  // The steps "remember how I did that" would save: [] when there are none.
+  // since: only the steps taken from that moment on.
+  function recentSteps(since) {
+    return recent.filter((r) => Date.now() - r.at < RECENT_MS && (!since || r.at >= since)).map((r) => r.step);
+  }
+  // Run a saved routine now. only: a filter for the steps (the morning start
+  // passes routines.autoSteps, so nothing is typed with nobody asking).
+  // -> { ran, skipped }.
+  async function runRoutine(routine, { heardAt = Date.now(), only = null } = {}) {
+    const steps = only ? only(routine) : ((routine && routine.steps) || []);
+    let ran = 0, skipped = 0;
+    say('[reflex] running "' + (routine && routine.name) + '" (' + steps.length + ' steps)');
+    for (const step of steps) {
+      const d = routines.toDecision(step, apps);
+      if (!d) { skipped++; say('[reflex] routine step skipped, app not installed: ' + step.label); continue; }
+      const r = await fire(d, heardAt);
+      if (r && r.ok) ran++; else skipped++;
+    }
+    return { ran, skipped };
   }
 
   function armOffer() {
@@ -273,6 +304,9 @@ function createReflex({ probe, hands, shell, log, vaultDir, notesFile, onFire, o
     }
     if (pendingOffer && Date.now() - pendingOffer.at >= OFFER_WINDOW_MS) { pendingOffer = null; if (onOfferClosed) onOfferClosed('expired', null); }
     const out = handleWords(text, opts);
+    // noOffer: the caller is saving these steps itself (the one morning
+    // question), so "save those steps as a routine?" would ask the same thing twice.
+    if (isFinal && opts && opts.noOffer) return out.then((res) => { seq.offered = true; return res; });
     return isFinal ? out.then((res) => { armOffer(); return res; }) : out;
   }
 
@@ -426,7 +460,7 @@ function createReflex({ probe, hands, shell, log, vaultDir, notesFile, onFire, o
     return { handled: fired > 0 || down || (final && !brainText), brainText: brainText || null, fired, down };
   }
 
-  return { start, handle, warm, enabled, session, get apps() { return apps; } };
+  return { start, handle, warm, enabled, session, recentSteps, runRoutine, get apps() { return apps; } };
 }
 
 module.exports = { createReflex, opensLikeGuideAsk };

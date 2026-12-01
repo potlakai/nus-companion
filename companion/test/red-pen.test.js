@@ -221,6 +221,6 @@ test('the overlay knows the pen: red for a mistake, green for a tick, the fix in
   assert.ok(css.includes('#marks-layer .mark-right .mark-core { stroke: #34c77b; }'));
   assert.match(css, /#marks-layer \.mark-note \{ font-family: 'Ink Free'/);
   assert.ok(css.includes('#marks-layer .mark-on-light .mark-note { fill: #d92d20; stroke: #fff; }'), 'readable on a white page');
-  assert.ok(read('renderer/renderer.js').includes('light: !!m.light, fix: m.fix, above: !!m.above });'));
+  assert.ok(read('renderer/renderer.js').includes('light: !!m.light, fix: m.fix, above: !!m.above }, Array.isArray(m.near) ? { near: m.near.map(markRect) } : {}));'));
   assert.ok(read('renderer/marks.js').includes("t.setAttribute('class', 'mark-note'"));
 });

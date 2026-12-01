@@ -48,11 +48,11 @@ async function ocrJpeg(jpeg, dir, probe) {
 // The same read, with where each word is: for marks drawn on the screen
 // (src/guide/marks.js). -> { width, height, lines:[{ words:[{t,x,y,w,h}] }] }
 // in the image's own pixels. Rejects like ocrJpeg; the caller then draws only
-// what the control list can place.
-async function ocrWords(jpeg, dir, probe) {
+// what the control list can place. ext: '.png' for a PNG (the second read's sheet).
+async function ocrWords(jpeg, dir, probe, ext = '.jpg') {
   const { parseOcrWords } = require('../guide/marks');
   await fs.promises.mkdir(dir, { recursive: true });
-  const file = path.join(dir, 'ocr-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7) + '.jpg');
+  const file = path.join(dir, 'ocr-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7) + (ext === '.png' ? '.png' : '.jpg'));
   await fs.promises.writeFile(file, jpeg);
   try {
     if (probe && probe.available) {

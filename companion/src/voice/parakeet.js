@@ -39,6 +39,21 @@ const HUNG_DECODE_MS = 30 * 1000;
 const MAX_LOAD_FAILURES = 3;
 const THREADS = 4;
 
+// Whether a talk-key press loads Parakeet (0.1.40). The press that loads it is
+// written down by whisper anyway (the listener never waits for a load), and the
+// load itself (a 650 MB read, four threads) made that ask's whisper 15% slower on
+// an 8-core PC with the file in memory (2.08 s to 2.39 s, measured 2026-11-23),
+// more on a cold disk after a restart; at below-normal priority it was no better.
+// So a press loads it only when it is already there or on its way (that press
+// keeps it), or when the press comes within the idle window of the one before:
+// one ask on its own, as most are on a second day, loads nothing and holds no
+// 800 MB for five minutes; the second ask of a run loads it for the ones after.
+// Dictation is not this: it waits for Parakeet, so its press always loads it.
+function pressLoads({ ready, loading, lastPressAt, now, idleMs = PARAKEET_IDLE_UNLOAD_MS } = {}) {
+  if (ready || loading) return true;
+  return Number(lastPressAt) > 0 && now - lastPressAt < idleMs;
+}
+
 // Spawned like the voice's engine-worker: process.execPath with
 // ELECTRON_RUN_AS_NODE, outside the asar (electron-builder.companion.config.js).
 function createParakeet({ userData, root, settings, log = () => {}, spawnFn = spawn, executable = process.execPath, onState = () => {},
@@ -101,11 +116,24 @@ function createParakeet({ userData, root, settings, log = () => {}, spawnFn = sp
     downloading = { got: 0, total: model.bytes };
     announce();
     try {
+      let last = 0;
+      const fetch = () => fetchFn(model.url, archive, (got, total) => { downloading.got = got; if (total) downloading.total = total; if (now() - last > 500) { last = now(); announce(); } });
+      let resumed = false;
       if (!fs.existsSync(archive)) {
-        let last = 0;
-        await fetchFn(model.url, archive, (got, total) => { downloading.got = got; if (total) downloading.total = total; if (now() - last > 500) { last = now(); announce(); } });
+        resumed = fs.existsSync(archive + '.part');
+        await fetch();
       }
-      const sum = await hashFn(archive);
+      let sum = await hashFn(archive);
+      // A download picked up from a kept part that does not check out is fetched
+      // once more from nothing before it counts as a bad file (which stops the
+      // background download for this pin).
+      if (sum !== model.sha256 && resumed) {
+        log('the resumed download did not check out, fetching it again from the start');
+        fs.unlinkSync(archive);
+        try { fs.unlinkSync(archive + '.part'); } catch (_) { /* gone */ }
+        await fetch();
+        sum = await hashFn(archive);
+      }
       if (sum !== model.sha256) { fs.unlinkSync(archive); throw new Error('the downloaded speech model did not match its expected hash; try again'); }
       await unpackFn(archive, home);
       if (!installed()) throw new Error('the speech model files are incomplete after extracting');
@@ -204,4 +232,4 @@ function createParakeet({ userData, root, settings, log = () => {}, spawnFn = sp
   return { name: 'parakeet', status, install, autoInstall, warm, wanted, ready, transcribe, close, settingChanged };
 }
 
-module.exports = { createParakeet, PARAKEET_MODEL, PARAKEET_IDLE_UNLOAD_MS, HUNG_DECODE_MS, MAX_LOAD_FAILURES };
+module.exports = { createParakeet, pressLoads, PARAKEET_MODEL, PARAKEET_IDLE_UNLOAD_MS, HUNG_DECODE_MS, MAX_LOAD_FAILURES };
