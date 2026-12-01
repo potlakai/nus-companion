@@ -801,3 +801,139 @@ test('second review S3, S7, S11: a watch waits for the person, the switch says w
   assert.match(g.say, /Starting your morning routine: Gmail\.$/);
   done();
 });
+
+// ---- what is new (0.1.41): an install that took an update is told what it gives them, first ----
+const NEWS = '2026-12-morning';
+// An install that was used on 20 Nov and starts this build eleven days later.
+function updater() {
+  const x = rig({ t: new Date(2026, 10, 20, 9, 0, 0).getTime() });
+  x.r.noteEngaged();
+  x.clock.t += 11 * DAY_MS;
+  x.r.whatsNewLook(NEWS);
+  return x;
+}
+const savedState = (g) => { try { return JSON.parse(fs.readFileSync(path.join(g.dir, 'retention.json'), 'utf8')); } catch (_) { return {}; } };
+
+test('what is new: owed to an install that had Nus before, never to a new one, however late its first quiet moment comes', () => {
+  const a = updater();
+  assert.equal(a.r.whatsNewDue(NEWS), true, 'owed');
+  assert.equal(a.r.whatsNewDue(''), false);
+  assert.equal(a.r.whatsNewDue('some-other-words'), false, 'only the words this build looked for at start-up');
+  // A new install: the look at start-up comes before anything counts as use.
+  const b = rig({ t: new Date(2026, 11, 1, 23, 50, 0).getTime() });
+  b.r.whatsNewLook(NEWS);
+  b.r.noteEngaged();
+  assert.equal(b.r.whatsNewDue(NEWS), false);
+  // The review's case: used at 23:50, first quiet moment at 00:10, and again days later after restarts.
+  b.clock.t += 20 * 60000;
+  b.r.whatsNewLook(NEWS);
+  assert.equal(b.r.whatsNewDue(NEWS), false, 'ten minutes past midnight it is still a new install');
+  b.clock.t += 5 * DAY_MS; b.r.noteEngaged(); b.r.whatsNewLook(NEWS);
+  assert.equal(b.r.whatsNewDue(NEWS), false, 'and days later too: the first look decided it for good');
+  // Without the look at start-up nothing is owed to anyone (the host test pins that the look is made).
+  const c = rig({ t: new Date(2026, 10, 20, 9, 0, 0).getTime() });
+  c.r.noteEngaged(); c.clock.t += 11 * DAY_MS;
+  assert.equal(c.r.whatsNewDue(NEWS), false);
+  // New words later are news to the install that was new this time.
+  b.r.whatsNewLook('2027-01-next');
+  assert.equal(b.r.whatsNewDue('2027-01-next'), true);
+  a.done(); b.done(); c.done();
+});
+
+test('what is new: a fix release with the same words does not show it again', () => {
+  const x = updater();
+  x.r.whatsNewShown(NEWS); x.r.whatsNewDone();
+  // The next build starts: same words, so the same look.
+  x.clock.t += 3 * DAY_MS;
+  x.r.whatsNewLook(NEWS);
+  assert.equal(x.r.whatsNewDue(NEWS), false);
+  x.done();
+});
+
+test('what is new: up to twice, twelve hours apart, never again after a button, and it stands in for the morning news line', () => {
+  const x = updater();
+  assert.equal(x.r.morningNewsDue({}), true, 'before the card, the old one-line news was owed');
+  x.r.whatsNewShown(NEWS);
+  assert.equal(x.r.whatsNewDue(NEWS), false, 'not twice in a row');
+  assert.equal(x.r.morningNewsDue({}), false, 'the card said it: the one line never follows');
+  assert.equal(x.r.morningAskDue({}), false, 'and the morning question does not come the same day');
+  x.clock.t += 11 * HOUR;
+  assert.equal(x.r.whatsNewDue(NEWS), false, 'eleven hours on, across midnight or not, is too soon');
+  x.clock.t += 2 * HOUR;
+  assert.equal(x.r.whatsNewDue(NEWS), true, 'left untouched, it comes once more');
+  x.r.whatsNewShown(NEWS);
+  x.clock.t += 3 * DAY_MS;
+  assert.equal(x.r.whatsNewDue(NEWS), false, 'twice is the most');
+  // A button pressed on the first showing ends it.
+  const y = updater();
+  y.r.whatsNewShown(NEWS); y.r.whatsNewDone();
+  y.clock.t += 2 * DAY_MS;
+  assert.equal(y.r.whatsNewDue(NEWS), false);
+  // An install that already saw the 0.1.40 news line still gets the card, and keeps that day.
+  const z = rig({ t: new Date(2026, 10, 20, 9, 0, 0).getTime() });
+  z.r.noteEngaged();
+  z.clock.t += 11 * DAY_MS;
+  z.r.morningNewsDue({}); z.r.morningNewsShown();
+  const before = savedState(z).morningNews;
+  assert.ok(before, 'the day the one line was shown');
+  z.clock.t += DAY_MS;
+  z.r.whatsNewLook(NEWS);
+  assert.equal(z.r.whatsNewDue(NEWS), true);
+  z.r.whatsNewShown(NEWS);
+  assert.equal(savedState(z).morningNews, before);
+  x.done(); y.done(); z.done();
+});
+
+test('what is new: outside the weekly count and the holdout, but never in a quiet spell', () => {
+  const x = rig({ t: new Date(2026, 11, 1, 9, 0, 0).getTime(), group: 'off' });
+  assert.equal(x.r.canPop('whats_new'), true, 'the holdout took the update too');
+  assert.equal(x.r.canPop('knot_report'), false);
+  x.r.popped('whats_new');
+  assert.equal((savedState(x).popups || []).length, 0, 'it spends nothing of the week');
+  for (let i = 0; i < 3; i++) assert.equal(x.r.outcome('whats_new', 'ignored').quiet, false, 'left untouched, it never starts a quiet spell');
+  // Three other pop-ups left untouched start a quiet spell; the card waits until the Knot is called.
+  const q = updater();
+  for (let i = 0; i < 3; i++) q.r.outcome('knot_report', 'ignored');
+  assert.equal(q.r.quiet(), true);
+  assert.equal(q.r.whatsNewDue(NEWS), false, 'it comes unasked, so not now');
+  q.r.noteEngaged();
+  assert.equal(q.r.whatsNewDue(NEWS), true, 'after the person calls the Knot, it does');
+  x.done(); q.done();
+});
+
+test('host: what is new is decided at start-up, comes first, keeps its lines, and its buttons do only what they say', () => {
+  const init = HOST.slice(HOST.indexOf('function initCompanion('), HOST.indexOf('const allowMedia = '));
+  assert.match(init, /try \{ getRetention\(\)\.whatsNewLook\(WHATS_NEW_ID\); \}/, 'the one look, before the tour and before any use');
+  assert.equal((HOST.match(/whatsNewLook\(/g) || []).length, 1, 'and nowhere else');
+  const order = ['if (rtTryGreeting()) return true;', "if (store.getSettings().proactive === false || !rtPersonHere()) return false;", 'if (rtTryWhatsNew()) return true;', 'R.knotReport()', 'if (rtTryDictationNews()) return true;', 'if (rtTryMorningNews()) return true;', 'if (rtTryRoutineOffer()) return true;'];
+  const at = order.map((s) => HOST.indexOf(s, HOST.indexOf('function rtTryQuietMoment(')));
+  assert.ok(at.every((n) => n > 0), 'every step is there');
+  assert.deepEqual(at.slice().sort((a, b) => a - b), at, 'after the greeting and the speak-first switch, before every other offer');
+  // The two offers that can come outside the quiet moment wait for it too.
+  const ask = HOST.slice(HOST.indexOf('function rtTryMorningAsk('), HOST.indexOf('// What is new, for an install that took an update'));
+  assert.match(ask, /if \(R\.whatsNewDue\(WHATS_NEW_ID\)\) return false;/, 'the morning question, which comes after a win');
+  const offer = HOST.slice(HOST.indexOf('function rtTryRoutineOffer('), HOST.indexOf('function rtTryRoutineOffer(') + 600);
+  assert.match(offer, /if \(R\.whatsNewDue\(WHATS_NEW_ID\)\) return false;/, 'the routine offer, which comes after a quick command');
+  const src = HOST.slice(HOST.indexOf("const WHATS_NEW_ID = "), HOST.indexOf('function appVersion('));
+  const W = new Function(src + '; return { WHATS_NEW_ID, WHATS_NEW_URL, WHATS_NEW_MS, WHATS_NEW_LEAD, WHATS_NEW_MORNING, WHATS_NEW_REST };')();
+  assert.equal(W.WHATS_NEW_ID, NEWS);
+  const all = [W.WHATS_NEW_LEAD, W.WHATS_NEW_MORNING].concat(W.WHATS_NEW_REST).join('\n');
+  for (const w of ['morning', 'list', 'where did I leave off', 'draw on your screen', 'check my work', 'Nothing starts by itself unless you choose it']) assert.ok(all.includes(w), w);
+  assert.ok(!W.WHATS_NEW_REST.join(' ').includes('morning'), 'the morning is one line, left out when quick commands are off');
+  assert.ok(!/\u2014/.test(all), 'no long dash');
+  assert.ok(all.length < 520, 'a card, not a page');
+  assert.equal(W.WHATS_NEW_URL, 'https://potlakai.github.io/nus/new/');
+  assert.ok(W.WHATS_NEW_MS >= 120000, 'long enough to read');
+  const card = HOST.slice(HOST.indexOf('function rtTryWhatsNew('), HOST.indexOf('// Once, for an install that had Nus before this update'));
+  assert.match(card, /if \(!R\.whatsNewDue\(WHATS_NEW_ID\)\) return false;/);
+  assert.match(card, /concat\(quick \? \[WHATS_NEW_MORNING\] : \[\], WHATS_NEW_REST\)\.join\('\\n'\)/);
+  assert.match(card, /const canSetUp = quick && !has;/, 'the set-up is one press away when there is no morning yet');
+  assert.match(card, /\{ id: 'rt-new-open', label: 'See it all', primary: !canSetUp \}, \{ id: 'rt-ok', label: 'OK' \}/);
+  assert.match(card, /rtShow\('whats_new', 'what is new', text, actions, \{ ms: WHATS_NEW_MS, style: 'recall' \}\);\n\s+if \(shown\) \{ R\.whatsNewShown\(WHATS_NEW_ID\);/);
+  assert.match(HOST, /style: extra && extra\.style \? extra\.style : undefined/, 'the lines of the card are kept as lines');
+  const CSS = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'styles.css'), 'utf8');
+  assert.match(CSS, /#guide-bubble\[data-style="recall"\] \.gb-text \{ white-space: pre-wrap; \}/);
+  assert.match(HOST, /\} else if \(id === 'rt-new-open'\) \{\n(?:\s+\/\/[^\n]*\n)*\s+if \(!rtShowing \|\| rtShowing\.hook !== 'whats_new'\) return;\n\s+rtEnd\('used'\); guideDismiss\('retention'\);\n\s+shell\.openExternal\(WHATS_NEW_URL\)\.catch\(\(\) => \{\}\);/, 'the page is a fixed address held in the host');
+  assert.match(HOST, /if \(s\.hook === 'whats_new' && how === 'used'\) \{ try \{ getRetention\(\)\.whatsNewDone\(\); \}/, 'only a button means it was read; an ask that closes it does not');
+  assert.match(HOST, /setTimeout\(\(\) => rtEnd\('ignored'\), \(extra && extra\.ms\) \|\| RT_IGNORE_MS\)/);
+});

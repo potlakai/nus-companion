@@ -25,7 +25,13 @@ const BUDGET = { perDay: 1, perWeek: 3, quietAfterIgnored: 3 };
 const AUTOSTART_MAX_OFFERS = 2;
 // Pop-ups that answer something the person just did, or that they asked for
 // themselves: outside the budget and the holdout.
-const EXEMPT = new Set(['autostart_offer', 'reminder_toast', 'quiet_mode', 'milestone', 'morning_routine', 'watch_found', 'morning_ask']);
+const EXEMPT = new Set(['autostart_offer', 'reminder_toast', 'quiet_mode', 'milestone', 'morning_routine', 'watch_found', 'morning_ask',
+  // Taking an update is something the person just did, and this says what it gave them.
+  'whats_new']);
+// What is new is shown at most this many times, at least this far apart, and
+// never again once a button on it was pressed.
+const WHATS_NEW_MAX = 2;
+const WHATS_NEW_GAP_MS = 12 * 60 * 60 * 1000;
 // The one morning question ("What do you open first every day?"): shown at most
 // twice, on different days, and never again once it has any answer.
 const MORNING_ASK_MAX = 2;
@@ -338,6 +344,48 @@ function createRetention(o) {
     const day = localDay(now()), m = st().morningAsk || {};
     save({ morningNews: day, morningAsk: { ...m, shows: (m.shows || 0) + 1, lastDay: day } });
   }
+  // ---- what is new, told to an install that took an update (0.1.41) ----
+  // 0.1.40 told an install that updated one line about the morning, and only
+  // when the weekly count allowed. Nothing said what else the update gave
+  // them. This card comes first, before the morning question and its news
+  // line, and stands in for that line.
+  //
+  // id: a fixed name for the card's words, changed only when the words change.
+  // Not the version: a small fix release must not show the same card again.
+  //
+  // whatsNewLook(id) is called by the host at start-up, before the tour and
+  // before anything counts as use. That one look decides, for good, whether
+  // this install "had Nus before": it was used on an earlier day. A new
+  // install has no earlier day at its first start, so it is never told about
+  // an update it did not take. (Decided at the first quiet moment instead, a
+  // new install whose first look came a day late was owed the card: the
+  // review of 2026-12-01.)
+  function whatsNewLook(id) {
+    const k = String(id || '');
+    if (!k || (st().whatsNew || {}).id === k) return;
+    const s = st();
+    save({ whatsNew: { id: k, had: !!(s.firstDay && s.firstDay < localDay(now())), shows: 0 } });
+  }
+  // -> true while the card is owed. Never in a quiet spell: it comes unasked,
+  // so it waits until the person next calls the Knot.
+  function whatsNewDue(id) {
+    const k = String(id || ''), s = st(), w = s.whatsNew || {};
+    if (!k || w.id !== k || !w.had || w.done || s.quiet) return false;
+    if ((w.shows || 0) >= WHATS_NEW_MAX) return false;
+    return !w.lastAt || now() - w.lastAt >= WHATS_NEW_GAP_MS;
+  }
+  // The card went up. It stands in for the morning news line, and the morning
+  // question does not follow it on the same day.
+  function whatsNewShown(id) {
+    const s = st(), w = s.whatsNew || {};
+    if (w.id !== String(id || '')) return;
+    const day = localDay(now()), m = s.morningAsk || {};
+    const patch = { whatsNew: { ...w, shows: (w.shows || 0) + 1, lastAt: now() }, morningAsk: { ...m, lastDay: day } };
+    if (!s.morningNews) patch.morningNews = day;
+    save(patch);
+  }
+  // A button on it was pressed: it was read, and does not come again.
+  function whatsNewDone() { const w = st().whatsNew; if (w && w.id && !w.done) save({ whatsNew: { ...w, done: true } }); }
   function routineOfferDue() { return st().routineOfferDay !== localDay(now()); }
   function routineOffered() { save({ routineOfferDay: localDay(now()) }); }
 
@@ -415,7 +463,7 @@ function createRetention(o) {
   function dictationNewsShown() { save({ dictationNews: 'shown' }); }
   function dictationKnown() { if (!st().dictationNews) save({ dictationNews: 'known' }); }
 
-  return { greeting, greetingShown, seen, dayStarted, routineSet, routineOfferDue, routineOffered, morningAskDue, morningAskShown, morningAskAnswered, morningNewsDue, morningNewsShown, dictationNewsDue, dictationNewsShown, dictationKnown, noteEngaged, noteWin, noteBlocked, record, autostartDue, autostartOffered, autostartAnswer, canPop, popped, outcome, quiet, morningLine, morningShown,
+  return { greeting, greetingShown, seen, dayStarted, routineSet, routineOfferDue, routineOffered, morningAskDue, morningAskShown, morningAskAnswered, morningNewsDue, morningNewsShown, whatsNewLook, whatsNewDue, whatsNewShown, whatsNewDone, dictationNewsDue, dictationNewsShown, dictationKnown, noteEngaged, noteWin, noteBlocked, record, autostartDue, autostartOffered, autostartAnswer, canPop, popped, outcome, quiet, morningLine, morningShown,
     checkinOffer, checkinOffered, checkinAnswered, milestone, milestoneShown, knotReport, knotReportShown, winback, winbackShown, pmfDue, pmfAsked,
     state: () => ({ ...st() }) };
 }

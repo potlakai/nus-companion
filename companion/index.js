@@ -813,9 +813,10 @@ function rtShow(hook, kicker, text, actions, extra) {
   const R = getRetention();
   if (!R.canPop(hook) || !rtFree()) return false;
   R.popped(hook);
-  rtShowing = Object.assign({ hook, timer: setTimeout(() => rtEnd('ignored'), RT_IGNORE_MS) }, extra || {});
+  rtShowing = Object.assign({ hook, timer: setTimeout(() => rtEnd('ignored'), (extra && extra.ms) || RT_IGNORE_MS) }, extra || {});
   // speak: the line is also said, in the Knot's own voice (the greeting).
-  send('guide:bubble', { text, anchor: 'knot', task: 'ask', kicker, actions, sessionId: null, speak: extra && extra.speak ? extra.speak : undefined });
+  // style: 'recall' keeps the line breaks of a card that is a short list.
+  send('guide:bubble', { text, anchor: 'knot', task: 'ask', kicker, actions, sessionId: null, style: extra && extra.style ? extra.style : undefined, speak: extra && extra.speak ? extra.speak : undefined });
   // statsHook: the name the stats server already knows (the morning greeting
   // counts as the morning line until the server learns a name of its own).
   noteHook('shown', (extra && extra.statsHook) || hook);
@@ -828,6 +829,9 @@ function rtEnd(how) {
   rtShowing = null;
   clearTimeout(s.timer);
   if (how === 'ignored') guideDismiss('retention');
+  // What is new, with a button pressed: read, so it does not come again. An
+  // ask or a click elsewhere that closes it is not a button: it comes once more.
+  if (s.hook === 'whats_new' && how === 'used') { try { getRetention().whatsNewDone(); } catch (_) { /* shown once more at worst */ } }
   const r = getRetention().outcome(s.hook, how);
   if (r.quiet) setTimeout(() => { if (rtFree()) { flash('I will stay quiet until you call me.', 5000); noteHook('shown', 'quiet_mode'); } }, 800);
   return s;
@@ -903,6 +907,9 @@ function rtTryQuietMoment() {
   if (rtTryGreeting()) return true;
   if (store.getSettings().proactive === false || !rtPersonHere()) return false;
   const R = getRetention();
+  // An install that took an update is told what it gives them before anything
+  // else about the new things is offered.
+  if (rtTryWhatsNew()) return true;
   const report = R.knotReport();
   if (report && rtShow('knot_report', 'your week', report.text, report.actions)) { R.knotReportShown(report.week); return true; }
   if (rtTryDictationNews()) return true;
@@ -1077,6 +1084,11 @@ function retentionAction(id) {
     if (!first) return;
     const item = getReminders().add({ kind: 'reminder', at: Date.now() + 60 * 60000, what: 'Look at: ' + String(first.text).slice(0, 90) });
     if (item) flash('Set. I will remind you ' + whenLabel(item.at) + '.', 4000);
+  } else if (id === 'rt-new-open') {
+    // "See it all" on the what-is-new card: the page on the Nus site, a fixed address held here.
+    if (!rtShowing || rtShowing.hook !== 'whats_new') return;
+    rtEnd('used'); guideDismiss('retention');
+    shell.openExternal(WHATS_NEW_URL).catch(() => {});
   } else if (id === 'rt-ok') {
     const s = rtEnd('used'); guideDismiss('retention');
     // "OK" on a greeting is not use: the stats count a hook used as an engaged
@@ -1517,6 +1529,8 @@ async function pickUp(l) {
 function rtTryRoutineOffer() {
   if (store.getSettings().proactive === false || !diaryOn()) return false;
   const R = getRetention();
+  // What is new comes first.
+  if (R.whatsNewDue(WHATS_NEW_ID)) return false;
   if (!R.routineOfferDue() || !rtFree()) return false;
   let c = null;
   try { c = routineCandidate(getDiary().list({ sinceMs: Date.now() - 11 * 86400000, limit: 1500 }), { now: Date.now(), known: Routines.load(routinesFile()), declined: Routines.declined(routinesFile()) }); } catch (e) { console.log('[routine] learn failed: ' + e.message); }
@@ -1602,6 +1616,8 @@ function setupTypeLine() { if (win && !win.isDestroyed()) { if (!win.isVisible()
 function rtTryMorningAsk() {
   if (store.getSettings().proactive === false || !rtFree() || setupActive()) return false;
   const R = getRetention();
+  // What is new comes first: the question about the morning does not jump ahead of it.
+  if (R.whatsNewDue(WHATS_NEW_ID)) return false;
   let has = false;
   try { has = !!Routines.morning(routinesFile()); } catch (_) { has = false; }
   if (!getReflex().enabled() || !R.morningAskDue({ hasMorningRoutine: has })) return false;
@@ -1609,6 +1625,43 @@ function rtTryMorningAsk() {
   // Words count as the answer only while the question is on screen: once the
   // bubble has gone, "no" or "later" is about something else.
   if (shown) { R.morningAskShown(); morningAsk = { until: Date.now() + RT_IGNORE_MS }; }
+  return shown;
+}
+// What is new, for an install that took an update (0.1.41). It was asked for
+// before 0.1.40 went out and came out as one line about the morning: someone
+// who updated was never told about the list, "where did I leave off", watches
+// or the drawing. This card says it all in one place, before the morning
+// question, its news line or a routine offer, with the set-up one press away.
+// Up to twice, twelve hours apart, until a button on it is pressed; never in
+// a quiet spell, and never for a new install (decided at start-up, see
+// initCompanion). Not counted in the stats: the server knows no name for it.
+// WHATS_NEW_ID names these words. Change it only when the words change, so a
+// fix release does not show the same card again.
+const WHATS_NEW_ID = '2026-12-morning';
+const WHATS_NEW_URL = 'https://potlakai.github.io/nus/new/';
+const WHATS_NEW_MS = 150000;
+const WHATS_NEW_LEAD = 'Nūs updated. Here is what is new.';
+const WHATS_NEW_MORNING = 'Your morning, ready: tell me once how your day starts, and I open it all when you sit down.';
+const WHATS_NEW_REST = ['Your list: say "add call the bank to my list" or "show my list".',
+  'Where you left off: ask "where did I leave off".',
+  'I draw on your screen: ask about what you see and I ring it. Say "check my work" and I mark mistakes in red.',
+  'Nothing starts by itself unless you choose it.'];
+function appVersion() { try { return String(app.getVersion() || ''); } catch (_) { return ''; } }
+function rtTryWhatsNew() {
+  if (!rtFree() || setupActive()) return false;
+  const R = getRetention();
+  if (!R.whatsNewDue(WHATS_NEW_ID)) return false;
+  let has = false, quick = false;
+  try { has = !!Routines.morning(routinesFile()); } catch (_) { has = false; }
+  try { quick = !!getReflex().enabled(); } catch (_) { quick = false; }
+  // A morning needs quick commands: with them off the line about it is left
+  // out, since the card must not promise what cannot run.
+  const text = [WHATS_NEW_LEAD].concat(quick ? [WHATS_NEW_MORNING] : [], WHATS_NEW_REST).join('\n');
+  const canSetUp = quick && !has;
+  const actions = (canSetUp ? [{ id: 'rt-ms-start', label: 'Set up my morning', primary: true }] : [])
+    .concat([{ id: 'rt-new-open', label: 'See it all', primary: !canSetUp }, { id: 'rt-ok', label: 'OK' }]);
+  const shown = rtShow('whats_new', 'what is new', text, actions, { ms: WHATS_NEW_MS, style: 'recall' });
+  if (shown) { R.whatsNewShown(WHATS_NEW_ID); routeLog('what is new: shown (' + appVersion() + ')'); }
   return shown;
 }
 // Once, for an install that had Nus before this update: the same set-up,
@@ -6965,6 +7018,10 @@ function initCompanion(providedHooks = {}) {
   hooks = providedHooks;
   routeLog(store.statusLine());
   STANDALONE = hooks.standalone === true;
+  // Whether this install "had Nus before" is decided here, at start-up, before
+  // the tour and before anything counts as use: a new install is never told
+  // about an update it did not take (src/retention.js whatsNewLook).
+  try { getRetention().whatsNewLook(WHATS_NEW_ID); } catch (e) { console.log('[retention] what is new: ' + e.message); }
   if (STANDALONE) OPEN_MIC = store.getSettings().openMic ?? (process.env.NUS_REFLEX_OPENMIC === '1');
 
   const allowMedia = (webContents, permission) => {
