@@ -686,6 +686,8 @@
     if (suppressClick) { suppressClick = false; return; } // the release of a drag
     if (play && play.active) return; // a press in a game is the game's
     pokeKnot(e);
+    // In the notch (Mac), a click on the Knot opens the notch's panel at the ask line, keys and all.
+    if (islandOn && notchGeo && !notchLoose && !guideActive() && notchPanelClick()) return;
     // In the pill, with tasks to show, the Knot unfolds the list. Nothing listed: as ever.
     if (islandOn && taskPanel && taskPanel.available()) { taskPanel.toggle(); return; }
     // A finger has no hover: on a touchscreen one tap on the free Knot is the hover,
@@ -1319,7 +1321,7 @@
     // The game on: the whole screen is the court (play.js).
     if (play && play.active) return true;
     const el = document.elementFromPoint(cssX, cssY);
-    return !!(el && el.closest && el.closest('#knot-shell, #island .tp, #panel-wrap, #settings-scrim, #onboard-scrim, #daily-line, #guide-bubble, #keep-chip, #quick-ask, #knot-hint, #tour, #tour-tuck') || overPillAt(cssX, cssY));
+    return !!(el && el.closest && el.closest('#knot-shell, #island .tp, #panel-wrap, #settings-scrim, #onboard-scrim, #daily-line, #guide-bubble, #keep-chip, #quick-ask, #knot-hint, #tour, #tour-tuck, #notch-panel') || overPillAt(cssX, cssY));
   }
   // Main says when a finger is in use: the overlay then stays click-through, so a
   // tap off the controls reaches the app, and taps on them come by the touch pad.
@@ -1372,7 +1374,7 @@
   // A finger has no hover, so on a touchscreen an invisible window catches taps on
   // these controls and they arrive here (companion/src/touch-pad.js). The same list
   // as overUIAt and overPillAt. Nothing runs without a touchscreen.
-  const TOUCH_CONTROLS = '#play-hud, #knot-shell, #island .tp, #panel-wrap, #settings-scrim, #onboard-scrim, #daily-line, #guide-bubble, #keep-chip, #quick-ask, #knot-hint, #tour, #tour-tuck, #island.live, #knot-panel, #knot-menu';
+  const TOUCH_CONTROLS = '#play-hud, #knot-shell, #island .tp, #panel-wrap, #settings-scrim, #onboard-scrim, #daily-line, #guide-bubble, #keep-chip, #quick-ask, #knot-hint, #tour, #tour-tuck, #island.live, #knot-panel, #knot-menu, #notch-panel';
   if (navigator.maxTouchPoints > 0 && nus.touchPadRects && window.NusTouchForward) {
     const padZoom = () => Math.pow(1.2, (nus.getZoomLevel && nus.getZoomLevel()) || 0);
     const padForward = window.NusTouchForward.create({ doc: document, view: window, zoom: padZoom });
@@ -1451,6 +1453,20 @@
       trMid.appendChild(b);
     }
     if (card.chips) { const row = add('div', 'tr-chips'); for (const t of card.chips) { const s = document.createElement('span'); s.textContent = t; row.appendChild(s); } }
+    // The Mac's permissions card: one row per macOS switch, its state, and Allow or Restart. All as text.
+    if (card.rows) {
+      const list = add('div', 'tr-perms');
+      for (const r of card.rows) {
+        const row = document.createElement('div'); row.className = 'tr-perm' + (r.on ? ' on' : ''); row.dataset.id = r.id;
+        const words = document.createElement('div'); words.className = 'tr-perm-words';
+        const name = document.createElement('b'); name.textContent = r.label; words.appendChild(name);
+        const why = document.createElement('span'); why.className = 'tr-perm-why'; why.textContent = r.why; words.appendChild(why);
+        const state = document.createElement('span'); state.className = 'tr-perm-state'; state.textContent = r.word; words.appendChild(state);
+        row.appendChild(words);
+        if (r.action) row.appendChild(tourButton(r.action));
+        list.appendChild(row);
+      }
+    }
     if (card.input) {
       const f = add('form', 'tr-input'); const inp = document.createElement('input'); inp.type = card.input.secret ? 'password' : 'text'; inp.placeholder = card.input.placeholder || ''; inp.maxLength = card.input.secret ? 4096 : 160; inp.spellcheck = false; inp.autocomplete = 'off';
       const b = document.createElement('button'); b.type = 'submit'; b.textContent = card.input.label || 'Send'; f.appendChild(inp); f.appendChild(b);
@@ -1625,7 +1641,7 @@
       tourFollowKnot(r0);
     };
     if (on) {
-      const dock = { x: islandKnotX(ISLAND.idle), y: ISLAND.top + ISLAND.h / 2 };
+      const dock = islandDock(notchGeo ? notchRestW() : ISLAND.idle);
       moveKnotTo(dock, { persist: false, keepGuide: true, onDone: () => {
         // Measured before the pill takes over: that is where the sheet glides from.
         const r0 = tourEl.getBoundingClientRect();
@@ -1702,6 +1718,7 @@
       let mid = false;
       if (p.qa) { tourCard.qa = p.qa; mid = true; }
       if (p.input !== undefined) { tourCard.input = p.input; mid = true; }
+      if (p.rows) { tourCard.rows = p.rows; mid = true; }
       if (mid) renderTourMid(tourCard);
       if (p.actions) { tourCard.actions = p.actions; renderTourActions(p.actions); if (isShown(tourTuck)) fillTuck(tourCard.tuckText, p.actions); }
     });
@@ -2371,6 +2388,8 @@
   function endGuide(after) {
     setGuideState(null);
     clearCircle(); lastTargetRect = null;
+    // Out of the notch to show something: it flies home to the notch.
+    if (notchLoose) { notchHome(after); return; }
     if (skateHome) { const home = skateHome; skateHome = null; moveKnotTo(home, { persist: false, retarget: true, onDone: () => { if (after) after(); } }); }
     else if (after) after();
   }
@@ -2925,11 +2944,32 @@
   }
   // The Knot's centre for a pill this wide: inside its right end.
   function islandKnotX(width) { return Math.round(window.innerWidth / 2 + width / 2) - ISLAND.pad - ISLAND.h / 2; }
+  // Island in the notch (Mac): main says where the notch is in this window while island mode, notch
+  // mode and a notch on this display are all true (knot:notch), and null otherwise. Nothing black is
+  // drawn beside the notch at rest: pixel black on an LCD is lit from behind and never matches the
+  // hardware (a MacBook Air, 2026-12-01). The Knot sits on the menu bar at the notch's right
+  // shoulder, or with nothing shown at rest, behind the hardware until something happens. Words hang
+  // below the notch in a panel as wide as the notch plus a shoulder each side, so it only grows down.
+  const NOTCH = KSPEC.character.notch;
+  let notchGeo = null;
+  // The Knot has left the notch to show something (a walkthrough step), and comes back when it ends.
+  let notchLoose = false;
+  function notchLiveW() { return Math.round(notchGeo.w + 2 * NOTCH.shoulder); }
+  function notchRestW() { return notchGeo.rest === 'none' ? Math.round(notchGeo.w) : notchLiveW(); }
+  function notchKnotX(width) { return Math.round(notchGeo.cx + width / 2) - ISLAND.pad - ISLAND.h / 2; }
+  // Where the Knot docks for a pill this wide: inside its right end, beside the notch when there is one.
+  function islandDock(width) {
+    if (notchGeo) return { x: notchKnotX(width), y: Math.round(notchGeo.y + notchGeo.h / 2) };
+    return { x: islandKnotX(width), y: ISLAND.top + ISLAND.h / 2 };
+  }
   function dockKnot(opts = {}) {
-    applyKnotPos({ x: islandKnotX(islWidth), y: ISLAND.top + ISLAND.h / 2 }, { dock: true, silent: !!opts.silent });
+    if (notchLoose) return;   // out showing something: it docks again when the guide ends
+    applyKnotPos(islandDock(islWidth), { dock: true, silent: !!opts.silent });
   }
   // What the pill would be with its words laid out, idle at the least.
   function islandNaturalWidth() {
+    // In the notch the width is the notch's own, and the words wrap below it instead of pushing sideways.
+    if (notchGeo && islandOn) return islandEl.classList.contains('live') ? notchLiveW() : notchRestW();
     islandEl.style.width = 'auto';
     const w = Math.max(ISLAND.idle, Math.ceil(islandEl.getBoundingClientRect().width));
     islandEl.style.width = (islAnim ? islAnim.now : islWidth) + 'px';
@@ -2969,7 +3009,8 @@
     islAnim = { from, to, now: from, kind: to <= ISLAND.idle && from > ISLAND.idle ? 'close' : 'move', start: performance.now() / 1000 };
     if (running) return;
     const base = islandKnotX(islWidth);
-    if (islandOn) appEl.classList.add('skating');
+    // Out of the notch showing something (notchLoose), the Knot is flying: the pill's move leaves it be.
+    if (islandOn && !notchLoose) appEl.classList.add('skating');
     const step = () => {
       const a = islAnim;
       if (!a) return;
@@ -2977,7 +3018,7 @@
       if (w == null) {
         islAnim = null; islWidth = a.to;
         islandEl.style.width = a.to + 'px';
-        if (islandOn) {
+        if (islandOn && !notchLoose) {
           orbEl.style.transform = '';
           dockKnot();
           requestAnimationFrame(() => appEl.classList.remove('skating'));
@@ -2987,6 +3028,7 @@
       }
       a.now = w;
       islandEl.style.width = w + 'px';
+      if (notchLoose) { requestAnimationFrame(step); return; }   // the Knot is out flying: only the pill moves
       if (islandOn) orbEl.style.transform = 'translate(' + (islandKnotX(w) - base).toFixed(2) + 'px,0)';
       requestAnimationFrame(step);
     };
@@ -3068,6 +3110,7 @@
     islandEl.classList.toggle('live', text || !!islCount.textContent || !!(taskPanel && taskPanel.open));
     syncFreePill();
     if (islandOn || pillFree) islandGrowTo(taskPanel && taskPanel.open ? ISLAND.panel : heldWidth(islandNaturalWidth()));
+    if (notchGeo) notchThreadSync(false);
   }
   // ---- the pill during a task (pill.js) ------------------------------------
   const pill = window.NusPill;
@@ -3186,6 +3229,7 @@
     holds: () => taskPanel.typing() || taskPanel.waiting(),
   });
   function pointerTick(x, y, handsMoving) {
+    if (notchGeo) notchPointer(x, y, handsMoving);
     const el = x < 0 ? null : document.elementFromPoint(x, y);
     if (listPresence) listPresence.pointer(!!(el && el.closest && el.closest('#island, #orb, #knot-menu')));
     if (!knotHover) return;
@@ -3215,6 +3259,7 @@
     if (!on && taskPanel) taskPanel.setOpen(false);
     if (on && knotPanel && knotPanel.open) knotPanelShut();
     islandOn = on;
+    if (!on) { notchLoose = false; document.body.classList.remove('notch-loose'); closeNotchPanel(true); notchThreadIn(); }
     document.body.classList.toggle('island', on);
     if (pillFree) { pillFree = false; document.body.classList.remove('pill-free'); }
     if (on) { hideHint(); dockKnot(); }
@@ -3232,6 +3277,281 @@
     if (menuStays) knotMenu.show(on ? 'pill' : 'knot');
   }
   nus.on('knot:island', (p) => { const on = !!(p && p.on); if ((on !== islandOn || tourIslandWant !== null) && tourCard && isShown(tourEl) && knot3d && !reducedMotion()) tourIslandSwitch(on); else setIsland(on); });
+  // Island in the notch (Mac): where the notch is in this window, or { on: false }. Main sends it
+  // before the island switch, so the Knot docks in the right place the first time.
+  function setNotch(p) {
+    const n = p && p.on && p.w > 0 && p.h > 0 ? { x: p.x, y: p.y || 0, w: p.w, h: p.h, cx: p.x + p.w / 2, rest: p.rest === 'none' ? 'none' : 'knot', thread: !!p.thread } : null;
+    if (JSON.stringify(n) === JSON.stringify(notchGeo)) return;
+    // The thread's switch just went on: the first showing comes soon, so it is seen (threadFirstMs).
+    if (n && n.thread && !(notchGeo && notchGeo.thread)) notchThreadFirst = true;
+    notchGeo = n;
+    document.body.classList.toggle('notch', !!n);
+    const st = document.body.style, vars = ['--notch-cx', '--notch-top', '--notch-h', '--notch-w', '--notch-r', '--notch-ear', '--notch-panel'];
+    if (n) [n.cx, n.y, n.h, n.w, NOTCH.radius, NOTCH.ear, NOTCH.panel].forEach((v, i) => st.setProperty(vars[i], v + 'px'));
+    else vars.forEach((k) => st.removeProperty(k));
+    if (!n) { closeNotchPanel(true); if (notchLoose) notchLooseEnd(); }
+    notchThreadSync(true);
+    if (!islandOn) return;
+    // A new shape, not a move: it takes its width at once, and the Knot docks there.
+    islAnim = null;
+    if (!notchLoose) { orbEl.style.transform = ''; appEl.classList.remove('skating'); }
+    islWidth = taskPanel && taskPanel.open ? ISLAND.panel : heldWidth(islandNaturalWidth());
+    islandEl.style.width = islWidth + 'px';
+    dockKnot();
+    relayoutIsland();
+  }
+  nus.on('knot:notch', setNotch);
+
+  // ---- the notch's panel (slice 2) ---------------------------------------------
+  // The pointer resting on the notch opens a black panel hanging from it: the ask line first
+  // (a design ruling), then today's list from main (the morning list's own rows, nothing made
+  // up), and a way to the running tasks. Off the notch and the panel it folds; a half-typed ask
+  // holds it. It takes the keyboard only when clicked: a hover never takes keys from the app in front.
+  const notchPanelEl = document.createElement('div');
+  notchPanelEl.id = 'notch-panel';
+  notchPanelEl.hidden = true;
+  notchPanelEl.innerHTML = '<input class="np-ask" type="text" maxlength="500" placeholder="Ask anything, then Enter" aria-label="Ask Nus"><div class="np-head">Today</div><div class="np-rows"></div><div class="np-tasks" hidden></div><div class="np-foot"></div>';
+  document.body.appendChild(notchPanelEl);
+  const npAsk = notchPanelEl.querySelector('.np-ask'), npRows = notchPanelEl.querySelector('.np-rows');
+  const npTasks = notchPanelEl.querySelector('.np-tasks'), npFoot = notchPanelEl.querySelector('.np-foot');
+  let notchPanelOpen = false, notchList = null, notchKey = 'Control+Alt+Space';
+  if (nus.settingsGet) nus.settingsGet().then((s) => { if (s && s._ptt) notchKey = s._ptt; }).catch(() => {});
+  nus.on('settings:changed', (s) => { if (s && s._ptt) notchKey = s._ptt; });
+  function npLine(cls, text) { const n = document.createElement('div'); n.className = cls; n.textContent = text; return n; }
+  // Everything from the list goes in as text, never as markup: a task is in the person's own words.
+  function renderNotchPanel() {
+    npRows.textContent = '';
+    const rows = notchList && Array.isArray(notchList.rows) ? notchList.rows : null;
+    if (rows && !rows.length) npRows.appendChild(npLine('np-empty', 'Nothing on your list today. Say "add send the report by Friday to my list".'));
+    else if (rows) for (const row of rows) {
+      const r = npLine('np-row', '');
+      r.appendChild(npLine('np-text', row.text));
+      if (row.when) r.appendChild(npLine('np-when', row.when));
+      npRows.appendChild(r);
+    }
+    // Running tasks, as a count only: the list itself still opens from the pill's words, as ever.
+    const listed = taskPanel ? window.NusTaskPanel.listed(taskPanel.tasks) : [];
+    npTasks.hidden = !listed.length;
+    if (listed.length) npTasks.textContent = 'Tasks: ' + window.NusTaskPanel.countLine(listed);
+    npFoot.textContent = 'Or hold ' + window.NusTaskPanel.keyLabel(notchKey) + ' and say it';
+    reportNotchPanelRect();
+  }
+  nus.on('notch:list', (p) => { notchList = p || { rows: [] }; if (notchPanelOpen) renderNotchPanel(); });
+  // Like the pill, it quotes the person's own words: masked out of every screenshot the model reads.
+  function reportNotchPanelRect() {
+    if (!nus.assignmentPainted) return;
+    const r = notchPanelOpen ? notchPanelEl.getBoundingClientRect() : null, z = zoomFactor();
+    nus.assignmentPainted({ panel: r && r.width ? { x: Math.floor(r.left * z) - 4, y: Math.floor(r.top * z) - 4, w: Math.ceil(r.width * z) + 8, h: Math.ceil(r.height * z) + 8 } : null });
+  }
+  function notchPanelMayOpen() {
+    return islandOn && !!notchGeo && !notchLoose && !dragging && !modalOpen() && !(play && play.active) && !isShown(tourEl) && !pttHeld && !quickOpen && !(taskPanel && taskPanel.open) && !(knotMenu && knotMenu.open);
+  }
+  function openNotchPanel() {
+    if (notchPanelOpen || !notchPanelMayOpen()) return false;
+    notchPanelOpen = true;
+    notchPanelEl.hidden = false;
+    document.body.classList.add('notch-open');
+    if (nus.guideAsk) nus.guideAsk({ action: 'notch-list' });
+    renderNotchPanel();
+    notchThreadSync(true);
+    cues.play('bubble');
+    noteActivity();
+    return true;
+  }
+  // byHand: Esc, a send, a click elsewhere. It then stays shut until the pointer leaves the notch and comes back.
+  // keepDraft: folded because another app took the keys; what was typed waits for the next opening.
+  function closeNotchPanel(byHand, keepDraft) {
+    if (!notchPanelOpen) return;
+    notchPanelOpen = false;
+    notchPanelEl.hidden = true;
+    document.body.classList.remove('notch-open');
+    const typing = document.activeElement === npAsk;
+    if (!keepDraft) npAsk.value = '';
+    if (typing) npAsk.blur();
+    reportNotchPanelRect();
+    if (byHand && notchHover) notchHover.shut();
+    releaseKeys();
+    notchThreadSync(true);
+  }
+  // A click on the Knot in the notch: the panel, at the ask line, with the keys.
+  function notchPanelClick() {
+    if (!notchPanelOpen && !openNotchPanel()) return false;
+    setIgnoreSafe(false);
+    npAsk.focus();
+    return true;
+  }
+  // Another app took the keys (a click into it): the panel folds, so it never sits over that app taking its clicks.
+  window.addEventListener('blur', () => { if (notchPanelOpen) closeNotchPanel(true, true); });
+  // The screenshot mask is measured again once the opening motion has finished (it starts scaled down).
+  notchPanelEl.addEventListener('animationend', reportNotchPanelRect);
+  npAsk.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); closeNotchPanel(true); return; }
+    if (e.key !== 'Enter' || e.shiftKey) return;
+    e.preventDefault();
+    const text = npAsk.value.trim();
+    if (!text) return;
+    ack();
+    closeNotchPanel(true);
+    if (nus.guideAsk) nus.guideAsk({ text: text.slice(0, 500), source: 'typed' });
+  });
+  // The pointer on the notch (or on the Knot beside it) for hoverMs opens the panel; a pointer
+  // passing through faster than hoverSpeed, on its way to a menu, does not.
+  let notchLast = null;
+  function overNotchZone(x, y) {
+    const g = notchGeo, pad = 6;
+    if (!g || x < 0 || y > g.y + g.h + pad) return false;
+    if (x >= g.x - pad && x <= g.x + g.w + pad && y >= g.y) return true;
+    return !!knotPos && !notchLoose && Math.hypot(x - knotPos.x, y - knotPos.y) <= 22;
+  }
+  const notchHover = window.NusTaskPanel ? window.NusTaskPanel.presence({
+    dwellMs: NOTCH.hoverMs,
+    leaveMs: NOTCH.leaveMs,
+    isOpen: () => notchPanelOpen,
+    canOpen: notchPanelMayOpen,
+    open: openNotchPanel,
+    close: () => closeNotchPanel(false),
+    holds: () => document.hasFocus() && (!!npAsk.value.trim() || document.activeElement === npAsk),
+  }) : null;
+  function notchPointer(x, y, handsMoving) {
+    if (!notchHover || !notchGeo || !islandOn) return;
+    const now = performance.now();
+    const speed = notchLast && now > notchLast.t ? Math.hypot(x - notchLast.x, y - notchLast.y) / ((now - notchLast.t) / 1000) : 0;
+    notchLast = x < 0 ? null : { x, y, t: now };
+    let onPanel = false;
+    if (notchPanelOpen && x >= 0) { const r = notchPanelEl.getBoundingClientRect(); onPanel = x >= r.left && x <= r.right && y >= r.top - 2 && y <= r.bottom; }
+    const onNotch = !handsMoving && overNotchZone(x, y) && (notchPanelOpen || speed < NOTCH.hoverSpeed);
+    notchHover.pointer(onNotch || onPanel);
+    // Coming near the notch ties the thread back, if it is out.
+    if (notchThreadOut && x >= 0 && y <= notchGeo.y + notchGeo.h + 60 && Math.abs(x - notchGeo.cx) <= notchGeo.w / 2 + 120) notchThreadSync(true);
+  }
+  document.addEventListener('mousemove', (e) => { if (notchGeo) notchPointer(e.clientX, e.clientY, false); });
+
+  // ---- the Knot leaves the notch to show something -------------------------------
+  // Asked where something is, the Knot unties from the notch at its own size, flies there and
+  // lassos it as the free Knot does, and flies home when the guide ends (2026-12-01).
+  // Hands, whole windows and the pill keep the thread from the notch, as before.
+  function setLooseSize(on) {
+    const orb = $('#orb');
+    orb.classList.add('sizing');
+    orb.style.setProperty('--knot-scale', String(on ? (KNOT_SCALES[lastKnotSize] || 1) : ISLAND.scale));
+    setTimeout(() => { orb.classList.remove('sizing'); requestAnimationFrame(followKnot); }, 320);
+    if (knot3d && knot3d.redraw && !(knot3d.isAsleep && knot3d.isAsleep())) knot3d.redraw();
+  }
+  // exact: land on this very point (home, beside the notch), not one kept clear of the edges.
+  function notchFly(dest, o = {}) {
+    if (!knot3d || !knot3d.travelTo || !knotPos || !strand) return false;
+    if (!notchLoose) { notchLoose = true; document.body.classList.add('notch-loose'); closeNotchPanel(true); notchThreadSync(false); setLooseSize(true); }
+    if (quickOpen) closeQuickAsk();
+    hideHint();
+    const at = pointerAt || { x: -1, y: -1 };
+    if (!overUIAt(at.x, at.y)) setIgnoreSafe(true);
+    noteActivity();
+    const to = o.exact ? { x: Math.round(dest.x), y: Math.round(dest.y) } : clampPos(dest), from = { x: knotPos.x, y: knotPos.y };
+    appEl.classList.add('skating');
+    strand.setCallbacks({ place(pos, final) {
+      if (final) {
+        orbEl.style.transform = '';
+        applyKnotPos(pos, { dock: true });
+        requestAnimationFrame(() => appEl.classList.remove('skating'));
+      } else orbEl.style.transform = 'translate(' + (pos.x - from.x).toFixed(2) + 'px,' + (pos.y - from.y).toFixed(2) + 'px)';
+    } });
+    cues.play(o.lasso ? 'reach' : 'skate');
+    return knot3d.travelTo(to, { onDone: o.onDone || null, lasso: o.lasso || null, region: o.region || null });
+  }
+  function notchLooseEnd() {
+    notchLoose = false;
+    setLooseSize(false);
+    // The small hit area comes back once it has shrunk (setLooseSize takes about 320 ms), not mid-shrink.
+    setTimeout(() => { if (!notchLoose) document.body.classList.remove('notch-loose'); }, 340);
+    orbEl.style.transform = ''; appEl.classList.remove('skating');
+    dockKnot();
+    notchThreadSync(true);
+  }
+  function notchHome(after) {
+    let fired = false;
+    const done = () => { if (fired) return; fired = true; notchLooseEnd(); if (after) after(); };
+    if (!notchGeo || !islandOn) { done(); return; }
+    if (!notchFly(islandDock(notchLiveW()), { exact: true, onDone: done })) done();
+  }
+
+  // ---- the thread round the notch -------------------------------------------------
+  // On by default in notch mode since 2026-12-01: resting a while, the Knot
+  // unravels and its thread lies round the notch; the pointer coming near ties it back. One motion each
+  // way, not a crossfade: going out, the Knot twists and shrinks into its loose end while a bead (the
+  // thread's tip) lays the thread round the notch; coming back, the bead runs the thread in and the
+  // Knot springs back into shape. One timer at rest, CSS keyframes for the two motions (styles.css),
+  // then nothing runs. Reduced motion: it simply shows, or does not.
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const threadSvg = document.createElementNS(SVG_NS, 'svg');
+  threadSvg.id = 'notch-thread';
+  threadSvg.setAttribute('aria-hidden', 'true');
+  const threadInk = document.createElementNS(SVG_NS, 'path'), threadCore = document.createElementNS(SVG_NS, 'path');
+  threadInk.setAttribute('class', 'nt-ink'); threadCore.setAttribute('class', 'nt-core');
+  for (const p of [threadInk, threadCore]) { p.setAttribute('pathLength', '100'); p.setAttribute('fill', 'none'); threadSvg.appendChild(p); }
+  document.body.appendChild(threadSvg);
+  // The thread's tip: it rides the same path (CSS offset-path) while the thread goes out and comes back.
+  const threadBead = document.createElement('i');
+  threadBead.id = 'notch-bead';
+  threadBead.setAttribute('aria-hidden', 'true');
+  document.body.appendChild(threadBead);
+  let notchThreadOut = false, notchThreadTimer = null, notchThreadFirst = false, notchThreadPhaseTimer = null;
+  // From the Knot beside the notch, a soft curve onto the notch's right side, down it, round the
+  // corner, along its bottom, and up its left side to the top edge, just outside the hardware.
+  function notchThreadPath() {
+    const g = notchGeo, k = islandDock(notchLiveW()), o = 2.5, r = 10;
+    const x0 = g.x - o, x1 = g.x + g.w + o, y0 = g.y, y1 = g.y + g.h + o;
+    return 'M' + k.x + ' ' + k.y + ' C' + (k.x - 10) + ' ' + k.y + ' ' + x1 + ' ' + (k.y - 4) + ' ' + x1 + ' ' + (k.y + 7) +
+      ' L' + x1 + ' ' + (y1 - r) + ' Q' + x1 + ' ' + y1 + ' ' + (x1 - r) + ' ' + y1 +
+      ' L' + (x0 + r) + ' ' + y1 + ' Q' + x0 + ' ' + y1 + ' ' + x0 + ' ' + (y1 - r) + ' L' + x0 + ' ' + y0;
+  }
+  // One motion at a time: the class that runs it, taken off once it has played (threadOutMs, threadBackMs).
+  function notchThreadPhase(cls, ms) {
+    clearTimeout(notchThreadPhaseTimer);
+    document.body.classList.remove('notch-unravel', 'notch-retie');
+    if (reducedMotion()) return;
+    void threadSvg.getBoundingClientRect();   // a motion asked for again starts from its beginning
+    document.body.classList.add(cls);
+    notchThreadPhaseTimer = setTimeout(() => document.body.classList.remove(cls), ms);
+  }
+  function notchThreadWanted() { return !!(notchGeo && notchGeo.thread && islandOn && !notchLoose && !notchPanelOpen && !dragging && !islandEl.classList.contains('live') && !guideActive()); }
+  function notchThreadShow() {
+    notchThreadTimer = null;
+    if (!notchThreadWanted()) return;
+    const d = notchThreadPath();
+    threadInk.setAttribute('d', d); threadCore.setAttribute('d', d);
+    threadBead.style.offsetPath = "path('" + d + "')";
+    notchThreadOut = true;
+    notchThreadFirst = false;
+    notchThreadPhase('notch-unravel', NOTCH.threadOutMs);
+    document.body.classList.add('notch-threaded');
+  }
+  function notchThreadIn() {
+    if (!notchThreadOut) return;
+    notchThreadOut = false;
+    document.body.classList.remove('notch-threaded');
+    notchThreadPhase('notch-retie', NOTCH.threadBackMs);
+  }
+  // poke: something happened at the notch, so the thread ties back and the wait starts again.
+  function notchThreadSync(poke) {
+    if (!notchThreadWanted()) { clearTimeout(notchThreadTimer); notchThreadTimer = null; notchThreadIn(); return; }
+    if (poke) { notchThreadIn(); clearTimeout(notchThreadTimer); notchThreadTimer = null; }
+    if (!notchThreadOut && !notchThreadTimer) notchThreadTimer = setTimeout(notchThreadShow, notchThreadFirst ? NOTCH.threadFirstMs : NOTCH.threadAfterMs);
+  }
+
+  // Read and drive handle for checks over the DevTools protocol.
+  window.__nusNotch = {
+    get geo() { return notchGeo; },
+    get loose() { return notchLoose; },
+    get panelOpen() { return notchPanelOpen; },
+    get threadOut() { return notchThreadOut; },
+    rect() { const r = islandEl.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; },
+    panelRect() { const r = notchPanelEl.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; },
+    knot() { const r = orbEl.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width }; },
+    pointer(x, y) { notchPointer(x, y, false); },
+    target(bbox) { onGuideTarget({ bbox, task: 'guide', instruction: 'This one.', seq: null }); },
+    done() { onGuideDone({}); },
+    threadNow() { clearTimeout(notchThreadTimer); notchThreadTimer = null; notchThreadShow(); },
+  };
   // ---- the options menu (knot-menu.js, quick-options.js) ---------------------
   // Hung from the pill it sits on the centre line, under whatever the pill has
   // already handed down. By the free Knot it stacks on the ask line.
@@ -3447,6 +3767,13 @@
     // then the lasso on the control (renders-0115, O4 option C).
     const region = p.region && Number.isFinite(p.region.w) && p.region.w > 0 ? dipRectToCss(p.region) : null;
     clearCircle(); lastTargetRect = rect;
+    // Island in the notch (Mac): it leaves the notch at its own size to show it, and flies home when
+    // the guide ends (2026-12-01). The plain pill keeps the thread, as below.
+    if (!silent && islandOn && notchGeo && !dragging && knotPos && knot3d && !perchWorthy(rect, frame)) {
+      stepsThisGuide = wasOut ? stepsThisGuide + 1 : 1;
+      notchFly(spotBeside(rect), { lasso: rect, region });
+      return;
+    }
     // A walkthrough: it goes there itself and lassos the control. Hands, the pill
     // and whole windows keep the thread.
     if (!silent && !islandOn && !dragging && knotPos && knot3d && !perchWorthy(rect, frame)) {

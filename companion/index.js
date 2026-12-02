@@ -275,11 +275,59 @@ function appGuide() {
 //   NUS_EXP_LEVEL=floating     the overlay's macOS window level instead of screen-saver
 const EXP = { box: process.env.NUS_EXP_OVERLAY_BOX === '1', cursorMs: process.env.NUS_EXP_CURSOR_MS != null && process.env.NUS_EXP_CURSOR_MS !== '' ? Number(process.env.NUS_EXP_CURSOR_MS) : null, level: process.env.NUS_EXP_LEVEL || '' };
 if (EXP.box || EXP.cursorMs != null || EXP.level) console.log('[lag] experiment ' + JSON.stringify(EXP));
+// Island in the notch (Mac). With island
+// mode and notch mode both on, and a notch on the Knot's display, the overlay covers the whole
+// display, the menu bar strip included, and the pill docks into the notch. Notch mode is on by
+// default (2026-12-01), so island mode on a Mac with a notch goes
+// into the notch; its switch brings the plain pill back. Everywhere else (a Mac with no notch,
+// another display, Windows) the plain pill stays. NUS_NOTCH=1 or 0 and NUS_NOTCH_REST=none|knot are
+// for development and the lag walk.
+let notches = new Map();      // display id -> { x, w, h }: points from that display's left edge, or null
+function notchOn() { const e = process.env.NUS_NOTCH; if (e === '1' || e === '0') return e === '1'; return store.getSettings().knotNotch !== false; }
+function notchRest() { const r = process.env.NUS_NOTCH_REST || store.getSettings().knotNotchRest; return r === 'none' ? 'none' : 'knot'; }
+// Resting a while, the thread lies round the notch. On by default in notch mode since it was
+// tried (2026-12-01); NUS_NOTCH_THREAD=1 or 0 forces it for development and the lag walk.
+function notchThread() { const e = process.env.NUS_NOTCH_THREAD; if (e === '1' || e === '0') return e === '1'; return store.getSettings().knotNotchThread !== false; }
+function knotDisplay() { const want = store.getSettings().knotDisplayId; return (want != null && screen.getAllDisplays().find((d) => d.id === want)) || screen.getPrimaryDisplay(); }
+function notchFor(display) { return IS_MAC && display ? notches.get(display.id) || null : null; }
+function anyNotch() { return IS_MAC && [...notches.values()].some(Boolean); }
+function notchActive(display = knotDisplay()) { return IS_MAC && islandOn() && notchOn() && !!notchFor(display); }
 function overlayBounds() {
   const want = store.getSettings().knotDisplayId;
   const display = (want != null && screen.getAllDisplays().find((d) => d.id === want)) || screen.getPrimaryDisplay();
   if (EXP.box) { const area = process.platform === 'win32' ? overlayArea(display) : display.workArea; const s = Math.min(520, area.width, area.height); return { x: area.x + area.width - s, y: area.y + area.height - s, width: s, height: s }; }
+  if (notchActive(display)) return display.bounds;
   return process.platform === 'win32' ? overlayArea(display) : display.workArea;
+}
+// Where the notch is in the overlay window, for the renderer; { on: false } whenever the plain pill is right.
+function notchPayload() {
+  const d = knotDisplay(), n = notchActive(d) ? notchFor(d) : null;
+  if (!n || !win || win.isDestroyed()) return { on: false };
+  const b = win.getBounds();
+  return { on: true, x: d.bounds.x + n.x - b.x, y: d.bounds.y - b.y, w: n.w, h: n.h, rest: notchRest(), thread: notchThread() };
+}
+// The panel a hover on the notch opens asks for the person's list: the same rows as the morning
+// list (src/rundown.js), in their own words, nothing made up.
+function notchListPayload() {
+  let rows = [];
+  try { rows = listRows(); } catch (e) { console.log('[list] ' + e.message); }
+  return { rows: rows.map((r) => ({ text: String(r.text || ''), when: String(r.when || ''), kind: String(r.kind || '') })), name: firstName() };
+}
+function sendNotch() { if (IS_MAC) send('knot:notch', notchPayload()); }
+// Read the notches again (start, and any display change); a change moves the overlay and the pill.
+let notchRead = null;
+function refreshNotches() {
+  if (!IS_MAC) return Promise.resolve();
+  if (notchRead) return notchRead;
+  notchRead = require('./src/mac-notch').readNotches().then((m) => {
+    notchRead = null;
+    if (JSON.stringify([...m]) === JSON.stringify([...notches])) return;
+    notches = m;
+    console.log('[notch] ' + JSON.stringify([...m]));
+    reboundOverlay();
+    updateTrayMenu();
+  });
+  return notchRead;
 }
 // Where the Knot sits on the current display: a dragged position (fractions
 // of the work area) when there is one, else the corner it was pinned to.
@@ -361,10 +409,12 @@ function stopBackdropWatch() {
   lastLuma = null;
 }
 
-let displayWatch = false;
+let displayWatch = false, notchWatch = false;
 function reboundOverlay() {
   if (!win || win.isDestroyed()) return;
   try { win.setBounds(overlayBounds()); } catch (_) { /* display went away mid-change */ }
+  // The pill learns where the notch is in the window as it now stands (Mac).
+  sendNotch();
   // A different display may have its own remembered spot, and a changed
   // screen moves the spot it had: the Knot travels there instead of jumping.
   send('knot:pos', Object.assign({ skate: true }, knotPosPayload()));
@@ -405,6 +455,10 @@ function createOverlayWindow() {
     alwaysOnTop: true,
     fullscreenable: false,
     ...(process.platform === 'win32' ? { type: 'toolbar' } : {}),
+    // Without this macOS keeps the frameless overlay below the menu bar (Electron gives it a hidden
+    // title bar for its rounded corners), so the pill could never reach the notch. It changes nothing
+    // while the overlay is the work area. Measured on a MacBook Air (2026-12-01).
+    ...(IS_MAC ? { enableLargerThanScreen: true } : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -433,6 +487,14 @@ function createOverlayWindow() {
     screen.on('display-metrics-changed', reboundOverlay);
     screen.on('display-added', reboundOverlay);
     screen.on('display-removed', reboundOverlay);
+  }
+  // Mac: where the notch is, now and after any display change (a little later, once things settle).
+  if (IS_MAC && !notchWatch) {
+    notchWatch = true;
+    let soon = null;
+    const later = () => { clearTimeout(soon); soon = setTimeout(refreshNotches, 400); };
+    for (const ev of ['display-metrics-changed', 'display-added', 'display-removed']) screen.on(ev, later);
+    refreshNotches();
   }
   win.webContents.on('did-finish-load', () => {
     win.showInactive();
@@ -2641,6 +2703,12 @@ function updateTrayMenu() {
     // Hoops (renderer/play.js). The overlay says no while a task is on.
     ...(islandOn() ? [] : [{ label: 'Shoot hoops with the Knot', click: () => send('play:start', {}) }]),
     { label: 'Island mode (top bar)', type: 'checkbox', checked: islandOn(), click: () => applySettingsPatch({ knotIsland: !islandOn() }) },
+    // Mac with a notch only. Turning it on turns island mode on too; turning it off keeps the plain pill.
+    ...(IS_MAC && anyNotch() ? [{ label: 'Island in the notch', type: 'checkbox', checked: islandOn() && notchOn(), click: () => applySettingsPatch(islandOn() && notchOn() ? { knotNotch: false } : { knotNotch: true, knotIsland: true }) }] : []),
+    ...(IS_MAC && anyNotch() && islandOn() && notchOn() ? [{ label: 'Show the Knot at rest', type: 'checkbox', checked: notchRest() === 'knot', click: () => applySettingsPatch({ knotNotchRest: notchRest() === 'knot' ? 'none' : 'knot' }) }] : []),
+    ...(IS_MAC && anyNotch() && islandOn() && notchOn() ? [{ label: 'Thread round the notch at rest', type: 'checkbox', checked: notchThread(), click: () => applySettingsPatch({ knotNotchThread: !notchThread() }) }] : []),
+    // Mac: the permissions card again, any time (the tour asks once, right after the hello).
+    ...(IS_MAC ? [{ label: 'Screen and microphone access', click: () => permsOpen() }] : []),
     { label: 'Hidden from screen sharing', type: 'checkbox', checked: captureHidden(), enabled: !(process.env.JARVIS_NO_PROTECT || process.env.NUS_NO_PROTECT), click: () => applySettingsPatch({ hideFromCapture: !captureHidden() }) },
     { label: 'Open the dashboard', click: () => { if (hooks.showDesktop) hooks.showDesktop(); } },
     { label: 'My Nūs' + trayStreakWords(' (', ')'), click: () => { noteHook('used', 'my_nus'); if (typeof hooks.showMyNus === 'function') hooks.showMyNus(); } },
@@ -2753,6 +2821,10 @@ function applySettingsPatch(patch) {
   if (Object.prototype.hasOwnProperty.call(patch, 'hideFromCapture')) applyCapturePolicy();
   // The tasks switch, at once: the list comes up, or the panel folds away.
   if (Object.prototype.hasOwnProperty.call(patch, 'tasks')) { if (tasksOn()) { try { getTasks().sync(); } catch (e) { tasksLog('sync: ' + e.message); } } else { const off = { type: 'sync', enabled: false, tasks: [], name: firstName() }; send('tasks:event', off); if (hooks.onTaskEvent) hooks.onTaskEvent(off); } }
+  // Island in the notch (Mac): the overlay takes the whole display or gives it back, and the pill
+  // hears where the notch is, before the island switch below docks the Knot.
+  const touched = (k) => Object.prototype.hasOwnProperty.call(patch, k);
+  if (IS_MAC && (touched('knotNotch') || touched('knotNotchRest') || touched('knotNotchThread') || (touched('knotIsland') && notchOn()))) { reboundOverlay(); updateTrayMenu(); }
   if (Object.prototype.hasOwnProperty.call(patch, 'knotIsland')) { send('knot:island', { on: islandOn() }); if (!islandOn()) send('knot:pos', knotPosPayload()); updateTrayMenu(); }
   // The one switch that turns the focus guard off also stops a running one.
   if (patch.focusGuard === false && focusGuard && focusGuard.active()) focusGuard.stop('settings');
@@ -2937,6 +3009,8 @@ function registerIpc() {
     if (p && p.action === 'say-partial' && process.env.NUS_REFLEX_TEST === '1') { getReflex().handle(String(p.text || ''), { final: false }).catch(() => {}); return; }
     // What the pill says, for the dashboard's copy of it.
     if (p && p.action === 'knot-word') { noteKnotWord(p); return; }
+    // Island in the notch (Mac): the panel a hover opens asks for the person's list.
+    if (p && p.action === 'notch-list' && IS_MAC) { send('notch:list', notchListPayload()); return; }
     // The options menu's two rows that are not settings.
     if (p && p.action === 'menu-dashboard') { if (hooks.showDesktop) hooks.showDesktop(); return; }
     if (p && p.action === 'menu-quit') { userQuit(); return; }
@@ -5607,7 +5681,8 @@ function tourAskAi() {
 }
 function tourPublicState() {
   const p = hooks.tourPrefs ? hooks.tourPrefs.get() : {};
-  return { show: Tour.shouldShow(p), done: p.tour_done === true, running: !!tour, step: tour ? tour.step : 0, of: Tour.OF };
+  const real = !!tour && !tour.permsOnly;   // the tray's permissions card is not a tour
+  return { show: Tour.shouldShow(p), done: p.tour_done === true, running: real, step: real ? tour.step : 0, of: Tour.OF };
 }
 function tourNotifyHome() { if (typeof hooks.onTourState === 'function') { try { hooks.onTourState(tourPublicState()); } catch (_) { /* the dashboard may be closed */ } } }
 function tourSay(text) { if (text) send('guide:say', { text, first: true, sessionId: null, cached: Boolean(getLines().get(text)) }); }
@@ -5652,6 +5727,131 @@ function tourDictateCard() {
   tourNotifyHome();
   tourUnstick(card);
 }
+// The Mac's permissions card (companion/src/tour.js permsCard): seeing the screen and hearing the talk
+// key, asked together after the hello, live while the card is up, and from the tray any time after.
+const PERM_PANES = {
+  screen: 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
+  microphone: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
+};
+function macPermStatus() {
+  const st = { screen: 'unknown', microphone: 'unknown' };
+  if (!IS_MAC) return st;
+  const { systemPreferences } = require('electron');
+  for (const k of Object.keys(st)) { try { st[k] = systemPreferences.getMediaAccessStatus(k); } catch (_) { /* older Electron */ } }
+  return st;
+}
+function macPermsNeeded() { if (!IS_MAC) return false; const s = macPermStatus(); return s.screen !== 'granted' || s.microphone !== 'granted'; }
+// A Mac build signed ad hoc is known to macOS by its code hash, so every new build, an update too, is a
+// stranger to a Screen Recording switch an older copy left: System Settings can show Nus as on while
+// this copy stays shut out, and macOS never asks again (a fresh install, 2026-12-01: the switch
+// turned on, Quit & Reopen, still off). So the first screen Allow of each run, with the screen off,
+// clears Nus's own entry first (tccutil, no admin needed for one app's entry), and macOS asks fresh for
+// this copy. Once a run only, so a switch turned on after that first Allow, which this run may not see
+// until the restart, is never cleared. Nothing else is touched, and a dev run (the Electron binary) never
+// does it.
+let macScreenResetTried = false;
+function macScreenReset() {
+  if (!IS_MAC || !app.isPackaged || macScreenResetTried) return Promise.resolve(false);
+  macScreenResetTried = true;
+  let id = '';
+  try { id = (/<key>CFBundleIdentifier<\/key>\s*<string>([^<]+)<\/string>/.exec(fs.readFileSync(path.join(path.dirname(path.dirname(process.execPath)), 'Info.plist'), 'utf8')) || [])[1] || ''; } catch (_) { /* no Info.plist */ }
+  if (!/^[A-Za-z0-9.-]+$/.test(id)) { routeLog('tour: old screen switch left alone (no app id)'); return Promise.resolve(false); }
+  return new Promise((resolve) => {
+    require('child_process').execFile('/usr/bin/tccutil', ['reset', 'ScreenCapture', id], { timeout: 5000 }, (err, _out, errOut) => {
+      routeLog('tour: old screen switch for ' + id + (err ? ' not cleared: ' + String(errOut || err.message).trim().slice(0, 160) : ' cleared'));
+      resolve(!err);
+    });
+  });
+}
+function tourPermsView(T) {
+  const st = macPermStatus(), at = T.permsAtStart || {};
+  return Tour.permsCard({ status: st, asked: T.permsAsked, askedBefore: T.permsBefore || {}, grantedNow: { screen: at.screen !== 'granted' && st.screen === 'granted' } });
+}
+// same: after the card, the card the tour was on comes back (a start from Home, or from the tray mid-tour).
+function tourPermsCard(same) {
+  const T = tour;
+  T.permsShown = true; T.perms = true; T.permsSame = !!same; T.hear = null;
+  T.permsAsked = T.permsAsked || {};
+  T.permsAtStart = T.permsAtStart || macPermStatus();
+  // An Allow pressed before a restart (Quit & Reopen, or a quit by hand) is remembered: the screen row says
+  // it is still off instead of starting over at Allow. Once the screen is on, that is forgotten.
+  if (!T.permsBefore) {
+    const p = (hooks.tourPrefs && hooks.tourPrefs.get()) || {};
+    T.permsBefore = { screen: p.perms_screen_asked === true && T.permsAtStart.screen !== 'granted' };
+    if (p.perms_screen_asked === true && T.permsAtStart.screen === 'granted') hooks.tourPrefs.set('perms_screen_asked', false);
+  }
+  // macOS's own "Quit & Reopen" (offered when the screen switch goes on) picks the tour up again at launch.
+  if (hooks.tourPrefs && !T.permsOnly) hooks.tourPrefs.set('tour_resume', true);
+  const card = tourPermsView(T);
+  send('tour:card', card);
+  tourSay(card.spoken);
+  routeLog('tour: permissions card (screen ' + T.permsAtStart.screen + ', microphone ' + T.permsAtStart.microphone + (T.permsBefore.screen ? ', screen asked before' : '')
+    + (process.execPath.includes('/AppTranslocation/') ? ', running from a translocated copy' : '') + ')');
+  tourNotifyHome();
+  // Live: a switch turned on in System Settings shows here within a second.
+  clearInterval(T.permsTimer);
+  let last = '';
+  T.permsTimer = setInterval(() => {
+    if (tour !== T || !T.perms) { clearInterval(T.permsTimer); return; }
+    const c = tourPermsView(T), key = JSON.stringify([c.rows, c.status]);
+    if (key === last) return;
+    last = key;
+    send('tour:update', { rows: c.rows, status: c.status, actions: c.actions });
+  }, 1000);
+}
+function tourPermsStop() {
+  if (tour) { tour.perms = false; clearInterval(tour.permsTimer); }
+  if (hooks.tourPrefs) hooks.tourPrefs.set('tour_resume', false);
+}
+// Allow: macOS's own question the first time; after that only System Settings can change it.
+// The screen is asked by looking once (that also puts Nus in the Screen Recording list), right after
+// the old switch is cleared (macScreenReset), and the ask is remembered across the restart it needs.
+// The row moves on only once macOS has answered, so it never says "System Settings" over macOS's question.
+async function tourPermAsk(which) {
+  const T = tour;
+  if (!T || !T.perms || !PERM_PANES[which]) return;
+  T.permsBusy = T.permsBusy || {};
+  if (T.permsBusy[which]) return;   // a second click while macOS is still asking
+  T.permsBusy[which] = true;
+  const before = macPermStatus()[which];
+  routeLog('tour: permission ' + which + ' asked (' + before + ')');
+  if (which === 'microphone' && before === 'not-determined') {
+    try { await require('electron').systemPreferences.askForMediaAccess('microphone'); } catch (e) { routeLog('tour: microphone ask failed: ' + ((e && e.message) || String(e))); }
+  } else if (which === 'screen' && before !== 'granted') {
+    if (hooks.tourPrefs) hooks.tourPrefs.set('perms_screen_asked', true);
+    await macScreenReset();
+    // Electron can reject with a bare string rather than an Error, so the words are kept either way.
+    try { await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1, height: 1 } }); } catch (e) { routeLog('tour: screen ask failed: ' + ((e && e.message) || String(e))); }
+  }
+  T.permsBusy[which] = false;
+  T.permsAsked[which] = true;
+  if (tour !== T || !T.perms) return;   // Continue was pressed while macOS asked: that card is gone
+  if (macPermStatus()[which] !== 'granted') shell.openExternal(PERM_PANES[which]).catch(() => {});
+  const c = tourPermsView(T);
+  send('tour:update', { rows: c.rows, status: c.status, actions: c.actions });
+}
+// Restart: the tour carries on at the next launch (src/main-companion.js reads tour_resume).
+function tourPermsRestart() {
+  routeLog('tour: restart for the screen permission');
+  if (hooks.tourPrefs && tour && !tour.permsOnly) hooks.tourPrefs.set('tour_resume', true);
+  app.relaunch();
+  app.quit();
+}
+// The tray's "Screen and microphone access": the same card on its own, the tour left as it was.
+function permsOpen() {
+  if (!IS_MAC) return;
+  forceShow();
+  if (tour) { if (!tour.perms) tourPermsCard(true); return; }
+  tour = { step: Tour.STEP.mic, name: '', qa: [], hear: null, caps: tourCaps(), from: 'perms', handsRunning: false, handsAbort: false, shown: false, voiceWas: null, permsOnly: true };
+  tourPermsCard(true);
+}
+function tourPermsClose() {
+  tourPermsStop();
+  tour = null;
+  send('tour:end', { reason: 'perms' });
+  restoreKnotState();
+  tourNotifyHome();
+}
 function tourDictated(outcome) {
   if (!tour || !tour.dictating) return;
   if (outcome === 'ok') { send('tour:update', { status: Tour.DICTATE_DONE_LINE, actions: Tour.continueActions(false) }); tourSay(Tour.DICTATE_DONE_LINE); }
@@ -5681,15 +5881,24 @@ function tourWatchFront() {
   look();
 }
 function tourStart(from) {
+  // The tray's permissions card on its own is not a tour: a real tour takes its place.
+  if (tour && tour.permsOnly) tourPermsClose();
+  // The tour's permissions card is up: it comes back as it is, its timer and its flags with it.
+  if (tour && tour.perms) { tourPermsCard(tour.permsSame); return; }
   if (tour) { tourCardOut({ spoken: '' }); return; }
   tour = { step: from === 'hello' ? Tour.STEP.hello : 1, name: '', qa: Tour.QUESTIONS.map((q) => ({ q: q.q, a: '' })), hear: null, caps: tourCaps(), from: from || 'home', handsRunning: false, handsAbort: false, shown: false, voiceWas: null };
   tour.voiceWas = tour.caps.voice.installed;
   // A card this computer skips (the Mac's microphone card) is skipped at the start too, not only on Continue.
   while (tour.step >= 1 && tour.step < Tour.OF && Tour.skipStep(tour.step, tour.caps)) tour.step += 1;
+  // The card it starts on listens as it would after Continue (a Mac starts on the talk key's card, which hears the name).
+  tour.hear = Tour.hearFor(tour.step);
   routeLog('tour start (' + tour.from + ')');
   handsAppList();   // the app catalog loads now, so Notepad is known by card 9
   tourAskAi();
   if (from === 'hello') { tourHello(tour).catch((e) => { routeLog('hello: ' + e.message); if (tour) { tour.caps.helloTyped = false; tourCardOut(); } }); return; }
+  // Mac, a tour started from Home (or picked up after a restart): what is still off comes first.
+  if (hooks.tourPrefs && (hooks.tourPrefs.get() || {}).tour_resume) hooks.tourPrefs.set('tour_resume', false);
+  if (IS_MAC && macPermsNeeded()) { tourPermsCard(true); return; }
   tourCardOut();
 }
 // The first-run hello (companion/src/hello.js): the note typed live into a Notepad window the
@@ -5766,6 +5975,7 @@ async function tourHello(T) {
 // "Not now" on the hello card: the hello ends, the tour stays owed (the dashboard still offers it).
 function tourLater() {
   if (!tour) return;
+  tourPermsStop();   // no permissions timer left running, and no tour picked up at the next launch
   tour = null;
   send('tour:end', { reason: 'later' });
   routeLog('tour later');
@@ -5882,6 +6092,11 @@ function tourAction(action, text) {
   if (action === 'tour-start') { tourStart('knot'); return; }
   if (!tour) return;
   const S = Tour.STEP;
+  // The permissions card (Mac): Allow, Restart, and its close button when it was opened from the tray.
+  if (action === 'tour-perm-screen' && tour.perms) { tourPermAsk('screen').catch((e) => routeLog('tour: ' + e.message)); return; }
+  if (action === 'tour-perm-microphone' && tour.perms) { tourPermAsk('microphone').catch((e) => routeLog('tour: ' + e.message)); return; }
+  if (action === 'tour-perm-restart' && tour.perms) { tourPermsRestart(); return; }
+  if ((action === 'tour-skip' || action === 'tour-finish') && tour.permsOnly) { tourPermsClose(); return; }
   if (action === 'tour-skip') { tourEnd('skipped'); return; }
   if (action === 'tour-finish') { tourEnd('done'); return; }
   { const m = /^tour-try-([a-z_]+)$/.exec(action); if (m) { tourFirstWin(m[1]); return; } }
@@ -5915,6 +6130,13 @@ function tourNextStep() {
 }
 function tourNext() {
   if (!tour) return;
+  // Mac: what Nus needs (the screen and the microphone), once, right after the hello, and only when
+  // one of them is still off. After it, the tour goes on as it was (or back to the card it was on).
+  if (tour.perms) {
+    tourPermsStop();
+    if (tour.permsOnly) { tourPermsClose(); return; }
+    if (tour.permsSame) { tour.permsSame = false; tour.hear = Tour.hearFor(tour.step); tourCardOut(); return; }
+  } else if (IS_MAC && !tour.permsShown && tour.step === Tour.STEP.hello && macPermsNeeded()) { tourPermsCard(false); return; }
   // Dictation's card (0.1.37, its half of installs) comes once, after the talk key's.
   if (tour.step === Tour.STEP.key && !tour.dictateShown && dictationOn()) { tourDictateCard(); return; }
   tour.dictating = false;
@@ -6030,6 +6252,7 @@ async function tourDashboardDemo() {
 }
 function tourEnd(reason) {
   if (!tour) return;
+  if (tour.perms) tourPermsStop();
   const T = tour; tour = null;
   if (T.handsRunning) T.handsAbort = true;
   if (guide && guide.active()) guide.dismiss('tour');
@@ -6094,7 +6317,7 @@ async function routeUtterance(text, source, heard, uttId, assignmentAlreadyCheck
   // "Turn on Hands", "island mode off", "sound cues on": the Companion's own
   // switches, by voice, no model (live 2026-11-03: "turn on hands" went to the
   // guide, which looked for a Hands control in OBS).
-  { const sv = settingByVoice(text); if (sv) { routeLog('-> setting ' + sv.key + ' ' + sv.on); applySettingsPatch({ [sv.key]: sv.on }); sayShort(sv.label + (sv.on ? ' on.' : ' off.'), source, heardAt, 'setting'); return; } }
+  { const sv = settingByVoice(text); if (sv) { routeLog('-> setting ' + sv.key + ' ' + sv.on); applySettingsPatch(sv.patch || { [sv.key]: sv.on }); sayShort(sv.label + (sv.on ? ' on.' : ' off.'), source, heardAt, 'setting'); return; } }
   // "Open the dashboard": the window itself, no model (live 2026-11-03: it went
   // to the guide, which looked for a dashboard on the screen).
   if (/^\s*(?:(?:no|hey|ok|okay|so|please|nus)[,\s]+)*(?:open|show|bring up|pull up|go to)\b[^.?!]{0,40}\b(?:dashboard|home window)\b/i.test(text)) { routeLog('-> dashboard'); if (hooks.showDesktop) hooks.showDesktop(); sayAck('sure', source, heardAt); restoreKnotState(); return; }
@@ -6195,6 +6418,13 @@ const VOICE_SETTINGS = [
   [/\b(?:hide from (?:screen )?shar(?:e|ing)|screen[- ]shar(?:e|ing) hid(?:e|ing)|stealth)\b/i, 'hideFromCapture', 'Hiding from screen shares'],
   [/\bfocus guard\b/i, 'focusGuard', 'Focus guard'],
 ];
+// A Mac with a notch: the notch's own switches, heard before the table above (where "notch" means
+// island mode; 2026-12-01, "turn on thread around the notch" turned island mode on instead).
+// Turning either on brings island mode with it, as the tray does, so it can be seen at once.
+const NOTCH_VOICE_SETTINGS = [
+  [/\bthread\b.*\bnotch\b|\bnotch\b.*\bthread\b/i, 'knotNotchThread', 'The thread round the notch', { knotNotch: true, knotIsland: true }],
+  [/\b(?:notch mode|(?:island|pill) in the notch|in the notch)\b/i, 'knotNotch', 'Island in the notch', { knotIsland: true }],
+];
 function settingByVoice(text) {
   const t = String(text || '').trim();
   const m = /^\s*(?:(?:hey|ok|okay|so|please|nus|can you|could you)[,\s]+)*(?:(?:turn|switch|toggle|put|set)\s+(on|off)\s+(?:the\s+|my\s+)?(.{2,40}?)|(?:turn|switch|toggle|put|set)\s+(?:the\s+|my\s+)?(.{2,40}?)\s+(on|off)|(?:enable|activate|start)\s+(?:the\s+|my\s+)?(.{2,40}?)|(?:disable|deactivate)\s+(?:the\s+|my\s+)?(.{2,40}?)|(?:the\s+|my\s+)?(.{2,40}?)\s+(on|off))[.!?\s]*$/i.exec(t);
@@ -6202,6 +6432,7 @@ function settingByVoice(text) {
   const on = m[1] ? m[1] : m[4] ? m[4] : m[5] ? 'on' : m[6] ? 'off' : m[8];
   const what = m[2] || m[3] || m[5] || m[6] || m[7] || '';
   if (!what || /\b(?:the lights?|tv|music|volume|mic|microphone|camera|wifi|bluetooth|dark mode|light mode|notifications?|airplane)\b/i.test(what) && !/\bopen mic\b/i.test(what)) return null;
+  if (IS_MAC && anyNotch()) for (const [re, key, label, alsoOn] of NOTCH_VOICE_SETTINGS) if (re.test(what)) { const yes = String(on).toLowerCase() === 'on'; return { key, on: yes, label, patch: Object.assign({ [key]: yes }, yes ? alsoOn : {}) }; }
   for (const [re, key, label] of VOICE_SETTINGS) if (re.test(what)) return { key, on: String(on).toLowerCase() === 'on', label };
   return null;
 }

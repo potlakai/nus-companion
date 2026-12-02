@@ -52,6 +52,15 @@ const DEFAULTS = {
   knotHidden: false,
   // Island mode: the Knot docked in a pill at the top centre. Off = the free Knot.
   knotIsland: false,
+  // Island in the notch (a Mac with a notch, island mode on): the pill docks into the notch. On by
+  // default since 2026-12-01; island mode itself stays off
+  // by default, and this switch turns the plain pill back on. knotNotchRest is what shows at rest:
+  // 'knot' (the Knot on the notch's right shoulder) or 'none' (nothing, the notch looks stock).
+  knotNotch: true,
+  knotNotchRest: 'knot',
+  // Resting a while in the notch, the Knot unravels and its thread lies round the notch; the pointer
+  // coming near ties it back. On by default in notch mode since 2026-12-01.
+  knotNotchThread: true,
   // Which screen corner the Knot is pinned to: tl, tr, bl, br. It never
   // follows the cursor and never drags; a corner is the only move.
   knotCorner: 'br',

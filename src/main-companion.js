@@ -824,6 +824,9 @@ app.whenReady().then(async () => {
   // The first run: the Knot types its hello into Notepad, then asks to show more (companion/src/hello.js).
   // NUS_HELLO=0 turns it off for scripted checks and benches that start a fresh profile.
   if (firstRun && !SMOKE && process.env.NUS_HELLO !== '0') setTimeout(() => { try { companion.helloFirstRun(); } catch (e) { console.log('[hello] ' + e.message); } }, 4000);
+  // Mac: the permissions card asked for a restart (or macOS's own Quit & Reopen came while it was up):
+  // the tour carries on by itself (companion/index.js tourPermsCard, the tour_resume preference).
+  if (process.platform === 'darwin' && !SMOKE && !firstRun && api.getPreferences().tour_resume === true && api.getPreferences().tour_done !== true) setTimeout(() => { try { companion.startTour('home'); } catch (e) { console.log('[tour] ' + e.message); } }, 4000);
   // A chosen start-with-Windows is written again at each start, so it stays as
   // set and follows the exe if an update moved it (Clicky 1.0.50 had to fix exactly this).
   // The second item older versions left under Electron's default name goes at every start, chosen or not.

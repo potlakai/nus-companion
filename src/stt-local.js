@@ -31,6 +31,8 @@ function binaryDirs() {
   if (process.env.NUS_WHISPER_DIR) dirs.push(process.env.NUS_WHISPER_DIR);
   if (process.resourcesPath) dirs.push(path.join(process.resourcesPath, 'whisper'));
   dirs.push(path.join(__dirname, '..', 'vendor', 'whisper'));
+  // A Mac run from source: whisper.cpp built by hand into vendor/whisper-mac.
+  if (process.platform === 'darwin') dirs.push(path.join(__dirname, '..', 'vendor', 'whisper-mac'));
   return dirs;
 }
 

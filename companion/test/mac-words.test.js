@@ -60,6 +60,16 @@ test('the TextEdit hello: one osascript, the text as its last argument, no keyst
   assert.match(script, /frontmost is false/);
 });
 
+test('the TextEdit hello holds its window, not the name "Untitled", and waits out a busy moment (2026-12-01)', () => {
+  const script = MH.SCRIPT.join('\n');
+  assert.match(script, /make new document\n\s*set w to front window\n/, 'the window of the document it just made');
+  assert.doesNotMatch(script, /set d to make new document|text of d\b/, 'never the document by its name, which TextEdit changes');
+  assert.match(script, /if \(text of document of w\) is not shown then return "stopped " & \(i - 1\) & " typed"/, 'still stops when the person types');
+  assert.match(script, /try\n\s*set text of document of w to shown\n\s*exit repeat\n\s*on error/);
+  assert.match(script, /if tries > 8 then return "stopped " & \(i - 1\) & " busy"/, 'about two seconds, then it stops');
+  assert.deepEqual(MH.readResult(0, 'stopped 66 busy', ''), { outcome: 'stopped', why: 'TextEdit would not take the text', typed: 66 });
+});
+
 test('the hello reads osascript: typed, stopped, refused, and anything else is a quiet skip', () => {
   assert.deepEqual(MH.readResult(0, 'typed 64\n', ''), { outcome: 'typed', why: '', typed: 64 });
   assert.equal(MH.readResult(0, 'stopped 12 front', '').why, 'TextEdit left the front');

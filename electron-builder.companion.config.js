@@ -1,4 +1,25 @@
 const base = require('./electron-builder.config.js');
+const path = require('path');
+const { execFileSync } = require('child_process');
+// The base config's afterPack leaves a bundle alone when `codesign -dv` finds any signature, and
+// Electron's executable arrives linker-signed (the executable only, no sealed resources). So the Mac
+// app went out with a bundle signature that does not verify ("code has no resources but signature
+// indicates they must be present"), and a downloaded copy was "damaged and can't be opened", with no
+// Open Anyway (a MacBook Air, 2026-12-01). The Companion seals the whole bundle ad hoc unless it
+// already verifies whole (a Developer ID run, or a pass already made), and checks the seal after.
+// Windows builds go to the base hook as before (it does nothing off darwin).
+function sealMacApp(context) {
+  if (context.electronPlatformName !== 'darwin') return base.afterPack(context);
+  const appPath = path.join(context.appOutDir, context.packager.appInfo.productFilename + '.app');
+  try {
+    execFileSync('codesign', ['--verify', '--deep', '--strict', appPath], { stdio: 'ignore' });
+    console.log('[electron-builder] ' + path.basename(appPath) + ' verifies whole; leaving it.');
+    return;
+  } catch (_) { /* not sealed yet: seal it */ }
+  execFileSync('codesign', ['--force', '--deep', '--sign', '-', appPath], { stdio: 'inherit' });
+  execFileSync('codesign', ['--verify', '--deep', '--strict', appPath], { stdio: 'inherit' });
+  console.log('[electron-builder] ad-hoc sealed ' + path.basename(appPath) + ' (no Developer ID in the environment).');
+}
 // The publik switch: Sign in with publik, usage counting and publik API (companion/src/publik).
 // true for the build listed on publik. false builds the Companion as it was in 0.1.16: no gate,
 // no publik provider, and the folder and the app token stay out of the installer.
@@ -38,8 +59,8 @@ module.exports = {
   asarUnpack: MAC
     ? ['node_modules/onnxruntime-node/**', 'node_modules/sherpa-onnx-node/**', 'node_modules/sherpa-onnx-darwin-arm64/**', 'companion/src/voice/engine-worker.js', 'companion/src/voice/parakeet-worker.js']
     : ['companion/src/win/ocr.ps1', 'node_modules/onnxruntime-node/**', 'node_modules/sherpa-onnx-node/**', 'node_modules/sherpa-onnx-win-x64/**', 'companion/src/voice/engine-worker.js', 'companion/src/voice/parakeet-worker.js'],
-  afterPack: base.afterPack,
-  // The Mac beta: an ad-hoc signed dmg (afterPack above, from the base config), arm64 first.
+  afterPack: sealMacApp,
+  // The Mac beta: an ad-hoc signed dmg (sealMacApp above), arm64 first.
   // No Developer ID yet, so Gatekeeper asks once (Open Anyway). No zip and no latest-mac.yml:
   // the updater is off on a Mac. Fable's voice files and whisper are not bundled yet.
   mac: {

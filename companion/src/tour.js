@@ -241,6 +241,49 @@ function card(step, info = {}) {
   return Object.assign(base, { kind: 'done', title, body: 'Hold these keys any time, in any app, and ask. Or pick one and I will do it right now.', spoken: title + ' Hold these keys any time and ask. Or pick one, and I will do it now.', keys: keycaps(caps.ptt, caps.mac), status: '', actions });
 }
 
+// The Mac's permissions card (2026-12-01): the permissions Nus needs, asked and turned on during
+// onboarding. The two macOS switches the Companion needs, asked together right
+// after the hello instead of one at a time in the middle of things. It sits on the microphone card's
+// number, which the Mac skips, so the dots and "of 10" do not move. status: what macOS says for each
+// ('granted', 'denied', 'not-determined' or 'unknown'); asked: the Allow buttons already pressed this
+// run; grantedNow: switches turned on while this run was up; askedBefore: the screen was asked in an
+// earlier run and is still off.
+// macOS lets an app see the screen only after a restart, and when the screen switch goes on it offers
+// that restart itself (Quit & Reopen), so the card leaves the restart to macOS: a Restart button only
+// once the switch is seen on while this run is up (the person chose Later). A fresh install
+// (2026-12-01): a Restart offered right after Allow, before the switch was on, went round in a loop.
+// While a switch is still off after Allow, its button opens System Settings again. Still off after a
+// restart, it says so and Try again starts it fresh (companion/index.js macScreenReset).
+const PERMS = [
+  { id: 'screen', label: 'See your screen', why: 'So I can point at things and answer about what is in front of you.' },
+  { id: 'microphone', label: 'Hear you', why: 'Only while you hold the talk keys.' },
+];
+const PERMS_SPOKEN = 'Two switches on your Mac, so I can see what you see and hear you.';
+const PERMS_SCREEN_STEPS = 'In System Settings, turn on Nus Companion. macOS then offers Quit & Reopen: choose it and I carry on from here.';
+const PERMS_SCREEN_AGAIN = 'Still off after the restart. Try again: I clear the old switch so macOS asks fresh.';
+function permsCard(info = {}) {
+  const st = info.status || {}, asked = info.asked || {}, now = info.grantedNow || {}, before = info.askedBefore || {};
+  const rows = PERMS.map((p) => {
+    const on = st[p.id] === 'granted';
+    let word = 'Not yet', action = { id: 'tour-perm-' + p.id, label: 'Allow' };
+    if (on && p.id === 'screen' && now.screen) { word = 'Allowed. Restart me to use it'; action = { id: 'tour-perm-restart', label: 'Restart Nūs' }; }
+    else if (on) { word = 'Allowed'; action = null; }
+    else if (asked[p.id]) { word = 'Turn it on in System Settings'; action = { id: 'tour-perm-' + p.id, label: 'Open Settings' }; }
+    else if (before[p.id]) { word = 'Still off'; action = { id: 'tour-perm-' + p.id, label: 'Try again' }; }
+    return { id: p.id, label: p.label, why: p.why, on, word, action };
+  });
+  const all = rows.every((r) => r.on), restartWanted = rows.some((r) => r.action && r.action.id === 'tour-perm-restart');
+  const screenOff = !rows[0].on;
+  return { step: STEP.mic, of: OF, kind: 'perms', skip: true, note: '', progress: null,
+    title: 'Two switches on your Mac',
+    body: 'macOS asks before any app can see your screen or hear you. Turn these on and I can help with whatever is in front of you. You can also do it later.',
+    spoken: PERMS_SPOKEN,
+    rows,
+    status: all && restartWanted ? 'One restart and I can see your screen.' : all ? 'All set.'
+      : screenOff && asked.screen ? PERMS_SCREEN_STEPS : screenOff && before.screen ? PERMS_SCREEN_AGAIN : '',
+    actions: [{ id: 'tour-next', label: all ? 'Continue' : 'Skip for now', primary: all }] };
+}
+
 // The dictation card (0.1.37 test, half of installs): right after the talk key's
 // card, kept on its step number so the dots and "of 10" do not move. The
 // practice line goes into the person's own app (the Notepad the hello typed
@@ -287,4 +330,4 @@ function cachedLines(mac = process.platform === 'darwin') {
 
 module.exports = { aiFirst, GET_KEY_LINE, HELLO_LINE, HELLO_UNTYPED_LINE, HELLO_ACTIONS, STEP, OF, QUESTIONS, HANDS_LINES, TRY_CHIPS, FIRST_WINS, firstWins, GUIDE_DEMO_LINE, guideChip, HANDS_CARD, HANDS_DONE_LINE, HANDS_UNSURE_LINE, NOT_ENGLISH_LINE, VOICE_MB, VOICE_LANDED_LINE, VOICE_FAILED_LINE, DASHBOARD_STOPS, DASHBOARD_DONE_LINE, DASHBOARD_TUCK, DASHBOARD_FAILED_LINE, HOME_CHANGED_LINE, KEY_OK_LINE, KEY_BAD_LINE, KEY_FAILED_LINE,
   shouldShow, onFirstWindow, englishLocale, nameFrom, typedName, hearFor, UNSTICK_MS, stuck, unstuck, keyCheck, keycaps, skipStep, continueActions, qaRows, homeChoices, sharingToggle, progressOf, card, tuckLine, spokenLines, cachedLines,
-  DICTATE_PRACTICE, DICTATE_DONE_LINE, DICTATE_MISSED_LINE, dictateCard };
+  DICTATE_PRACTICE, DICTATE_DONE_LINE, DICTATE_MISSED_LINE, dictateCard, PERMS, PERMS_SPOKEN, PERMS_SCREEN_STEPS, PERMS_SCREEN_AGAIN, permsCard };

@@ -40,6 +40,9 @@ function findWhisper(userData) {
   if (process.env.NUS_WHISPER_DIR) dirs.push(process.env.NUS_WHISPER_DIR);
   if (process.resourcesPath) dirs.push(path.join(process.resourcesPath, 'whisper'));
   dirs.push(path.join(__dirname, '..', '..', '..', 'vendor', 'whisper'));
+  // A Mac run from source: whisper.cpp built by hand into vendor/whisper-mac
+  // (the packed app has it at Resources/whisper, found above).
+  if (process.platform === 'darwin') dirs.push(path.join(__dirname, '..', '..', '..', 'vendor', 'whisper-mac'));
   dirs.push(path.join(__dirname, '..', '..', '..', '..', 'nus-desktop', 'vendor', 'whisper'));
   let exe = null;
   for (const d of dirs) { const f = path.join(d, CLI_NAME); if (fs.existsSync(f)) { exe = runnableCopy(f, userData); break; } }

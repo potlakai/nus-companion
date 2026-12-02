@@ -275,6 +275,19 @@
       // so it wears thinking's colour.
       accents: { idle: palette.idle, listening: palette.listening, thinking: palette.thinking, hands: palette.thinking, reading: palette.speaking, speaking: palette.speaking, done: palette.done, error: palette.error },
     },
+    // Island in the notch (Mac). At rest nothing black is drawn
+    // beside the notch: pixel black on an LCD is lit from behind and never matches the hardware's (a
+    // MacBook Air, 2026-12-01). The Knot sits on the menu bar at the notch's right shoulder; words and the
+    // panel hang below the notch. shoulder: the Knot's room right of the notch (two pads and the slot), and
+    // the words' panel is the notch plus a shoulder each side. radius: the panels' bottom corners. ear: the
+    // outward curve where a panel meets the menu bar. hoverMs: the pointer resting this long on the notch
+    // opens the panel, never a pointer passing through faster than hoverSpeed (px/s) on its way to a menu.
+    // leaveMs: off the notch and the panel this long, and it folds. panel: its width. threadAfterMs: resting
+    // this long, the Knot unravels and its thread lies round the notch (on by default in notch mode);
+    // threadFirstMs: the first time after its switch goes on, so it is seen at once. threadOutMs and
+    // threadBackMs: how long the unravelling and the tying back take (the keyframes in styles.css match).
+    // Tune on the real screen.
+    notch: { shoulder: 48, radius: 18, ear: 6, hoverMs: 120, hoverSpeed: 900, leaveMs: 500, panel: 400, threadAfterMs: 20000, threadFirstMs: 3000, threadOutMs: 1700, threadBackMs: 950 },
     // The Hands edge glow (O3 A): one cool blue on four edge strips, breathing
     // from JS at a low rate, because a full screen layer composited at 60 fps
     // cost 19 percent of a core on the 4700U. Seconds, CSS pixels, 0 to 1.

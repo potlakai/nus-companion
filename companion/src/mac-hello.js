@@ -10,6 +10,12 @@
 // person typed in it), on Esc, or after a time limit. Refused, or anything else wrong: nothing is
 // typed, nothing is retried, and the hello card says its untyped line.
 //
+// It holds the new document by its window, never by its name: macOS 27's TextEdit names a new document
+// by itself once it has a few words (its log: "minimum is 5" words), and a hello holding "Untitled"
+// stopped there (a fresh install, 2026-12-01: "Can't set document "Untitled"" after 67
+// characters). A moment when TextEdit will not take the text (saving it, say) is waited out, up to
+// about two seconds, then it stops as "busy".
+//
 // Pure Node: spawn and the clock are injectable for the tests.
 const { spawn: nodeSpawn } = require('child_process');
 
@@ -23,15 +29,26 @@ const SCRIPT = [
   '  set t to item 1 of argv',
   '  set n to count of characters of t',
   '  tell application "TextEdit"',
-  '    set d to make new document',
+  '    make new document',
+  '    set w to front window',
   '    activate',
   '    delay 0.6',
   '    set shown to ""',
   '    repeat with i from 1 to n',
   '      if frontmost is false then return "stopped " & (i - 1) & " front"',
-  '      if (text of d) is not shown then return "stopped " & (i - 1) & " typed"',
+  '      if (text of document of w) is not shown then return "stopped " & (i - 1) & " typed"',
   '      set shown to (text 1 thru i of t)',
-  '      set text of d to shown',
+  '      set tries to 0',
+  '      repeat',
+  '        try',
+  '          set text of document of w to shown',
+  '          exit repeat',
+  '        on error',
+  '          set tries to tries + 1',
+  '          if tries > 8 then return "stopped " & (i - 1) & " busy"',
+  '          delay 0.25',
+  '        end try',
+  '      end repeat',
   '      if character i of t is linefeed then',
   `        delay ${LINE_DELAY_S}`,
   '      else',
@@ -46,12 +63,13 @@ const SCRIPT = [
 function args(text) { return SCRIPT.flatMap((line) => ['-e', line]).concat([String(text)]); }
 
 // What osascript said, as the hello's result ({ outcome, why, typed }, like hello.js Hello.run).
+const STOPPED = { front: 'TextEdit left the front', typed: 'the person typed', busy: 'TextEdit would not take the text' };
 function readResult(code, out, err) {
   const o = String(out || '').trim(), e = String(err || '');
   let m = /^typed (\d+)/.exec(o);
   if (code === 0 && m) return { outcome: 'typed', why: '', typed: Number(m[1]) };
   m = /^stopped (\d+) (\w+)/.exec(o);
-  if (code === 0 && m) return { outcome: 'stopped', why: m[2] === 'front' ? 'TextEdit left the front' : 'the person typed', typed: Number(m[1]) };
+  if (code === 0 && m) return { outcome: 'stopped', why: STOPPED[m[2]] || 'the person typed', typed: Number(m[1]) };
   if (/-1743|not authori[sz]ed|Not allowed to send Apple events/i.test(e)) return { outcome: 'skipped', why: 'Automation for TextEdit not allowed', typed: 0 };
   if (/-1728|-600|isn.t running|Can.t get application/i.test(e)) return { outcome: 'skipped', why: 'TextEdit not available', typed: 0 };
   return { outcome: 'skipped', why: 'osascript ' + (code == null ? 'stopped' : 'exit ' + code) + (e ? ': ' + e.trim().slice(0, 160) : ''), typed: 0 };
