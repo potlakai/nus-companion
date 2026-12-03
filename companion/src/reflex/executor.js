@@ -63,7 +63,9 @@ function browserExe(appName) {
   return found;
 }
 
-function createExecutor({ probe, hands, shell, log, vaultDir, notesFile, spawnFn, refuseSite }) {
+// launchApp, openIn: how a Mac opens an app and a named browser (src/hands/mac.js). Without
+// them this is the Windows executor it always was.
+function createExecutor({ probe, hands, shell, log, vaultDir, notesFile, spawnFn, refuseSite, launchApp, openIn }) {
   // probe reads (foreground window); hands presses keys. Tests pass one fake for both.
   const keys = hands || probe;
   const say = log || (() => {});
@@ -111,6 +113,7 @@ function createExecutor({ probe, hands, shell, log, vaultDir, notesFile, spawnFn
   }
 
   function launch(appId) {
+    if (launchApp) { launchApp(appId); return; }
     // explorer resolves both classic shortcuts and Store app ids.
     const child = start('explorer.exe', ['shell:AppsFolder\\' + appId], { detached: true, stdio: 'ignore', windowsHide: true });
     if (child.on) child.on('error', (e) => say('[reflex] launch failed: ' + e.message));
@@ -119,6 +122,7 @@ function createExecutor({ probe, hands, shell, log, vaultDir, notesFile, spawnFn
 
   // In the browser the person just named when there is one, else the default.
   async function openUrl(url, browserApp) {
+    if (openIn) { if (browserApp && openIn(url, browserApp)) return browserApp; await shell.openExternal(url); return 'default'; }
     const exe = browserExe(browserApp);
     if (exe && url.startsWith('https://')) {
       const child = start(exe, [url], { detached: true, stdio: 'ignore', windowsHide: false });
@@ -131,8 +135,10 @@ function createExecutor({ probe, hands, shell, log, vaultDir, notesFile, spawnFn
     return 'default';
   }
 
+  // -> the first answer that refused (a Mac without its Accessibility permission), or null.
   async function chords(list) {
-    for (const combo of list) { await keys.request('keys.chord', { keys: combo }, 1500); await sleep(30); }
+    for (const combo of list) { const r = await keys.request('keys.chord', { keys: combo }, 1500); if (r && r.refused) return r; await sleep(30); }
+    return null;
   }
 
   async function run(d) {
@@ -169,10 +175,11 @@ function createExecutor({ probe, hands, shell, log, vaultDir, notesFile, spawnFn
       default:
         if (VOLUME_KEYS.has(d.intent)) {
           const n = volumePresses(d.clause);
-          await chords(Array.from({ length: n }, () => CHORDS[d.intent][0]));
+          const no = await chords(Array.from({ length: n }, () => CHORDS[d.intent][0]));
+          if (no) return { ok: false, refused: no.refused };
           return { ok: true, presses: n };
         }
-        if (CHORDS[d.intent]) { await chords(CHORDS[d.intent]); return { ok: true }; }
+        if (CHORDS[d.intent]) { const no = await chords(CHORDS[d.intent]); return no ? { ok: false, refused: no.refused } : { ok: true }; }
         say('[reflex] no executor for ' + d.intent);
         return { ok: false, error: 'unhandled' };
     }

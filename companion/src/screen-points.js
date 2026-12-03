@@ -27,10 +27,14 @@ function createScreenPoints(screen, platform = process.platform) {
     const s = scaleOf(d), b = d.bounds;
     return { x: Math.round(b.x + (pt.x - b.x) * s), y: Math.round(b.y + (pt.y - b.y) * s) };
   }
-  function screenToDip(pt) {
+  // prefer: the display the pixels were read from, when the caller knows it (the one a screenshot
+  // was taken of). With two displays the pixel ranges overlap: a 2x display's pixels run on past its
+  // own points, over the display beside it, so "the first display that holds the point" is a guess
+  // (found in review 2026-12-02: a click meant for a second display landed on the first).
+  function screenToDip(pt, prefer) {
     const list = displays();
     const inside = (d) => { const s = scaleOf(d), b = d.bounds; return pt.x >= b.x && pt.x < b.x + b.width * s && pt.y >= b.y && pt.y < b.y + b.height * s; };
-    const d = list.find(inside) || nearestDip(pt);
+    const d = (prefer && prefer.bounds && inside(prefer) ? prefer : null) || list.find(inside) || nearestDip(pt);
     if (!d) return { x: Math.round(pt.x), y: Math.round(pt.y) };
     const s = scaleOf(d), b = d.bounds;
     return { x: Math.round(b.x + (pt.x - b.x) / s), y: Math.round(b.y + (pt.y - b.y) / s) };

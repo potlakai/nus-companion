@@ -69,6 +69,8 @@ const { tellText, thanksText } = require('./src/feedback');
 const { HandsAgent, isSwitcher } = require('./src/hands/agent');
 const { createActions, createFileSearch, createBrowserLaunch, createDefaultBrowser } = require('./src/hands/actions');
 const handsConsent = require('./src/hands/consent');
+const MacHands = require('./src/hands/mac');
+const { systemFor: handsSystemFor } = require('./src/hands/prompt');
 const Tour = require('./src/tour');
 const Hello = require('./src/hello');
 const { loadCatalog } = require('./src/reflex/catalog');
@@ -242,8 +244,9 @@ const NO_KEY_COPY = 'No AI is set up yet. Add a free Gemini key or an Anthropic 
 function keysGuide() {
   let viaPublik = false, publikBuild = false;
   try { const p = require('./src/publik'); publikBuild = p.on(); viaPublik = p.active(); } catch (_) { /* a build without publik */ }
-  // On a Mac the app-opening and typing commands run through Windows-only helpers, so the Mac line claims talking only.
-  const voice = IS_MAC ? 'Talking to the Knot needs no key: the words are turned into text on this Mac. There is no Hands on a Mac yet. A TypeSafe key in Settings, Keys is optional.' : 'Voice commands such as opening an app, typing and searching need no key. A TypeSafe key in Settings, Keys is optional.';
+  // On a Mac the quick commands and Hands press keys through the Swift helper (companion/src/hands/mac.js),
+  // which macOS lets do so only with the Accessibility permission; Hands also has its Settings switch.
+  const voice = IS_MAC ? 'Talking to the Knot needs no key: the words are turned into text on this Mac. Voice commands such as opening an app, typing, searching, a new tab or closing one need no key either; the first one that presses a key asks for the Mac\'s Accessibility permission. Hands, the Knot clicking and typing in apps for you, is a switch in Settings and needs the Mac\'s Accessibility permission. A TypeSafe key in Settings, Keys is optional.' : 'Voice commands such as opening an app, typing and searching need no key. A TypeSafe key in Settings, Keys is optional.';
   if (viaPublik) return 'No key is needed: answers and pointing come through the publik account this person signed in with. In Settings, Keys they can switch to their own Gemini, Anthropic or Nvidia key, or Claude Code, if they prefer. ' + voice;
   const own = 'Answers and pointing use one of these, set in Settings, Keys: a free Gemini key, an Anthropic or Nvidia key, or Claude Code if it is installed and signed in.';
   return own + (publikBuild ? ' Or switch back to publik there, which needs no key.' : '') + ' ' + voice;
@@ -254,7 +257,7 @@ function appGuide() {
   const raw = ptt.accelerator || DEFAULT_PTT_SHORTCUT;
   const chord = IS_MAC ? raw.replace(/\bCommandOrControl\b/, 'Command').replace(/\bAlt\b/, 'Option') : raw;
   const guide = 'APP GUIDE: Nūs Companion is a standalone voice command assistant. ' +
-    (IS_MAC ? 'This is the Mac version: hold ' + chord + ', talk, and let go to send (a quick tap starts listening until the next press), or click the Knot and type. There is no Hands on a Mac yet. Ctrl+Shift+T selects what is under the cursor to ask about. '
+    (IS_MAC ? 'This is the Mac version: hold ' + chord + ', talk, and let go to send (a quick tap starts listening until the next press), or click the Knot and type. Quick commands work as on Windows ("type hello", "open Safari", "new tab", "close tab", "turn it up", "snap this left") once Nus Companion is switched on in System Settings, Privacy & Security, Accessibility. Hands (longer tasks, clicking and typing in apps) is a switch in Settings and needs the same permission. Ctrl+Shift+T selects what is under the cursor to ask about. '
       : 'Hold ' + chord + ' to talk, or press it to toggle when open mic is on. Ctrl+Shift+T selects what is under the cursor to ask about. ') +
     'Ctrl+Shift+Space shows or hides the Knot, and Ctrl+Shift+X hides it at once. ' +
     'The dashboard has Saved, Map, Folders, and Settings. Saved holds kept walkthroughs, routines, and notes. ' +
@@ -2828,6 +2831,8 @@ function applySettingsPatch(patch) {
   if (Object.prototype.hasOwnProperty.call(patch, 'knotIsland')) { send('knot:island', { on: islandOn() }); if (!islandOn()) send('knot:pos', knotPosPayload()); updateTrayMenu(); }
   // The one switch that turns the focus guard off also stops a running one.
   if (patch.focusGuard === false && focusGuard && focusGuard.active()) focusGuard.stop('settings');
+  // Hands on a Mac: the Accessibility card when it is turned on (never at first start), the helper stopped when it is turned off.
+  if (IS_MAC && patch && Object.prototype.hasOwnProperty.call(patch, 'hands')) macHandsSwitched(patch.hands === true);
   if (probeReady() && !reflexStarted) getReflex();
   if (STANDALONE) send('settings:changed', { ...s, _standalone: true, _founderTools: FOUNDER, _ptt: ptt.accelerator });
   // The other half of the mirror: the dashboard hears every change, from any door.
@@ -3029,6 +3034,7 @@ function registerIpc() {
     if (p && p.action && /^tour-/.test(String(p.action))) { tourAction(String(p.action), String(p.text || '')); return; }
     if (p && p.action === 'hands-yes') { if (agent) agent.answer(true); return; }
     if (p && p.action === 'hands-no') { if (agent) agent.answer(false); return; }
+    if (p && p.action === 'hands-access-open' && IS_MAC) { openMacAccessibility(); guideDismiss('access'); return; }
     // A task card's buttons (the pill's list, or a bubble from an executor
     // that does not paint for itself): the answer goes through the supervisor.
     if (p && p.action && /^task-/.test(String(p.action))) { tasksAction(String(p.action), p); return; }
@@ -3145,6 +3151,9 @@ function registerIpc() {
 // asks for it. Windows only; everything degrades when it is unavailable.
 let probe = null;
 function startProbe() {
+  // A Mac has no probe; its quick commands start with the helper (the app list is read now, so
+  // the first "open TextEdit" does not wait for it).
+  if (IS_MAC) { setTimeout(() => { try { if (macReflexReady()) { getReflex(); routeLog('quick commands: on (Mac helper), Accessibility ' + (macTrusted(true) ? 'on' : 'off')); } else routeLog('quick commands: off, no helper in this build'); } catch (e) { routeLog('quick commands: ' + e.message); } }, 1200); return; }
   if (process.platform !== 'win32') return;
   if (!probe) {
     probe = createProbe({ resourcesPath: process.resourcesPath, log: (m) => console.log('[probe]', m) });
@@ -3173,7 +3182,44 @@ let reflexStarted = false;
 let hands = null;
 // Not on Windows: an inert stand-in, so no caller can start a helper that cannot run there.
 const NO_HANDS = { available: false, start() {}, stop() {}, on() {}, status: () => ({ available: false, lastError: 'Windows only' }), request: () => Promise.reject(new Error('Hands is Windows only')) };
+// On a Mac: the Swift helper (companion/src/mac/nus-hands). It runs whenever it is in the build,
+// because the quick commands ("type hello", "new tab") need it with or without the Hands switch,
+// as on Windows. Without Accessibility it only says which app is in front and refuses every key
+// and click by itself; Hands the agent still waits for its switch and the permission (handsOn).
+let macHelper;
+function macHelperPath() {
+  if (macHelper === undefined) {
+    const bin = MacHands.helperPath({ resourcesPath: process.resourcesPath, appRoot: path.join(__dirname, '..') });
+    macHelper = bin ? MacHands.runnableHelper(bin, app.getPath('userData'), { log: (m) => handsLog(m) }) : null;
+    handsLog('Mac helper: ' + (macHelper || 'not in this build'));
+  }
+  return macHelper;
+}
+let macTrustAt = 0, macTrustWas = false;
+function macTrusted(fresh) {
+  // Asked on every spoken partial (handsClaims): one answer from macOS lasts two seconds.
+  if (fresh || Date.now() - macTrustAt > 2000) {
+    try { macTrustWas = require('electron').systemPreferences.isTrustedAccessibilityClient(false) === true; } catch (_) { macTrustWas = false; }
+    macTrustAt = Date.now();
+  }
+  return macTrustWas;
+}
+// off | no-helper | needs-access | ready (companion/src/hands/mac.js accessState).
+function macAccess(fresh) {
+  const setting = store.getSettings().hands === true;
+  return MacHands.accessState({ setting, helper: setting && Boolean(macHelperPath()), trusted: setting && macTrusted(fresh) });
+}
 function getHands() {
+  if (IS_MAC) {
+    if (!macHelperPath()) return NO_HANDS;
+    if (!hands) {
+      const sidecar = createProbe({ exe: macHelperPath(), log: (m) => handsLog('helper ' + m) });
+      // The agent's x and y are pixels of the screenshot it last read, so they are turned into points on that display.
+      hands = MacHands.createMacHands({ sidecar, points: { screenToDip: (pt) => screenPoints().screenToDip(pt, macHandsDisplay), dipToScreen: (pt) => screenPoints().dipToScreen(pt) } });
+      hands.start();
+    }
+    return hands;
+  }
   if (process.platform !== 'win32') return NO_HANDS;
   if (!hands) {
     hands = createProbe({ script: (STANDALONE ? [process.resourcesPath && path.join(process.resourcesPath, 'win', 'hands.ps1'), path.join(__dirname, 'src', 'reflex', 'hands.ps1')].filter(Boolean).find(p => fs.existsSync(p)) : path.join(__dirname, 'src', 'reflex', 'hands.ps1')), log: (m) => console.log('[hands]', m) });
@@ -3239,11 +3285,34 @@ function routeLog(m) {
     if (size > HANDS_LOG_MAX) fs.writeFileSync(file, line); else fs.appendFileSync(file, line);
   } catch (_) { /* a log never breaks an ask */ }
 }
+// The quick commands on a Mac (src/hands/mac.js): the helper is the probe and the hands.
+function macReflexReady() { return IS_MAC && Boolean(macHelperPath()); }
+// A quick command needed a key and macOS has not given Accessibility: the card by the Knot. If
+// the switch was flipped while the helper was already running, the helper is started again
+// instead, so the next try works without quitting Nus.
+let macKeysCardAt = 0, macHelperRestartAt = 0;
+function macKeysNoAccess() {
+  // Once per 20 s: a helper that still says off after a fresh start gets the card, not a loop.
+  if (macTrusted(true) && Date.now() - macHelperRestartAt > 20000) { macHelperRestartAt = Date.now(); handsLog('Accessibility is on but the helper says off: starting it again'); if (hands) { try { hands.stop(); } catch (_) { /* gone */ } hands = null; } getHands(); flash('One moment. Say that again.', 3500); return; }
+  if (Date.now() - macKeysCardAt < 1500) return;
+  macKeysCardAt = Date.now();
+  routeLog('quick command: waiting for Accessibility');
+  const card = MacHands.accessCard('needs-access', { keys: true });
+  if (card) send('guide:bubble', card);
+}
 function getReflex() {
   if (!reflex) {
+    const macSide = IS_MAC ? {
+      probe: MacHands.createReflexProbe({ hands: { request: (op, p, ms) => getHands().request(op, p, ms) }, apps: () => handsAppList(), selfPid: process.pid }),
+      hands: MacHands.createReflexHands({ hands: { request: (op, p, ms) => getHands().request(op, p, ms) }, selfPid: process.pid, onNoAccess: macKeysNoAccess, log: (m) => routeLog(m) }),
+      launchApp: (appId) => MacHands.launchApp(appId, { log: (m) => console.log(m) }),
+      openIn: (url, browserApp) => MacHands.reflexOpenUrl(url, browserApp, { log: (m) => console.log(m) }),
+      isBrowser: (name) => MacHands.MAC_BROWSERS.some(([re]) => re.test(String(name || ''))),
+    } : null;
     reflex = createReflex({
-      probe: { request: (op, p, ms) => probe.request(op, p, ms) },
-      hands: { request: (op, p, ms) => getHands().request(op, p, ms) },
+      probe: macSide ? macSide.probe : { request: (op, p, ms) => probe.request(op, p, ms) },
+      hands: macSide ? macSide.hands : { request: (op, p, ms) => getHands().request(op, p, ms) },
+      ...(macSide ? { launchApp: macSide.launchApp, openIn: macSide.openIn, isBrowser: macSide.isBrowser } : {}),
       shell,
       log: (m) => console.log(m),
       vaultDir: STANDALONE ? '' : process.env.NUS_JARVIS_VAULT || '',
@@ -3270,6 +3339,8 @@ function getReflex() {
       onWillFire: (d) => { const k = ackForIntent(d.intent); if (k && d.final && reflexTurn) sayAck(k, reflexTurn.source, reflexTurn.heardAt); },
       onFire: (f) => {
         if (f.refused === 'focus guard') { sayGuardLine(f.line, reflexTurn ? reflexTurn.source : 'voice', reflexTurn ? reflexTurn.heardAt : 0); return; }
+        // A Mac without Accessibility yet: the permission card is already up (macKeysNoAccess), no chip over it.
+        if (f.refused === 'accessibility') return;
         // A spoken quick action that was acknowledged gets a ledger row, so
         // the time to the first word is on record next to the model asks.
         if (!f.early && reflexTurn && lastAck && lastAck.press === ptt.press && !lastAck.used) {
@@ -3302,7 +3373,7 @@ function getReflex() {
       refuseSite: guardLine
     });
   }
-  if (!reflexStarted && probeReady()) { reflexStarted = true; reflex.start().then(ok => { if (!ok) reflexStarted = false; }).catch((e) => { reflexStarted = false; console.log('[reflex] start failed: ' + e.message); }); }
+  if (!reflexStarted && (probeReady() || macReflexReady())) { reflexStarted = true; reflex.start().then(ok => { if (!ok) reflexStarted = false; }).catch((e) => { reflexStarted = false; console.log('[reflex] start failed: ' + e.message); }); }
   return reflex;
 }
 
@@ -3701,8 +3772,35 @@ function prerenderLines(why) {
 // Off until the switch on the dashboard, Settings, turns it on.
 let agent = null, handsApps = null;
 const KEEP_GOING = /^(?:ok(?:ay)?[,.! ]+)?(?:keep going|go on|continue|carry on|finish (?:it|that|up))[.!]?$/i;
-// Hands presses keys through a PowerShell helper: Windows only. Off on a Mac whatever the setting says.
-function handsOn() { return process.platform === 'win32' && store.getSettings().hands === true; }
+// Hands presses keys through a PowerShell helper on Windows and the Swift helper on a Mac, where it
+// is on only with the switch on, the helper in the build and Accessibility given (macAccess).
+function handsOn() {
+  if (IS_MAC) return macAccess() === 'ready';
+  return process.platform === 'win32' && store.getSettings().hands === true;
+}
+// The Mac's Accessibility card (companion/src/hands/mac.js), by the Knot. Shown when the person
+// turns Hands on, and again when they ask for a task before macOS has given the permission.
+function showMacAccessCard(st) {
+  const card = MacHands.accessCard(st);
+  if (!card) return false;
+  send('guide:bubble', card);
+  return true;
+}
+function macHandsSwitched(on) {
+  if (!IS_MAC) return;
+  if (!on) { if (agent && agent.active()) stopHands('settings'); if (hands) { hands.stop(); hands = null; } return; }
+  const st = macAccess(true);
+  handsLog('switched on, on a Mac: ' + st);
+  if (st === 'ready') { flash(MacHands.ACCESS_LINES.ready, 6000); return; }
+  showMacAccessCard(st);
+}
+// "Open System Settings" on that card: macOS is asked to put Nus Companion in the Accessibility
+// list (it shows its own box too), and the pane opens, so the person only flips the switch.
+function openMacAccessibility() {
+  try { require('electron').systemPreferences.isTrustedAccessibilityClient(true); } catch (_) { /* older Electron */ }
+  shell.openExternal(MacHands.ACCESS_URL).catch(() => {});
+  handsLog('opened System Settings, Accessibility');
+}
 // An ask Hands takes whole, before the reflex layer sees a clause of it:
 // several steps, or a task that names the app or site it happens in.
 function handsClaims(text) { return handsTakes(text, { hands: handsOn(), apps: handsAppNames() }); }
@@ -3711,6 +3809,7 @@ function handsClaims(text) { return handsTakes(text, { hands: handsOn(), apps: h
 function handsFollowUp(text) { return Boolean(handsOn() && agent && !agent.active() && !OPEN_MIC && agent.canFollowUp() && fieldFollowUp(text)); }
 function handsAppNames() { try { return (handsAppList() || []).map((a) => a.name); } catch (_) { return []; } }
 function launchApp(appId) {
+  if (IS_MAC) { MacHands.launchApp(appId, { log: (m) => console.log(m) }); return; }
   const { spawn } = require('child_process');
   const child = spawn('explorer.exe', ['shell:AppsFolder\\' + appId], { detached: true, stdio: 'ignore', windowsHide: true });
   if (child.on) child.on('error', (e) => console.log('[hands] launch failed: ' + e.message));
@@ -3719,6 +3818,7 @@ function launchApp(appId) {
 // A full read of the screen for one step: window, controls (with physical
 // rects and box fractions), the model's screenshot, and the display origin.
 async function handsRead() {
+  if (IS_MAC) return handsReadMac();
   let fg = await getGuide().foreground();
   // Alt+Tab's own "Task Switching" window is never the app: wait it out.
   for (let i = 0; i < 3 && isSwitcher(fg); i++) { await new Promise((r) => setTimeout(r, 350)); fg = await getGuide().foreground(); }
@@ -3730,12 +3830,30 @@ async function handsRead() {
   const elements = ((list && list.elements) || []).filter((e) => e.rect).map((e) => ({ id: e.id, name: e.name, type: e.type, automationId: e.automationId, isPassword: e.isPassword, rect: e.rect, box: cap ? (() => { const n = normRect(e.rect, cap, originPhys); return [n.x, n.y, n.w, n.h]; })() : null }));
   return { fg, cap, elements, originPhys };
 }
+// The same read on a Mac: the front app and its window from the helper, and the screenshot. No
+// control list yet (slice 3), so the agent clicks by the screenshot's x and y.
+let macHandsDisplay = null;   // the display of the last screenshot Hands read
+async function handsReadMac() {
+  const front = async () => { try { const r = await getHands().request('fg', { ignorePid: process.pid }, 2500); return r && r.hwnd ? r : null; } catch (e) { handsLog('fg failed: ' + e.message); return null; } };
+  let fg = await front();
+  for (let i = 0; i < 3 && isSwitcher(fg); i++) { await new Promise((r) => setTimeout(r, 350)); fg = await front(); }
+  const cap = await guideCapture();
+  macHandsDisplay = cap && cap.display ? cap.display : null;
+  const originPhys = cap ? screenPoints().dipToScreen({ x: cap.display.bounds.x, y: cap.display.bounds.y }) : { x: 0, y: 0 };
+  return { fg, cap, elements: [], originPhys, controls: false };
+}
 // The apps Hands can open: the reflex layer already scanned the Start menu at
 // boot, so its list is reused. Scanning again would tie up the probe right
 // when the first task needs it to read the screen; only with no reflex list
 // is a scan started, once, in the background.
 let handsScan = null;
+let macApps = null, macAppsAt = 0;
 function handsAppList() {
+  // A Mac: the .app bundles in the Applications folders, read again every five minutes.
+  if (IS_MAC) {
+    if (!macApps || Date.now() - macAppsAt > 5 * 60 * 1000) { try { macApps = MacHands.listMacApps({ home: require('os').homedir() }); } catch (_) { macApps = macApps || []; } macAppsAt = Date.now(); }
+    return macApps;
+  }
   let apps = null;
   try { apps = getReflex().apps; } catch (_) { apps = null; }
   if (Array.isArray(apps) && apps.length) return apps;
@@ -3763,8 +3881,10 @@ function pillMayTakeMouse() { return handsMouseOps === 0 && Date.now() - handsMo
 function buildActions() {
   const { execFile } = require('child_process');
   const os = require('os');
+  const { FILE_KINDS, HOME_FOLDERS, cleanFileQuery } = require('./src/hands/actions');
   return createActions({
-    probe: { request: (op, p, ms) => probe.request(op, p, ms) },
+    // A Mac reads the front app, the focused field and the control under a point from the helper.
+    probe: IS_MAC ? MacHands.createMacProbe({ request: (op, p, ms) => getHands().request(op, p, ms) }) : { request: (op, p, ms) => probe.request(op, p, ms) },
     hands: { request: (op, p, ms) => { if (op === 'keys.text') diaryTyped(30 * 60000); if (!/^mouse[.]/.test(op)) return getHands().request(op, p, ms); overlayMouse.set(true); handsMouseOps++; handsMouseAt = Date.now(); return Promise.resolve(getHands().request(op, p, ms)).finally(() => { handsMouseOps--; handsMouseAt = Date.now(); }); } },
     shell,
     pointAt: (rect, o) => {
@@ -3773,10 +3893,12 @@ function buildActions() {
     },
     settleThread: 300,
     launchApp,
-    launchBrowser: createBrowserLaunch({ execFile }),
-    defaultBrowser: createDefaultBrowser({ execFile }),
+    launchBrowser: IS_MAC ? MacHands.createMacBrowserLaunch({ execFile }) : createBrowserLaunch({ execFile }),
+    // A Mac's default browser is not looked up yet: an address goes to it through `open`, and any browser in front counts.
+    defaultBrowser: IS_MAC ? async () => null : createDefaultBrowser({ execFile }),
     apps: () => handsAppList(),
-    searchFiles: createFileSearch({ homedir: os.homedir(), execFile }),
+    searchFiles: IS_MAC ? MacHands.createMacFileSearch({ homedir: os.homedir(), kinds: FILE_KINDS, folders: HOME_FOLDERS, clean: cleanFileQuery }) : createFileSearch({ homedir: os.homedir(), execFile }),
+    mac: IS_MAC,
     refuseSite: guardLine,
     openPath: async (p) => { const home = os.homedir().toLowerCase(); if (!String(p).toLowerCase().startsWith(home)) return 'outside your home folder'; return shell.openPath(p); },
     log: (m) => console.log(m),
@@ -3794,6 +3916,8 @@ function getAgent() {
   agent = new HandsAgent({
     read: handsRead,
     llm: () => guideLlm(),
+    // On a Mac the Windows instructions plus the Mac's (no control list, cmd keys, TextEdit).
+    system: IS_MAC ? handsSystemFor('darwin') : undefined,
     actions,
     consent: { preview: handsConsent.preview, pending },
     send,
@@ -4180,7 +4304,7 @@ function warmGuideBrain() {
     Promise.resolve(hooks.desktopWarm({ model: GUIDE_FAST_MODEL, fast: true, system: guideSystemPrompt(base) })).catch(() => {});
     // With Hands on, a second spare holds the Hands prompt, so a task's first
     // step is not the cold start it was live 2026-10-11 (3.7 s against 1.5 s).
-    if (handsOn()) { const { SYSTEM: HANDS } = require('./src/hands/prompt'); Promise.resolve(hooks.desktopWarm({ model: GUIDE_FAST_MODEL, fast: true, system: guideSystemPrompt(HANDS) })).catch(() => {}); }
+    if (handsOn()) { const { systemFor } = require('./src/hands/prompt'); Promise.resolve(hooks.desktopWarm({ model: GUIDE_FAST_MODEL, fast: true, system: guideSystemPrompt(systemFor(process.platform)) })).catch(() => {}); }
   } catch (_) { /* warming never breaks an ask */ }
   // A plain spoken question (answerPlain) was only warmed when its partial
   // read as a memory ask, so general questions paid the ~3.5 s cold start.
@@ -6586,6 +6710,8 @@ function routeAnswer(kind, text, source, heardAt) {
   // Something to do on the screen, with Hands switched on: the agent takes it.
   // (No echo of the words by the Knot first: it would sit in the screenshot
   // Hands reads a moment later, and the model took it for page text.)
+  // A Mac with the switch on but no Accessibility yet: the card again, instead of a guess in words.
+  if (IS_MAC && !handsOn() && store.getSettings().hands === true && isTask(kind.text) && showMacAccessCard(macAccess(true))) { routeLog('Hands on a Mac is waiting for Accessibility: "' + kind.text.slice(0, 80) + '"'); restoreKnotState(); return; }
   if (handsOn() && isTask(kind.text)) {
     // A task heard on the open mic may be anyone in the room: the talk key is
     // the user's own hand, so Hands starts only from it (security audit 2026-11-01).

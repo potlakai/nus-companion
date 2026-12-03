@@ -134,7 +134,8 @@ function keycaps(accelerator, mac = false) {
     : mac && /^commandorcontrol$/i.test(k) ? 'Command' : mac && /^alt$/i.test(k) ? 'Option' : /^return$/i.test(k) ? 'Enter' : k));
 }
 // The Mac beta has no microphone card (macOS asks for the microphone on the first press of the
-// talk key, not on a card at launch) and no Hands card (Windows only).
+// talk key, not on a card at launch) and no Hands card: on a Mac Hands needs Accessibility, which is
+// asked for only when the person turns Hands on in Settings, never during the first start.
 function skipStep(step, caps = {}) {
   if (!caps.mac) return false;
   return step === STEP.mic || step === STEP.hands;

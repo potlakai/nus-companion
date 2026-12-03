@@ -29,12 +29,12 @@ const { createWarm } = require('../guide/assignment-watch');
 const GUIDE_OPEN = /^(?:(?:hey|ok|okay|so|um|uh|please|nus|nus|can you|could you|would you)[\s,]+)*(?:how (?:do|can|would|should) (?:i|you|we)|how to|help me|show me|where is|where's|where are|where do i|where can i|walk me through|point (?:at|to|me to)|guide me|teach me)\b/i;
 function opensLikeGuideAsk(text) { return GUIDE_OPEN.test(String(text || '').trim()); }
 
-function createReflex({ probe, hands, shell, log, vaultDir, notesFile, onFire, onWillFire, onBrain, onVerb, onSpeak, onIntent, jevClient, spawnFn, routinesFile, onOffer, onOfferClosed, offerDelayMs, onUnavailable, onFocusGuard, refuseSite, onStep, rules = true }) {
+function createReflex({ probe, hands, shell, log, vaultDir, notesFile, onFire, onWillFire, onBrain, onVerb, onSpeak, onIntent, jevClient, spawnFn, routinesFile, onOffer, onOfferClosed, offerDelayMs, onUnavailable, onFocusGuard, refuseSite, onStep, rules = true, launchApp, openIn, isBrowser }) {
   const say = log || (() => {});
   // With no classifier key the rules (src/reflex/rules.js) answer the same
   // questions, so the engine still runs: conservative, never a guess fired.
   const client = jevClient || (jev.ready() || !rules ? jev : createRulesClient({ apps: () => apps }));
-  const exec = createExecutor({ probe, hands, shell, log: say, vaultDir, notesFile, spawnFn, refuseSite });
+  const exec = createExecutor({ probe, hands, shell, log: say, vaultDir, notesFile, spawnFn, refuseSite, launchApp, openIn });
   const session = { lastApp: '', lastSite: '', lastAction: '' };
   const cache = new Map();
   let apps = [];
@@ -264,7 +264,7 @@ function createReflex({ probe, hands, shell, log, vaultDir, notesFile, onFire, o
       result = await exec.run(d);
       if (result.settle) pendingSettle = result.settle;
     }
-    if (d.app) { session.lastApp = d.app.name; if (browserExe(d.app.name)) { session.lastBrowser = d.app.name; session.lastBrowserAt = Date.now(); } }
+    if (d.app) { session.lastApp = d.app.name; if (isBrowser ? isBrowser(d.app.name) : browserExe(d.app.name)) { session.lastBrowser = d.app.name; session.lastBrowserAt = Date.now(); } }
     if (d.url) session.lastSite = d.url;
     session.lastAction = d.intent;
     const total = Date.now() - heardAt;

@@ -46,6 +46,9 @@ function createProbe(opts = {}) {
   const pingTries = Array.isArray(opts.pingTriesMs) && opts.pingTriesMs.length ? opts.pingTriesMs.slice() : PING_TRIES_MS;
   const slowRetryMs = Number.isFinite(opts.slowRetryMs) ? opts.slowRetryMs : SLOW_RETRY_MS;
   let slowStarts = 0;             // starts in a row that missed their ping
+  // A native helper speaking the same JSON lines (the Mac's Hands, companion/src/mac/nus-hands):
+  // started directly, on any platform that can run it.
+  const exe = opts.exe || null;
 
   let child = null;
   let stopped = true;
@@ -110,13 +113,15 @@ function createProbe(opts = {}) {
 
   function launch() {
     if (child || stopped) return;
-    if (platform !== 'win32') { state.lastError = 'not windows'; return; }
-    if (!script) { state.lastError = 'probe.ps1 missing'; log(state.lastError); return; }
+    if (!exe && platform !== 'win32') { state.lastError = 'not windows'; return; }
+    if (!exe && !script) { state.lastError = 'probe.ps1 missing'; log(state.lastError); return; }
     try {
-      child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script], {
-        windowsHide: true,
-        stdio: ['pipe', 'pipe', 'pipe'],
-      });
+      child = exe
+        ? spawn(exe, [], { stdio: ['pipe', 'pipe', 'pipe'] })
+        : spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script], {
+          windowsHide: true,
+          stdio: ['pipe', 'pipe', 'pipe'],
+        });
     } catch (e) {
       state.lastError = 'spawn failed: ' + e.message;
       log(state.lastError);
@@ -165,7 +170,8 @@ function createProbe(opts = {}) {
       state.pid = Number(r.pid) || state.pid;
       state.firstPingMs = Date.now() - t0;
       restartDelay = 1000;
-      log('ready in ' + state.firstPingMs + ' ms' + (slowStarts ? ' on try ' + (slowStarts + 1) : '') + ' (pid ' + state.pid + ', PowerShell ' + (r.ps || '?') + ')');
+      state.trusted = r.trusted;
+      log('ready in ' + state.firstPingMs + ' ms' + (slowStarts ? ' on try ' + (slowStarts + 1) : '') + ' (pid ' + state.pid + (exe ? ', helper v' + (r.v || '?') + ', Accessibility ' + (r.trusted ? 'on' : 'off') : ', PowerShell ' + (r.ps || '?')) + ')');
       slowStarts = 0;
       emitter.emit('availability', true);
     }).catch((e) => { state.lastError = 'ping: ' + e.message; });
@@ -206,7 +212,7 @@ function createProbe(opts = {}) {
 
   return {
     get available() { return state.available; },
-    status() { return { available: state.available, pid: state.pid, restarts: state.restarts, lastError: state.lastError, watching: state.watching, script, firstPingMs: state.firstPingMs || null, slowStarts }; },
+    status() { return { available: state.available, pid: state.pid, restarts: state.restarts, lastError: state.lastError, watching: state.watching, script: exe || script, trusted: state.trusted, firstPingMs: state.firstPingMs || null, slowStarts }; },
     start() {
       if (!stopped) return;
       stopped = false;

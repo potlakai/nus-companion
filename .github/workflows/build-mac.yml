@@ -60,6 +60,22 @@ jobs:
             lipo -archs "vendor/whisper-mac/$b"
           done
 
+      # Hands and the quick commands on a Mac: one small Swift helper that clicks and types
+      # (companion/src/mac/nus-hands). A failed compile keeps the dmg: Hands then says it is not in
+      # this build. The check sends only reads and one key the helper refuses, so nothing is pressed.
+      - name: Build the Hands helper (Swift)
+        id: hands-helper
+        continue-on-error: true
+        run: |
+          mkdir -p vendor/hands-mac
+          swiftc -version
+          swiftc -O -swift-version 5 -target arm64-apple-macos12.0 companion/src/mac/nus-hands/main.swift -o vendor/hands-mac/nus-hands
+          codesign --force --sign - vendor/hands-mac/nus-hands
+          lipo -archs vendor/hands-mac/nus-hands
+          otool -L vendor/hands-mac/nus-hands
+          printf '%s\n' '{"id":1,"op":"ping"}' '{"id":2,"op":"fg","ignorePid":1}' '{"id":3,"op":"ax.focused"}' '{"id":4,"op":"nope"}' '{"id":5,"op":"keys.press","keys":[999]}' | perl -e 'alarm 15; exec @ARGV' vendor/hands-mac/nus-hands | tee hands-smoke.txt
+          grep -q '"ev":"ready"' hands-smoke.txt && grep -q '"id":1' hands-smoke.txt && grep -q 'unknown op nope' hands-smoke.txt
+
       - uses: actions/cache@v4
         id: model-cache
         with:
@@ -89,7 +105,7 @@ jobs:
           tar -xjf "$RUNNER_TEMP/kokoro.tar.bz2" -C vendor/voice
 
       - name: Mac tests
-        run: node --test companion/test/mac-beta.test.js companion/test/screen-points.test.js companion/test/whisper-runnable.test.js companion/test/tour.test.js companion/test/listen.test.js companion/test/listen-resident.test.js
+        run: node --test companion/test/mac-hands.test.js companion/test/mac-beta.test.js companion/test/screen-points.test.js companion/test/whisper-runnable.test.js companion/test/tour.test.js companion/test/listen.test.js companion/test/listen-resident.test.js
 
       - name: Whole test suite (report only; some tests are Windows-shaped)
         continue-on-error: true

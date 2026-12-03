@@ -17,6 +17,9 @@ for (let i = 1; i <= 12; i++) VK['f' + i] = 0x6F + i;
 for (let c = 0; c < 26; c++) VK[String.fromCharCode(97 + c)] = 0x41 + c;
 for (let d = 0; d < 10; d++) VK[String(d)] = 0x30 + d;
 Object.assign(VK, { '=': 0xBB, '-': 0xBD, ',': 0xBC, '.': 0xBE, '/': 0xBF, '`': 0xC0, '[': 0xDB, '\\': 0xDC, ']': 0xDD, "'": 0xDE, plus: 0xBB, minus: 0xBD });
+// A Mac's own key names (the Hands helper there reads the Windows key number for Command). Only on
+// a Mac: on Windows "cmd" would be the Windows key, and Win+S opens search.
+const MAC_VK = { cmd: 0x5B, command: 0x5B, meta: 0x5B, option: 0x12, opt: 0x12 };
 
 const PAGE_TICKS = 8;            // wheel ticks per "page"
 const MAX_PAGES = 5;
@@ -24,15 +27,17 @@ const MAX_WAIT_S = 10;
 const MAX_TEXT = 1500;           // one type action; the sidecar sends it as one burst of input
 const NOT_A_FIELD = /^(?:tab ?item|tab|button|menu ?item|menu ?bar|menu|hyperlink|list ?item|tree ?item|header ?item|check ?box|radio ?button|split ?button|title ?bar|scroll ?bar|slider|image|separator)$/i;
 const HOME_FOLDERS = ['Documents', 'Desktop', 'Downloads'];
+// find_files' "kind", as extensions (the Windows search turns them into -Include patterns).
+const FILE_KINDS = { pdf: ['.pdf'], image: ['.png', '.jpg', '.jpeg', '.gif', '.webp'], document: ['.doc', '.docx', '.txt', '.md', '.rtf', '.odt'], video: ['.mp4', '.mov', '.mkv', '.webm'], audio: ['.mp3', '.wav', '.m4a'], archive: ['.zip', '.7z', '.rar'], spreadsheet: ['.xlsx', '.xls', '.csv'], slides: ['.pptx', '.ppt'] };
 
 function clip(s, n) { s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
 function centre(rect) { return { x: Math.round(rect.x + rect.w / 2), y: Math.round(rect.y + rect.h / 2) }; }
 
-// "ctrl+s" -> [0x11, 0x53]; unknown names -> null.
-function parseKeys(keys) {
+// "ctrl+s" -> [0x11, 0x53]; unknown names -> null. { mac: true } also knows cmd and option.
+function parseKeys(keys, opts = {}) {
   const parts = String(keys || '').toLowerCase().replace(/\s+/g, '').split('+').filter(Boolean);
   if (!parts.length || parts.length > 4) return null;
-  const vks = parts.map((p) => VK[p]);
+  const vks = parts.map((p) => (opts.mac && MAC_VK[p] != null ? MAC_VK[p] : VK[p]));
   if (vks.some((v) => v == null)) return null;
   if (vks.length === 1 && vks[0] === VK.win) return null;
   return vks;
@@ -78,12 +83,15 @@ function landed(r) {
 
 // The browsers Hands can hand an address to directly, by the name the user
 // or the app list uses. exe is what `start` resolves through App Paths.
+// macApp: the app's name on a Mac (`open -a`, and the front app's name there). Safari is last so
+// the Windows default-browser lookup keeps its indexes.
 const BROWSERS = [
-  { key: 'chrome', label: 'Chrome', exe: 'chrome.exe', process: 'chrome', match: /\bchrome\b/i },
-  { key: 'firefox', label: 'Firefox', exe: 'firefox.exe', process: 'firefox', match: /\bfirefox\b/i },
-  { key: 'edge', label: 'Edge', exe: 'msedge.exe', process: 'msedge', match: /\b(?:ms)?edge\b/i },
-  { key: 'brave', label: 'Brave', exe: 'brave.exe', process: 'brave', match: /\bbrave\b/i },
-  { key: 'opera', label: 'Opera', exe: 'opera.exe', process: 'opera', match: /\bopera\b/i },
+  { key: 'chrome', label: 'Chrome', exe: 'chrome.exe', process: 'chrome', macApp: 'Google Chrome', match: /\bchrome\b/i },
+  { key: 'firefox', label: 'Firefox', exe: 'firefox.exe', process: 'firefox', macApp: 'Firefox', match: /\bfirefox\b/i },
+  { key: 'edge', label: 'Edge', exe: 'msedge.exe', process: 'msedge', macApp: 'Microsoft Edge', match: /\b(?:ms)?edge\b/i },
+  { key: 'brave', label: 'Brave', exe: 'brave.exe', process: 'brave', macApp: 'Brave Browser', match: /\bbrave\b/i },
+  { key: 'opera', label: 'Opera', exe: 'opera.exe', process: 'opera', macApp: 'Opera', match: /\bopera\b/i },
+  { key: 'safari', label: 'Safari', exe: 'safari.exe', process: 'safari', macApp: 'Safari', match: /\bsafari\b/i },
 ];
 function browserFor(name) { const s = String(name || ''); return s ? BROWSERS.find((b) => b.match.test(s)) || null : null; }
 
@@ -97,7 +105,7 @@ function frontIs(fg, app) {
   const title = norm(fg.title);
   // A browser the task uses: by process; any browser when the default one is unknown.
   if (app.process && proc === norm(app.process)) return true;
-  if (app.anyBrowser && BROWSERS.some((b) => proc === b.process)) return true;
+  if (app.anyBrowser && BROWSERS.some((b) => proc === b.process || proc === norm(b.macApp))) return true;
   if (!want) return false;
   if (proc && (proc.includes(want) || want.includes(proc)) && proc.length >= 3) return true;
   const words = String(app.name).toLowerCase().split(/\s+/).filter((w) => w.length >= 3 && !['google', 'microsoft', 'the', 'app'].includes(w));
@@ -111,7 +119,9 @@ function frontIs(fg, app) {
 
 const APP_FRONT_MS = 8000;       // a cold start of Word, Excel or a browser
 
-function createActions({ probe, hands, shell, pointAt, settleThread, launchApp, launchBrowser, defaultBrowser, apps, searchFiles, openPath, refuseSite, log = () => {}, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), selfPid = -1 }) {
+// mac: the Mac beta (companion/src/hands/mac.js): cmd and option are key names, keys carry the pid
+// of the app they must land in, and an ask-first card can be decided by the name under the point.
+function createActions({ probe, hands, shell, pointAt, settleThread, launchApp, launchBrowser, defaultBrowser, apps, searchFiles, openPath, refuseSite, log = () => {}, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), selfPid = -1, mac = false }) {
   const say = log;
   // Keys only ever go to the app the task opened (ctx.target). Live 2026-10-12:
   // a browser stayed behind a full-screen window, the next look landed on the
@@ -160,7 +170,8 @@ function createActions({ probe, hands, shell, pointAt, settleThread, launchApp, 
   // Keys carry the window Hands last read and our own pid: the sidecar puts
   // that window back in front if the Companion has taken it, and never types
   // into the Companion itself.
-  const keyTarget = (ctx) => ({ hwnd: ctx && ctx.fg && ctx.fg.hwnd ? ctx.fg.hwnd : undefined, selfPid: selfPid > 0 ? selfPid : undefined });
+  // On a Mac the app is named by its pid: the helper refuses keys when another app is in front.
+  const keyTarget = (ctx) => Object.assign({ hwnd: ctx && ctx.fg && ctx.fg.hwnd ? ctx.fg.hwnd : undefined, selfPid: selfPid > 0 ? selfPid : undefined }, mac && ctx && ctx.fg && ctx.fg.pid ? { pid: ctx.fg.pid } : {});
 
   // What Windows says sits at a point. One read serves the card and the click
   // that follows it at once (HandsAgent.lookUnder, then click), so a click by
@@ -249,7 +260,7 @@ function createActions({ probe, hands, shell, pointAt, settleThread, launchApp, 
     },
 
     async press(args, ctx) {
-      const vks = parseKeys(args.keys);
+      const vks = parseKeys(args.keys, { mac });
       if (!vks) return { ok: false, report: 'unknown key "' + clip(args.keys, 30) + '"' };
       const wrong = wrongWindow(ctx);
       if (wrong) return { ok: false, refused: 'window', report: wrong };
@@ -367,6 +378,19 @@ function createActions({ probe, hands, shell, pointAt, settleThread, launchApp, 
     async look() { return { ok: true, report: 'took a fresh look', lookAfter: 0, settle: 0 }; },
   };
 
+  // A Mac has no control list yet, so a click by x and y has no name when the agent decides on its
+  // ask-first card. This reads the name under the point (or of the field with focus, for keys and
+  // typing) so "Send" and "Buy" still get the card. Not on Windows, where nothing changes.
+  async function nameAt(action, ctx) {
+    if (!mac || !action) return '';
+    const a = action.args || {};
+    try {
+      if (action.name === 'click' && !findElement(a, ctx && ctx.elements)) { const t = await resolvePoint(a, ctx || {}); return t && t.name ? String(t.name) : ''; }
+      if (action.name === 'type' || action.name === 'press') { const f = await focusedField(); return f && f.name ? String(f.name) : ''; }
+    } catch (_) { /* a name is a courtesy; the card falls back to the model's own label */ }
+    return '';
+  }
+
   async function run(name, args, ctx) {
     const fn = actions[name];
     if (!fn) return { ok: false, report: 'no such action "' + clip(name, 30) + '"' };
@@ -387,7 +411,7 @@ function createActions({ probe, hands, shell, pointAt, settleThread, launchApp, 
     return el ? { name: String(el.name || ''), type: String(el.type || ''), rect: el.rect || null, fallback: Boolean(el.fallback) } : null;
   }
 
-  return { run, names: Object.keys(actions), findElement, parseKeys, under };
+  return { run, names: Object.keys(actions), findElement, parseKeys: (keys) => parseKeys(keys, { mac }), under, nameAt: mac ? nameAt : undefined };
 }
 
 // Windows search over the home folders, by name, newest first. PowerShell is
@@ -406,7 +430,8 @@ function createFileSearch({ homedir, execFile, env = process.env }) {
     const q = cleanFileQuery(query);
     if (!q) return [];
     const roots = HOME_FOLDERS.map((f) => path.join(homedir, f));
-    const ext = { pdf: '*.pdf', image: '*.png,*.jpg,*.jpeg,*.gif,*.webp', document: '*.doc,*.docx,*.txt,*.md,*.rtf,*.odt', video: '*.mp4,*.mov,*.mkv,*.webm', audio: '*.mp3,*.wav,*.m4a', archive: '*.zip,*.7z,*.rar', spreadsheet: '*.xlsx,*.xls,*.csv', slides: '*.pptx,*.ppt' }[String(kind || '').toLowerCase()] || '*';
+    const kinds = FILE_KINDS[String(kind || '').toLowerCase()];
+    const ext = kinds ? kinds.map((e) => '*' + e).join(',') : '*';
     const cap = Math.max(1, Math.min(50, Number(max) || 8));
     const childEnv = Object.assign({}, env, { NUS_FS_QUERY: q, NUS_FS_ROOTS: roots.join(';'), NUS_FS_INC: ext, NUS_FS_MAX: String(cap) });
     // Only paths inside one of the roots are ever reported, whatever PowerShell printed.
@@ -474,4 +499,4 @@ function createDefaultBrowser({ execFile }) {
   };
 }
 
-module.exports = { createActions, createFileSearch, cleanFileQuery, FILE_SEARCH_SCRIPT, createBrowserLaunch, createDefaultBrowser, browserFor, frontIs, parseKeys, findElement, fractionToPhys, HOME_FOLDERS, VK, MAX_TEXT, BROWSERS, APP_FRONT_MS };
+module.exports = { createActions, createFileSearch, cleanFileQuery, FILE_SEARCH_SCRIPT, createBrowserLaunch, createDefaultBrowser, browserFor, frontIs, parseKeys, findElement, fractionToPhys, HOME_FOLDERS, FILE_KINDS, VK, MAC_VK, MAX_TEXT, BROWSERS, APP_FRONT_MS };

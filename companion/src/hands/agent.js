@@ -17,6 +17,11 @@
 //   retract()                  -> bring the thread home
 //   memoryBlock()              -> what Nūs knows about the person, for the prompt
 //   ledger, log, now, sleep
+//   system                     -> the instructions, when not the Windows ones (the Mac's, prompt.js systemFor)
+//
+// On a Mac (companion/src/hands/mac.js) read() reports controls: false: there is no control list
+// yet, so a window with none is still a real app, and "has the screen changed" is told by the
+// screenshot's fingerprint instead of the controls.
 const { SYSTEM, userTurn } = require('./prompt');
 const { AgentStream } = require('./reply');
 const { settleSignature } = require('../guide/settle');
@@ -72,11 +77,14 @@ function sharesWord(a, b) { const seen = wordsOf(b); return wordsOf(a).some((w) 
 // the front window twice live 2026-10-11. It is never the app the task is
 // about: the reader skips it and looks again.
 const SWITCHER_TITLES = /^(?:task switching|task view|snap assist|search|start|windows input experience)$/i;
+// macOS's own surfaces (the Dock, Spotlight, the app switcher, Control Center), never the task's app.
+const MAC_SYSTEM_APPS = /^(?:dock|spotlight|systemuiserver|control ?center|notification ?center|window ?server|loginwindow|screencaptureui)$/i;
 function isSwitcher(fg) {
   if (!fg) return false;
   const title = String(fg.title || '').trim();
   const proc = String(fg.process || '').toLowerCase();
   if (SWITCHER_TITLES.test(title) && (!proc || /^(?:explorer|searchhost|startmenuexperiencehost|shellexperiencehost|textinputhost)$/.test(proc))) return true;
+  if (fg.bundleId !== undefined && MAC_SYSTEM_APPS.test(proc)) return true;
   return false;
 }
 
@@ -190,7 +198,7 @@ class HandsAgent {
       // start of voice tasks) or the bare desktop neither becomes the task's
       // app nor stops it.
       const app = appOf(screen.fg);
-      const real = app && !isSwitcher(screen.fg) && !/^program manager$/i.test(String(screen.fg.title || '').trim()) && (screen.elements || []).length > 0;
+      const real = app && !isSwitcher(screen.fg) && !/^program manager$/i.test(String(screen.fg.title || '').trim()) && ((screen.elements || []).length > 0 || screen.controls === false);
       if (real) {
         if (!T.apps.size || T.openGrace > 0) T.apps.add(app);
         else if (!T.apps.has(app)) {
@@ -200,7 +208,9 @@ class HandsAgent {
         }
       }
       if (T.openGrace > 0) T.openGrace--;
-      const sig = (screen.fg ? (screen.fg.title || '') + '|' : '') + settleSignature(screen.elements);
+      let shot = null;
+      if (screen.controls === false && this.d.fingerprint && screen.cap) { try { shot = this.d.fingerprint(screen.cap); } catch (_) { shot = null; } }
+      const sig = (screen.fg ? (screen.fg.title || '') + '|' : '') + (shot != null ? 'shot:' + shot : settleSignature(screen.elements));
       T.sameScreen = sig === T.lastSig ? T.sameScreen + 1 : 0;
       T.lastSig = sig;
       let note = T.note; T.note = '';
@@ -215,7 +225,7 @@ class HandsAgent {
       let raw;
       const ac = typeof AbortController === 'function' ? new AbortController() : null;
       this.abort = ac;
-      try { raw = await withTimeout(llm.complete({ system: SYSTEM, turns: [{ role: 'user', text: prompt }], imageDataUrl: screen.cap ? screen.cap.dataUrl : undefined, json: false, maxTokens: 700, onDelta, signal: ac ? ac.signal : undefined }), MODEL_TIMEOUT_MS, 'model'); }
+      try { raw = await withTimeout(llm.complete({ system: this.d.system || SYSTEM, turns: [{ role: 'user', text: prompt }], imageDataUrl: screen.cap ? screen.cap.dataUrl : undefined, json: false, maxTokens: 700, onDelta, signal: ac ? ac.signal : undefined }), MODEL_TIMEOUT_MS, 'model'); }
       catch (e) { if (gen !== this.gen) return; this.d.log('model failed: ' + clip(e.message, 400)); this.finish('error', plainAskError(llm && llm.provider, e)); return; }
       finally { if (this.abort === ac) this.abort = null; }
       if (gen !== this.gen) return;
@@ -252,7 +262,13 @@ class HandsAgent {
         // it is read first, so the card is judged on the control itself and not
         // only on what the model called it (security review 2026-11-24).
         if (action.name === 'click') { await this.lookUnder(action, ctx); if (gen !== this.gen) return; }
-        const card = this.cardFor(action, ctx);
+        let card = this.cardFor(action, ctx);
+        // No control list (a Mac): the name under the point decides, as a listed control's would.
+        if (!card && typeof this.d.actions.nameAt === 'function') {
+          const named = await this.d.actions.nameAt(action, ctx);
+          if (gen !== this.gen) return;
+          if (named) card = this.d.consent.preview(action, { targetName: named, fieldName: named, toName: '', fileName: '', windowTitle: ctx.fg ? ctx.fg.title : '', nearby: '' });
+        }
         if (card) {
           const answered = await this.askFirst(card, action, gen);
           if (gen !== this.gen) return;

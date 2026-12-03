@@ -11,8 +11,9 @@
 const RISKY_LABEL = /\b(buy|purchase|pay|checkout|check out|place order|order now|confirm order|send|submit|delete|remove|discard|erase|trash|transfer|subscribe|sign out|log out|logout|book|publish|post|share|merge|deploy|uninstall|reset|format|empty|clear all|apply|save changes|turn in|hand in)\b/i;
 const SAFE_LABEL = /\b(apply (filters?|changes?|settings?)|sort|filter|search|cancel|close|back|next|previous|open|view|show|details?|more|less|expand|collapse|refresh|reload|home|help)\b/i;
 const MONEY = /\b(buy|purchase|pay|checkout|check out|order|transfer|subscribe|donate|tip|card|price|\$)\b/i;
-// Keys that end or send something on their own.
-const RISKY_KEYS = /^(?:ctrl\+enter|ctrl\+return|alt\+f4|ctrl\+shift\+enter|ctrl\+q|shift\+ctrl\+q|delete|ctrl\+d)$/i;
+// Keys that end or send something on their own. The cmd ones are a Mac's (send, quit, log out,
+// force quit, move to the bin); on Windows "cmd" is not a key name at all.
+const RISKY_KEYS = /^(?:ctrl\+enter|ctrl\+return|alt\+f4|ctrl\+shift\+enter|ctrl\+q|shift\+ctrl\+q|delete|ctrl\+d|cmd\+(?:enter|return|q|d|delete|backspace)|cmd\+shift\+(?:enter|q)|shift\+cmd\+(?:enter|q)|cmd\+(?:option|alt)\+(?:esc|escape)|(?:option|alt)\+cmd\+(?:esc|escape))$/i;
 const MESSAGE_FIELD = /\b(message|chat|reply|comment|compose|email|mail|to:|subject|post|tweet|status|dm|discord|slack|teams|whatsapp|messenger)\b/i;
 const YES = /^\s*(?:(?:yes|yeah|yep|yup|sure|ok|okay|go ahead|do it|confirm|please do|go for it|send it|submit it|that's right|correct)[\s.!]*)+$/i;
 const NO = /^\s*(?:(?:no|nope|nah|not now|stop|cancel|don't|do not|never mind|nevermind|wait|hold on)[\s.!]*)+$/i;
@@ -36,7 +37,7 @@ function riskyLabel(text, asked) {
   if (harmless && !/\b(send|submit|buy|pay|delete|post|publish)\b/i.test(t)) return false;
   return RISKY_LABEL.test(t);
 }
-function riskyKeys(keys) { return RISKY_KEYS.test(String(keys || '').replace(/\s+/g, '').toLowerCase()); }
+function riskyKeys(keys) { return RISKY_KEYS.test(String(keys || '').replace(/\s+/g, '').toLowerCase().replace(/\b(?:command|meta)\b/g, 'cmd').replace(/\bopt\b/g, 'option')); }
 function moneyWords(text) { return MONEY.test(String(text || '')); }
 // Typing that will be sent on Enter, into something that reads like a message box.
 function riskyTyping({ submit, fieldName, windowTitle, nearby }) {

@@ -2,8 +2,8 @@
 // a Mac). Most of the text is written once, for Windows; on a Mac this rewrites the Windows-only
 // phrases into what the Mac build actually does, in three places from this one list:
 //   - the dashboard and the Knot's overlay (as text appears: a <script> in each page), which also
-//     hides the Settings rows a Mac cannot use (Start with Windows, Hands, the task list, the
-//     focus guard);
+//     hides the Settings rows a Mac cannot use (Start with Windows, the task list, the focus
+//     guard), and shows the Mac's note under Hands (it needs Accessibility there);
 //   - the main process (require), for the bubbles, hints, tour cards and spoken lines it sends
 //     (companion/index.js send), and the app guide the model reads.
 // On Windows it does nothing at all.
@@ -37,9 +37,11 @@
     [/\bthe tray\b/g, 'the Nūs icon in the menu bar'],
     [/\bThe tray\b/g, 'The Nūs icon in the menu bar'],
     [/\btray icon\b/g, 'menu bar icon'],
+    // Hands on a Mac (2026-11-17): its plain text editor is TextEdit.
+    [/\bNotepad\b/g, 'TextEdit'],
   ];
   // Cheap first look: text with none of these has nothing to swap.
-  const MAYBE = /Windows|Ctrl|PC\b|tray/;
+  const MAYBE = /Windows|Ctrl|PC\b|tray|Notepad/;
   function macText(t) {
     const s = String(t);
     if (!MAYBE.test(s)) return s;
@@ -86,7 +88,8 @@
   function start() {
     document.documentElement.classList.add('mac');
     fixTree(document.body);
-    for (const id of ['start-with-windows', 'hands', 'tasks', 'focus-guard']) hideRow(id);
+    for (const id of ['start-with-windows', 'tasks', 'focus-guard']) hideRow(id);
+    const handsNote = document.getElementById('hands-mac-note'); if (handsNote) { handsNote.hidden = false; handsNote.style.display = ''; }
     const ptt = document.getElementById('ptt-input'); if (ptt) ptt.placeholder = 'Control+Option+Space';
     new MutationObserver((list) => {
       for (const m of list) {

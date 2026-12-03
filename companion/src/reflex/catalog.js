@@ -56,7 +56,7 @@ function buildCatalog(startApps) {
     if (seen.has(lower)) continue;
     seen.add(lower);
     const alias = ALIASES.find(([re]) => re.test(a.name));
-    apps.push({ key: keyFor(a.name, used), name: a.name, appId: a.appId, describe: alias ? a.name + ' (' + alias[1] + ')' : a.name });
+    apps.push({ key: keyFor(a.name, used), name: a.name, appId: a.appId, describe: alias ? a.name + ' (' + alias[1] + ')' : (a.describe || a.name) });
     if (apps.length >= MAX_APPS) break;
   }
   return apps;

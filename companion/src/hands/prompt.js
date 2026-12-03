@@ -47,6 +47,16 @@ const SYSTEM = [
   '"search youtube for study music and play one" (later step, results on screen): "Picking a focus mix. [DO:click {"id": 41}]" then, once it plays, the done line names it by the title on screen: "Done, <that title> is playing in Chrome. [DONE]"',
 ].join('\n');
 
+// The Mac beta (slice 1 and 2): no controls list yet, Command for shortcuts, TextEdit for notes.
+// Added after the Windows instructions, which stay as they are.
+const MAC_HANDS = [
+  'On this Mac:',
+  '- There is no controls list yet. Click by x and y from the screenshot, and give every click a "label" with the words on the thing you click: [DO:click {"x": 0.81, "y": 0.12, "label": "Send"}]. Type into a box by clicking it first, then [DO:type] with no id.',
+  '- Shortcuts use cmd, not ctrl: cmd+n for a new document or window, cmd+t for a new tab, cmd+l for the address bar, cmd+a, cmd+c, cmd+v, cmd+z, cmd+f, cmd+s. ctrl is the Control key and is almost never what you want.',
+  '- The plain text editor is TextEdit (there is no Notepad). If TextEdit opens on its file window, press cmd+n for a new document. Notes, Safari, Google Chrome and Finder are apps too.',
+].join('\n');
+function systemFor(platform = process.platform) { return platform === 'darwin' ? SYSTEM + '\n\n' + MAC_HANDS : SYSTEM; }
+
 function clip(s, n) { s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
 
 // turns so far: [{ reply, results:[{ action, report }] }]. elements: the controls with box fractions.
@@ -71,4 +81,4 @@ function userTurn({ goal, request, window, elements, history, note, memory, scro
   return lines.join('\n');
 }
 
-module.exports = { SYSTEM, userTurn };
+module.exports = { SYSTEM, MAC_HANDS, systemFor, userTurn };

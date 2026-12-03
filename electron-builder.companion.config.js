@@ -47,6 +47,8 @@ module.exports = {
     '!**/*.test.js', '!**/*.bak-*', '!companion/test/**', '!docs/**', '!scripts/**', '!supabase/**',
     // Developer-only checks and the unused 3D Knot stay out of the asar.
     '!companion/verify-focus-guard.cjs', '!companion/renderer/knot3d.js', '!companion/installer/**',
+    // The Mac's Hands helper ships compiled (Resources/hands), never as source.
+    '!companion/src/mac/**',
     '!renderer/**', '!src/config.js', '!electron-builder*.config.js',
     // publik: the module finds publik-app-token.txt in its folder or a parent (the asar root).
     ...(PUBLIK ? ['publik-app-token.txt'] : ['!companion/src/publik/**']),
@@ -69,6 +71,9 @@ module.exports = {
     category: 'public.app-category.productivity',
     artifactName: 'Nus-Companion-mac-${arch}.${ext}',
     darkModeSupport: true,
+    // The second Mac build of 0.1.41 (2026-12-02: quick commands and Hands). The version stays the
+    // Windows one it is built from; this number tells the two Mac builds apart in Get Info.
+    bundleVersion: '0.1.41.2',
     hardenedRuntime: false,
     gatekeeperAssess: false,
     identity: null,
@@ -78,6 +83,10 @@ module.exports = {
     extraResources: [
       { from: 'vendor/whisper-mac', to: 'whisper', filter: ['whisper-cli', 'whisper-server', 'LICENSE'] },
       { from: 'vendor/whisper-models', to: 'whisper-models', filter: ['ggml-base.en-q5_1.bin'] },
+      // Hands on a Mac: the Swift helper that clicks and types (companion/src/mac/nus-hands), built and
+      // ad-hoc signed by the workflow into vendor/hands-mac. A build whose compile failed has an empty
+      // folder there, and Hands then says it is not in this build.
+      { from: 'vendor/hands-mac', to: 'hands', filter: ['nus-hands'] },
       // Fable, the Knot's own voice, as on Windows (Kokoro v1.0 through sherpa-onnx; the English files
       // only). Proved on Apple Silicon in run 43778103154. a tester, 2026-11-15: the Mac spoke in the
       // system voice and he expected the Knot's own.

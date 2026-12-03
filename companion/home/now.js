@@ -139,8 +139,11 @@
       }
       const v = panel.panelView([...tasks.values()], { now: now(), expanded: true });
       if (!v.cards.length) {
-        // A Mac has no Hands (Windows only): no offer to turn it on, no Notepad example.
-        const line = typeof window !== 'undefined' && window.NusMacWords && window.NusMacWords.mac
+        // A Mac: Hands behind its switch and Accessibility, with a TextEdit example once it is on.
+        const mac = typeof window !== 'undefined' && window.NusMacWords && window.NusMacWords.mac;
+        const line = mac && state.settings && state.settings.hands === true
+          ? 'Press ' + panel.keyLabel(state.accel) + ' and ask for something, like "open TextEdit and write my to-do list".'
+          : mac
           ? 'Hold ' + panel.keyLabel(state.accel) + ', ask something, and let go.'
           : state.settings && state.settings.hands === true
           ? 'Hold ' + panel.keyLabel(state.accel) + ' and ask for something, like "open Notepad and write my to-do list".'
