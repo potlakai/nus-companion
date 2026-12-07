@@ -1,0 +1,428 @@
+{
+  "label": "onestep-after",
+  "root": "companion",
+  "at": "2026-12-02T02:05:48.510Z",
+  "runs": {
+    "handsOff": {
+      "total": 0,
+      "ok": 0,
+      "by": {},
+      "misses": [],
+      "rows": []
+    },
+    "handsOn": {
+      "total": 40,
+      "ok": 36,
+      "by": {
+        "quick": {
+          "n": 32,
+          "ok": 28
+        },
+        "hands": {
+          "n": 8,
+          "ok": 8
+        }
+      },
+      "misses": [
+        {
+          "text": "can you close finder and open youtube",
+          "want": "quick",
+          "got": "hands",
+          "route": "hands",
+          "why": "",
+          "ok": false,
+          "real": "yes"
+        },
+        {
+          "text": "close chrome",
+          "want": "quick",
+          "got": "hands",
+          "route": "hands",
+          "why": "",
+          "ok": false,
+          "real": ""
+        },
+        {
+          "text": "close notepad",
+          "want": "quick",
+          "got": "hands",
+          "route": "hands",
+          "why": "",
+          "ok": false,
+          "real": ""
+        },
+        {
+          "text": "mute",
+          "want": "quick",
+          "got": "assignment",
+          "route": "assignment",
+          "why": "voice_off",
+          "ok": false,
+          "real": ""
+        }
+      ],
+      "rows": [
+        {
+          "text": "can u open oogle crome",
+          "want": "quick",
+          "got": "quick",
+          "route": "reflex",
+          "why": "open_app",
+          "ok": true,
+          "real": "yes"
+        },
+        {
+          "text": "open the chat gpt tab",
+          "want": "quick",
+          "got": "quick",
+          "route": "reflex",
+          "why": "open_site",
+          "ok": true,
+          "real": "yes"
+        },
+        {
+          "text": "open file explorer",
+          "want": "quick",
+          "got": "quick",
+          "route": "reflex",
+          "why": "open_app",
+          "ok": true,
+          "real": "yes"
+        },
+        {
+          "text": "open task manager see whats taking up the most ram",
+          "want": "hands",
+          "got": "hands",
+          "route": "hands",
+          "why": "",
+          "ok": true,
+          "real": "yes, two steps"
+        },
+        {
+          "text": "open brave and search for cheap flights to denver",
+          "want": "quick",
+          "got": "quick",
+          "route": "reflex",
+          "why": "open_app+web_search",
+          "ok": true,
+          "real": "yes"
+        },
+        {
+          "text": "can you close finder and open youtube",
+          "want": "quick",
+          "got": "hands",
+          "route": "hands",
+          "why": "",
+          "ok": false,
+          "real": "yes"
+        },
+        {
+          "text": "lock the pc",
+          "want": "quick",
+          "got": "quick",
+          "route": "reflex",
+          "why": "lock",
+          "ok": true,
+          "real": "yes"
+        },
+        {
+          "text": "open spotify",
+          "want": "quick",
+          "got": "quick",
+          "route": "reflex",
+          "why": "open_app",
+          "ok": true,
+          "real": ""
+        },
+        {
+          "text": "open notepad",
+          "want": "quick",
+          "got": "quick",
+          "route": "reflex",
+          "why": "open_app",
+          "ok": true,
+          "real": ""
+        },
+        {
+          "text": "Open Word.",
+          "want": "quick",
+          "got": "quick",
+          "route": "reflex",
+          "why": "open_app",
+          "ok": true,
+          "real": ""
+        },
+        {
+          "text": "can you open google chrome for me",
+          "want": "quick",
+          "got": "quick",
+          "route": "reflex",
+          "why": "open_app",
+          "ok": true,
+          "real": ""
+        },
+        {
+          "text": "please open the settings app",
+          "want": "quick",
+          "got": "quick",
+          "route": "reflex",
+          "why": "open_app",
+          "ok": true,
+          "real": ""
+        },
+        {
+          "text": "open calculator",
+          "want": "quick",
+          "got": "quick",
+          "route": "reflex",
+          "why": "open_app",
+          "ok": true,
+          "real": ""
+        },
+        {
+          "text": "launch discord",
+          "want": "quick",
+          "got": "quick",
+          "route": "reflex",
+          "why": "open_app",
+          "ok": true,
+          "real": ""
+        },
+        {
+          "text": "start spotify",
+          "want": "quick",
+          "got": "quick",
+          "route": "reflex",
+          "why": "open_app",
+          "ok": true,
+          "real": ""
+        },
+        {
+          "text": "close chrome",
+          "want": "quick",
+          "got": "hands",
+          "route": "hands",
+          "why": "",
+          "ok": false,
+          "real": ""
+        },
+        {
+          "text": "close notepad",
+          "want": "quick",
+          "got": "hands",
+          "route": "hands",
+          "why": "",
+          "ok": false,
+          "real": ""
+        },
+        {
+          "text": "switch to word",
+          "want": "quick",
+          "got": "quick",
+          "route": "reflex",
+          "why": "open_app",
+          "ok": true,
+          "real": ""
+        },
+        {
+          "text": "switch to chrome",
+          "want": "quick",
+          "got": "quick",
+          "route": "reflex",
+          "why": "open_app",
+          "ok": true,
+          "real": ""
+        },
+        {
+          "text": "go to youtube",
+          "want": "quick",
+          "got": "quick",
+          "route": "reflex",
+          "why": "open_site",
+          "ok": true,
+          "real": ""
+        },
+        {
+          "text": "go to youtube.com",
+          "want": "quick",
+          "got": "quick",
+          "route": "reflex",
+          "why": "open_site",
+          "ok": true,
+          "real": ""
+        },
+        {
+          "text": "open gmail",
+          "want": "quick",
+          "got": "quick",
+          "route": "reflex",
+          "why": "open_site",
+          "ok": true,
+          "real": ""
+        },
+        {
+          "text": "search for the weather in toronto",
+          "want": "quick",
+          "got": "quick",
+          "route": "reflex",
+          "why": "web_search",
+          "ok": true,
+          "real": ""
+        },
+        {
+          "text": "google how to tie a tie",
+          "want": "quick",
+          "got": "quick",
+          "route": "reflex",
+          "why": "web_search",
+          "ok": true,
+          "real": ""
+        },
+        {
+          "text": "play music on spotify",
+          "want": "quick",
+          "got": "quick",
+          "route": "reflex",
+          "why": "play_pause",
+          "ok": true,
+          "real": ""
+        },
+        {
+          "text": "pause the music",
+          "want": "quick",
+          "got": "quick",
+          "route": "reflex",
+          "why": "play_pause",
+          "ok": true,
+          "real": ""
+        },
+        {
+          "text": "next song",
+          "want": "quick",
+          "got": "quick",
+          "route": "reflex",
+          "why": "next",
+          "ok": true,
+          "real": ""
+        },
+        {
+          "text": "turn the volume up",
+          "want": "quick",
+          "got": "quick",
+          "route": "reflex",
+          "why": "volume_up",
+          "ok": true,
+          "real": ""
+        },
+        {
+          "text": "mute",
+          "want": "quick",
+          "got": "assignment",
+          "route": "assignment",
+          "why": "voice_off",
+          "ok": false,
+          "real": ""
+        },
+        {
+          "text": "lock my computer",
+          "want": "quick",
+          "got": "quick",
+          "route": "reflex",
+          "why": "lock",
+          "ok": true,
+          "real": ""
+        },
+        {
+          "text": "open the downloads folder",
+          "want": "quick",
+          "got": "quick",
+          "route": "reflex",
+          "why": "open_folder",
+          "ok": true,
+          "real": ""
+        },
+        {
+          "text": "minimize this window",
+          "want": "quick",
+          "got": "quick",
+          "route": "reflex",
+          "why": "minimize",
+          "ok": true,
+          "real": ""
+        },
+        {
+          "text": "take a screenshot",
+          "want": "quick",
+          "got": "quick",
+          "route": "reflex",
+          "why": "screenshot",
+          "ok": true,
+          "real": ""
+        },
+        {
+          "text": "open spotify and play my liked songs",
+          "want": "hands",
+          "got": "hands",
+          "route": "hands",
+          "why": "",
+          "ok": true,
+          "real": ""
+        },
+        {
+          "text": "click the blue sign in button",
+          "want": "hands",
+          "got": "hands",
+          "route": "hands",
+          "why": "",
+          "ok": true,
+          "real": ""
+        },
+        {
+          "text": "fill in this form with my name and email",
+          "want": "hands",
+          "got": "hands",
+          "route": "hands",
+          "why": "",
+          "ok": true,
+          "real": ""
+        },
+        {
+          "text": "reply to the last message in discord saying on my way",
+          "want": "hands",
+          "got": "hands",
+          "route": "hands",
+          "why": "",
+          "ok": true,
+          "real": ""
+        },
+        {
+          "text": "scroll down and click the second link",
+          "want": "hands",
+          "got": "hands",
+          "route": "hands",
+          "why": "",
+          "ok": true,
+          "real": ""
+        },
+        {
+          "text": "find the cheapest flight on this page and open it",
+          "want": "hands",
+          "got": "hands",
+          "route": "hands",
+          "why": "",
+          "ok": true,
+          "real": ""
+        },
+        {
+          "text": "email my professor that I will be late to class",
+          "want": "hands",
+          "got": "hands",
+          "route": "hands",
+          "why": "",
+          "ok": true,
+          "real": ""
+        }
+      ]
+    }
+  }
+}

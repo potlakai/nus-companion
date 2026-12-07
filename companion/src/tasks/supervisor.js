@@ -398,6 +398,14 @@ function createSupervisor({ journal, executors, now, setTimer, clearTimer, log, 
     } finally { clearing = false; }
   }
 
+  // A new ask came while a card was up (index.js cardTakes): what waits behind it waits for the
+  // person's Start, as after a restart, so it neither starts by itself nor takes the new ask's turn.
+  function holdQueued() {
+    const waiting = journal.list({ state: 'queued' }).filter((t) => !t.held);
+    for (const t of waiting) { patch(t.id, { held: true }); record(t.id, 'held', {}); }
+    return waiting.length;
+  }
+
   // The person said go on a held task: it takes its place in the queue again.
   function release(id) {
     const t = journal.get(id);
@@ -442,7 +450,7 @@ function createSupervisor({ journal, executors, now, setTimer, clearTimer, log, 
   function list(opts) { return journal.list(opts); }
   function dispose() { for (const t of retryTimers.values()) untimer(t); retryTimers.clear(); }
 
-  return { submit, cancel, answer, apply, discard, boot, compact, clear, release, resume, setProject, on, events, running, get, list, addExecutor, dispose, eventsFile, TRANSIENT, BACKOFF_MS };
+  return { submit, cancel, answer, apply, discard, boot, compact, clear, release, holdQueued, resume, setProject, on, events, running, get, list, addExecutor, dispose, eventsFile, TRANSIENT, BACKOFF_MS };
 }
 
 module.exports = { createSupervisor, TRANSIENT, BACKOFF_MS, CLEAR_WAIT_MS };

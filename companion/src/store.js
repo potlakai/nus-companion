@@ -290,10 +290,19 @@ function load() {
   pickKeyedProvider(data);
 
   const retired = retireDeadModels(data);
+  const undone = undoHandsNew(data);
 
   // re-encrypt at rest under the new path, or persist a model retirement
-  if (legacyPlaintext || migrated || retired) save();
+  if (legacyPlaintext || migrated || retired || undone) save();
   return data;
+}
+// Test builds before this release put Hands on by themselves in a new profile and wrote 'new' as the
+// reason. Nobody said yes there: off again, and the one offer may ask.
+function undoHandsNew(d) {
+  if (!d || d.handsFrom !== 'new') return false;
+  d.hands = false;
+  delete d.handsFrom;
+  return true;
 }
 // Auto-switch provider if the current one has no key, but another one does.
 // Also run on every save, so a key pasted in Home answers without a restart.

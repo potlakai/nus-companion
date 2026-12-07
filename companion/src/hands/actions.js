@@ -111,7 +111,9 @@ function frontIs(fg, app) {
 
 const APP_FRONT_MS = 8000;       // a cold start of Word, Excel or a browser
 
-function createActions({ probe, hands, shell, pointAt, settleThread, launchApp, launchBrowser, defaultBrowser, apps, searchFiles, openPath, refuseSite, log = () => {}, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), selfPid = -1 }) {
+// forceBrowser: a BROWSERS entry every address goes to when none is named (the
+// Hands harness only, so a run never touches the person's own browser; ported 2026-12-01).
+function createActions({ probe, hands, shell, pointAt, settleThread, launchApp, launchBrowser, defaultBrowser, apps, searchFiles, openPath, refuseSite, forceBrowser = null, log = () => {}, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), selfPid = -1 }) {
   const say = log;
   // Keys only ever go to the app the task opened (ctx.target). Live 2026-10-12:
   // a browser stayed behind a full-screen window, the next look landed on the
@@ -318,7 +320,7 @@ function createActions({ probe, hands, shell, pointAt, settleThread, launchApp, 
       // A browser the user named, or one Hands opened in this task, gets the
       // address; otherwise the default browser (live 2026-10-11: "open Chrome
       // and search YouTube" opened Chrome and then YouTube in Firefox).
-      const browser = browserFor(args.in || args.browser) || ctx.browser || null;
+      const browser = browserFor(args.in || args.browser) || ctx.browser || forceBrowser || null;
       let named = null, where = 'the default browser';
       if (browser && typeof launchBrowser === 'function') {
         try { await launchBrowser(browser, url); named = browser; where = browser.label; }
@@ -368,8 +370,10 @@ function createActions({ probe, hands, shell, pointAt, settleThread, launchApp, 
   };
 
   async function run(name, args, ctx) {
-    const fn = actions[name];
-    if (!fn) return { ok: false, report: 'no such action "' + clip(name, 30) + '"' };
+    const fn = Object.prototype.hasOwnProperty.call(actions, name) ? actions[name] : null;
+    // The model made one up (a test run: [DO:triple], and it never recovered). The
+    // report names the real ones, short enough to reach the model whole (prompt.js clips at 160).
+    if (!fn) return { ok: false, unknown: true, report: 'no such action "' + clip(name, 20) + '", nothing done. Only: ' + Object.keys(actions).join(', ') };
     try { return await fn(args || {}, ctx || {}); }
     catch (e) { say('[hands] ' + name + ' failed: ' + e.message); return { ok: false, report: name + ' failed: ' + clip(e.message, 100) }; }
   }
@@ -425,7 +429,14 @@ function createFileSearch({ homedir, execFile, env = process.env }) {
 // cmd: live 2026-10-12 a Gmail compose address lost everything after its
 // first "&" ("'fs' is not recognized as a command"), so To and Subject never
 // arrived. Rejects if the browser is not installed.
-function createBrowserLaunch({ execFile, spawn }) {
+// profileDir (the Hands harness only): the browser starts on that throwaway
+// profile, never signed in to anything, instead of the person's own.
+function profileArgs(browser, dir) {
+  if (!dir) return [];
+  if (browser.key === 'firefox') return ['-profile', dir, '-no-remote'];
+  return ['--user-data-dir=' + dir, '--no-first-run', '--no-default-browser-check'];
+}
+function createBrowserLaunch({ execFile, spawn, profileDir = '' }) {
   const paths = new Map();
   function appPath(exe) {
     if (paths.has(exe)) return Promise.resolve(paths.get(exe));
@@ -445,7 +456,7 @@ function createBrowserLaunch({ execFile, spawn }) {
     if (!exe) throw new Error(browser.label + ' is not installed');
     return new Promise((resolve, reject) => {
       let child;
-      try { child = (spawn || require('child_process').spawn)(exe, [url], { detached: true, stdio: 'ignore', windowsHide: true }); }
+      try { child = (spawn || require('child_process').spawn)(exe, profileArgs(browser, profileDir).concat([url]), { detached: true, stdio: 'ignore', windowsHide: true }); }
       catch (e) { reject(new Error(String(e.message || e).slice(0, 120))); return; }
       child.on('error', (e) => reject(new Error(String(e.message || e).slice(0, 120))));
       // A browser that is already running hands the address to that instance and exits at once; a fresh one keeps running.

@@ -44,7 +44,7 @@ test('words go into the pill, cards drop below it, and the pill is masked out of
   assert.match(r, /if \(islandOn\) \{ islandLine\(p\.text, Number\(p\.ms\) \|\| 7000\);/, 'the live You: line and the first sentence land in the pill');
   assert.match(r, /else if \(handsState\.active\) \{ word = handsState\.waiting \? 'Hands is waiting for you' : 'Hands is working'; tone = 'hands'; \}/, 'Hands at work reads Hands is working, or waiting for you on a card');
   assert.match(r, /function placeSlot\(el\) \{\s*if \(islandOn\) \{/, 'cards by the Knot drop below the pill');
-  assert.match(r, /el\.style\.top = \(b\.bottom \+ ISLAND\.drop\) \+ 'px';/);
+  assert.match(r, /el\.style\.top = Math\.max\(8, Math\.min\(b\.bottom \+ ISLAND\.drop, [^\n]*\) \+ 'px';/);
   assert.match(r, /el\.style\.left = Math\.max\(8, Math\.round\(\(W - bw\) \/ 2\)\) \+ 'px';/, 'the card sits on the screen\'s centre line, under the pill');
   assert.match(r, /function reportHintRect\(\) \{\s*if \(islandOn\) \{ reportIslandRect\(\); return; \}/, 'the pill reports through the hint mask slot');
   assert.match(r, /nus\.assignmentPainted\(\{ hint: rect \}\)/);

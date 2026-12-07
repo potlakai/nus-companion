@@ -34,6 +34,11 @@ const DEFAULT_VOICE = 'fable';
 // The worker goes away after 30 quiet minutes (the model is ~300 MB in
 // memory). At five, the first line after a short break paid the reload.
 const IDLE_UNLOAD_MS = 30 * 60 * 1000;
+// How long a line that someone is waiting to hear waits for the engine to load
+// (synth below). The load is about 3 s on a quiet PC with the files in memory
+// (measured 2026-12-07: 2.9 to 3.6 s) and longer at a sign-in. Eight seconds is
+// what the first run's hello line already waits.
+const LOAD_WAIT_MS = 8000;
 
 function sha256File(file) {
   return new Promise((resolve, reject) => {
@@ -158,7 +163,7 @@ function bundledRoots() {
 }
 function hasModel(d) { return fs.existsSync(path.join(d, 'voices.bin')) && (fs.existsSync(path.join(d, 'model.onnx')) || fs.existsSync(path.join(d, 'model.int8.onnx'))); }
 
-function createVoice({ userData, settings, log = () => {}, spawnFn = spawn, executable = process.execPath, now = () => Date.now(), onState = () => {}, bundled = bundledRoots() }) {
+function createVoice({ userData, settings, log = () => {}, spawnFn = spawn, executable = process.execPath, now = () => Date.now(), onState = () => {}, bundled = bundledRoots(), loadWaitMs = LOAD_WAIT_MS }) {
   const root = path.join(userData, 'voice');
   let worker = null, ready = null, seq = 0, idleTimer = null, loading = null;
   const pending = new Map();      // id -> { resolve, reject, at }
@@ -248,13 +253,27 @@ function createVoice({ userData, settings, log = () => {}, spawnFn = spawn, exec
 
   // One line -> { sampleRate, pcm (Int16 LE bytes), ms, secs }. Rejects when the
   // voice is off, not installed, or the line was cut off by stop().
+  //
+  // A line asked for while the engine is still loading (a start at sign-in, the
+  // first line after the quiet-time unload) waits for it, so it is said in this
+  // voice and not the system one. The wait has an end: past loadWaitMs the line
+  // is given up with a reason the caller can log, and the load carries on for
+  // the next line. { loadWaitMs: 0 } waits as long as it takes (the lines made
+  // ahead in the background, which nobody is waiting to hear).
   let stopSeq = 0;
-  async function synth(text) {
+  async function synth(text, opts) {
     const v = wanted();
     if (!v) throw new Error('system voice');
     const gen = stopSeq;
-    const w = await ensureWorker();
-    if (!w) throw new Error('voice not installed');
+    const up = ensureWorker();
+    if (!up) throw new Error('voice not installed');
+    const cap = opts && opts.loadWaitMs != null ? Number(opts.loadWaitMs) : loadWaitMs;
+    let w = null;
+    if (cap > 0 && !(ready && ready.ok)) {
+      let timer = null;
+      const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(v.label + ' not ready after ' + Math.round(cap / 1000) + ' s')), cap); });
+      try { w = await Promise.race([up, late]); } finally { clearTimeout(timer); }
+    } else w = await up;
     if (gen !== stopSeq) throw new Error('stopped');       // a stop() landed while the model was loading
     const id = ++seq;
     touch();
@@ -279,4 +298,4 @@ function createVoice({ userData, settings, log = () => {}, spawnFn = spawn, exec
   return { status, install, warm, synth, stop, close, setOnState, modelDir: () => { const v = wanted(); return v ? modelDir(v) : ''; }, idle: () => !pending.size, VOICES, MODELS };
 }
 
-module.exports = { createVoice, bundledRoots, VOICES, MODELS, DEFAULT_VOICE, IDLE_UNLOAD_MS, sha256File, extract, tarAttempts, download };
+module.exports = { createVoice, bundledRoots, VOICES, MODELS, DEFAULT_VOICE, IDLE_UNLOAD_MS, LOAD_WAIT_MS, sha256File, extract, tarAttempts, download };

@@ -27,12 +27,77 @@ const EVENTS = new Set(['install', 'app_open', 'source_answer', 'first_ask', 'as
   // 0.1.38 (eighth edition on the server): how a run ended, see EXIT_REASONS.
   'app_exit',
   // 0.1.40 (tenth edition): how long an answered ask took, and how long since the one before. See SPEEDS.
-  'ask_speed']);
+  'ask_speed',
+  // Eleventh edition (where people leave off): how an ask
+  // ended, an ask heard again, the one-tap reaction, and publik's paywall. See ASK_ENDS below.
+  'ask_end', 'ask_repeat', 'reaction', 'wall_shown', 'wall_topup', 'wall_closed',
+  // 0.1.42 (phase 2 D): a bad hearing is never silent. See HEAR_PROMPTS.
+  'hear_prompt']);
 const PROP_KEYS = new Set(['acq_action_id', 'utm_source', 'utm_medium', 'utm_campaign', 'source', 'mode', 'provider', 'minutes', 'method', 'unit', 'reason', 'os_version', 'locale', 'dev',
   'feature', 'seconds', 'outcome', 'step', 'from', 'surface', 'notice', 'via',
   'hook', 'path', 'struggle', 'nudge_group', 'cohort', 'screen',
   // 0.1.40 (tenth edition), on ask_speed only.
-  'speed', 'gap']);
+  'speed', 'gap',
+  // Eleventh edition, each on one event only: end and want (ask_end), repeat (ask_repeat), pick
+  // (reaction), how (wall_closed), since, asks and last (app_exit), daypart (engaged), autostart (app_open).
+  'end', 'want', 'repeat', 'pick', 'how', 'since', 'asks', 'last', 'daypart', 'autostart',
+  // on hear_prompt only
+  'prompt']);
+// Eleventh edition. Fixed lists; anything else is dropped before the send. Nothing here carries
+// words: the ask's words are read on this computer (src/leftoff.js) and only a label leaves.
+// end: how an ask ended (acted, pointed, answered, refused, error, none; src/leftoff.js says when).
+// want: what the words asked for (do: they start with an action word; know: a question; other).
+const ASK_ENDS = ['acted', 'pointed', 'answered', 'refused', 'error', 'none'];
+const WANTS = ['do', 'know', 'other'];
+// repeat: the same ask again within 60 s, the talk key held with nothing heard, one spoken word.
+const REPEATS = ['same', 'empty', 'one_word'];
+// pick: the one-tap reaction after an answer (Yes, then Wrong answer, Too slow, Misunderstood me, Something else).
+const REACTIONS = ['useful', 'misheard', 'wrong', 'slow', 'other'];
+// prompt (hear_prompt): the Knot asked to hear it again (repeat), showed "Did you mean" choices
+// (dym_shown), or one was picked (dym_picked). Never what was heard or the choices themselves.
+const HEAR_PROMPTS = ['repeat', 'dym_shown', 'dym_picked'];
+// how: how publik's paywall bubble went away. own_key (Use my own key), dismissed (OK), next_ask (the
+// person asked something else), exit (Nūs closed with it up). Top up opens publik's page and leaves
+// the bubble up, so it is its own row (wall_topup) and the bubble closes later in one of these ways.
+const WALL_CLOSES = ['own_key', 'dismissed', 'next_ask', 'exit'];
+// On app_exit. since: minutes from the last ask on this install to the exit (none: never asked).
+// asks: asks in the run that ended. last: what was on the screen when it ended (or, for an
+// uninstall, when the last run last looked: once a minute and at each ask).
+const SINCE_BANDS = ['none', 'under5', '5to30', '30to120', '2to24h', 'over24h'];
+const ASK_BANDS = ['0', '1to2', '3to9', '10plus'];
+const LAST_SURFACES = ['signin', 'tour', 'hands', 'guide', 'answer', 'wall', 'bubble', 'home', 'hidden', 'idle'];
+// On engaged: the part of the day on this computer's clock. morning 5 to 12, afternoon 12 to 17,
+// evening 17 to 22, night 22 to 5. On app_open (at launch): start with Windows as Windows has it.
+const DAYPARTS = ['morning', 'afternoon', 'evening', 'night'];
+const AUTOSTARTS = ['on', 'off'];
+// locale (an old key, unused by any build since 11-21; on the launch's app_open): Windows' first
+// display language as a two-letter code from this closed list, else other. So a mishearing can be
+// read against language. Never the region, never a keyboard layout.
+const LOCALES = ['en', 'es', 'pt', 'fr', 'de', 'it', 'nl', 'pl', 'ru', 'uk', 'tr', 'ar', 'fa', 'he', 'hi', 'bn', 'ur', 'ta', 'te', 'mr',
+  'gu', 'pa', 'zh', 'ja', 'ko', 'vi', 'th', 'id', 'ms', 'tl', 'sw', 'other'];
+function localeOf(tag) {
+  const s = String(tag || '').toLowerCase();
+  if (!s) return null;
+  const two = s.startsWith('fil') ? 'tl' : s.slice(0, 2);
+  return /^[a-z]{2}$/.test(two) && LOCALES.includes(two) ? two : 'other';
+}
+// At most this many of each per install per UTC day (the first ones), so a busy day stays well
+// under the server's 200 rows.
+const DAY_CAPS = { ask_end: 40, ask_repeat: 20, reaction: 10, hear_prompt: 30, wall_shown: 12, wall_topup: 12, wall_closed: 12 };
+function sinceOf(ms) {
+  if (ms == null || !Number.isFinite(ms) || ms < 0) return 'none';
+  const m = ms / 60000;
+  return m < 5 ? 'under5' : m < 30 ? '5to30' : m < 120 ? '30to120' : m < 1440 ? '2to24h' : 'over24h';
+}
+function asksBand(n) { n = Number(n) || 0; return n <= 0 ? '0' : n <= 2 ? '1to2' : n <= 9 ? '3to9' : '10plus'; }
+function daypartOf(hour) { const h = Number(hour); return h >= 5 && h < 12 ? 'morning' : h >= 12 && h < 17 ? 'afternoon' : h >= 17 && h < 22 ? 'evening' : 'night'; }
+// The rows that come in numbers (one per ask): when the waiting list is full they go first, so the
+// sign-in rows and the exit row are never pushed out by them.
+const QUEUE_LOW = new Set(['ask_end', 'ask_repeat', 'hear_prompt']);
+// A server that took one of these knows the eleventh edition's keys as well.
+const ELEVENTH = new Set(['ask_end', 'ask_repeat', 'reaction', 'wall_shown', 'wall_topup', 'wall_closed', 'hear_prompt']);
+// The keys it adds to rows the server already takes.
+const NEW_KEYS = ['since', 'asks', 'last', 'daypart', 'autostart'];
 // 0.1.40 (tenth edition on the server): "fast the first day, very slow after I restarted" (a user,
 // 2026-11-23), and asks carried no time at all. One ask_speed {feature, speed, gap} per answered
 // ask, at most ASK_SPEED_PER_DAY a day, from the same numbers the usage ledger keeps here.
@@ -83,7 +148,10 @@ const HOOKS = ['checkin', 'morning_line', 'continue_project', 'reminder_toast', 
   'contact_card', 'contact_declined',
   // 0.1.38: one line telling an install that took the update that dictation exists
   // (the tour's dictation card is only seen by new installs).
-  'dictation_news'];
+  'dictation_news',
+  // 0.1.42 (eleventh edition on the server): the one offer of Hands shown, and how an install that
+  // had it off got it: the offer's button, the dashboard's switch, or the words.
+  'hands_offer', 'hands_settings', 'hands_voice'];
 // 0.1.38: how a run of Nūs ended. Half of the people who chose start with Windows
 // are not seen the next day (read of 2026-11-23) and nothing said why. One row
 // {reason} as the app goes: quit (the person chose Quit Nūs), shutdown (Windows
@@ -280,8 +348,49 @@ function createStats(o) {
   function durable(name, props) {
     if (!EVENTS.has(name) || !enabled()) return none();
     const item = { k: now() + '-' + Math.random().toString(36).slice(2, 8), name, props: cleanProps(props), at: now(), tries: 0 };
-    remember({ queue: queued().concat(item).slice(-QUEUE_MAX) });
+    remember({ queue: trimQueue(queued().concat(item)) });
     return flush();
+  }
+  // Oldest first out, but the rows that come one per ask go before any other (QUEUE_LOW).
+  function trimQueue(q) {
+    const out = q.slice();
+    while (out.length > QUEUE_MAX) {
+      const i = out.findIndex(x => x && QUEUE_LOW.has(x.name));
+      out.splice(i >= 0 ? i : 0, 1);
+    }
+    return out;
+  }
+  // The props without the eleventh edition's keys, or null when there were none.
+  function withoutNewKeys(props) {
+    const p = { ...(props || {}) };
+    let had = false;
+    for (const k of NEW_KEYS) if (k in p) { delete p[k]; had = true; }
+    return had ? p : null;
+  }
+  // ---- new keys on old rows (eleventh edition) ----
+  // engaged, app_open and app_exit are rows the server already takes. A server that does not know
+  // the new keys yet refuses the WHOLE row, so these rows must never depend on it: the keys go only
+  // with a server known to take them. A row sent with them and refused (400) is sent again at once
+  // without them, and nothing more is tried with them in this run. A 2xx with them is remembered,
+  // so the durable app_exit (which cannot be sent twice) carries them only once one was taken.
+  let extrasRefused = false;
+  function trackPlus(name, props, extras) {
+    const more = cleanProps(extras);
+    if (!Object.keys(more).length || extrasRefused) return track(name, props);
+    return track(name, { ...(props || {}), ...more }).then(r => {
+      if (r.status >= 200 && r.status < 300) { if (st().keysTaken !== true) remember({ keysTaken: true }); return r; }
+      if (r.status === 400) { extrasRefused = true; if (st().keysTaken) remember({ keysTaken: false }); return track(name, props); }
+      return r;
+    });
+  }
+  // The first DAY_CAPS[kind] of each UTC day, counted only when a row would really go.
+  function underCap(kind) {
+    const day = utcDay(now());
+    const c = st().caps && st().caps.day === day ? st().caps : { day, n: {} };
+    const n = Number(c.n[kind]) || 0;
+    if (n >= DAY_CAPS[kind]) return false;
+    remember({ caps: { day, n: { ...c.n, [kind]: n + 1 } } });
+    return true;
   }
   function flush() {
     if (flushing) return flushing;
@@ -290,11 +399,22 @@ function createStats(o) {
       for (;;) {
         const live = queued().filter(i => i && EVENTS.has(i.name) && now() - (Number(i.at) || 0) < QUEUE_MAX_AGE_MS && (Number(i.tries) || 0) < QUEUE_MAX_TRIES);
         if (live.length !== queued().length) remember({ queue: live });
-        const item = live.find(i => !refused.has(i.k));
+        // The rows the server already knows go first (the sign-in door, the exit), then the
+        // eleventh edition's: a backlog the server still refuses must never hold an exit row up
+        // (the uninstaller's run has 4 seconds).
+        const item = live.find(i => !refused.has(i.k) && !ELEVENTH.has(i.name)) || live.find(i => !refused.has(i.k));
         if (!item || !enabled()) break;
-        const r = await track(item.name, item.props);
+        let r = await track(item.name, item.props);
+        // A known row refused with the new keys on it (a server without them after all): the keys
+        // come off for good and the row goes again at once, so it is never lost to them.
+        const stripped = r.status === 400 && !ELEVENTH.has(item.name) ? withoutNewKeys(item.props) : null;
+        if (stripped) {
+          extrasRefused = true;
+          remember({ keysTaken: false, queue: queued().map(i => (i.k === item.k ? { ...i, props: stripped } : i)) });
+          r = await track(item.name, stripped);
+        }
         last = r;
-        if (r.status >= 200 && r.status < 300) remember({ queue: queued().filter(i => i.k !== item.k) });
+        if (r.status >= 200 && r.status < 300) remember({ queue: queued().filter(i => i.k !== item.k), ...(ELEVENTH.has(item.name) && st().keysTaken !== true ? { keysTaken: true } : {}) });
         else if (r.status >= 400 && r.status < 500) { refused.add(item.k); remember({ queue: queued().map(i => (i.k === item.k ? { ...i, tries: (Number(i.tries) || 0) + 1 } : i)) }); }
         else break;
       }
@@ -391,18 +511,23 @@ function createStats(o) {
     if (version && s.lastVersion !== version) remember({ lastVersion: version });
     // The one-click installer restarted us onto this version: a relaunch, not a person.
     const relaunched = !!s.oneClickFor && s.oneClickFor === version;
-    await open(relaunched ? 'relaunch' : VIAS.includes(opts.via) ? opts.via : 'manual');
+    // A new run: its ask count and what it shows start again (app_exit reads them; the uninstall
+    // run, which never boots, reads what the last run left).
+    remember({ runAsks: 0, runSurface: null });
+    await open(relaunched ? 'relaunch' : VIAS.includes(opts.via) ? opts.via : 'manual', AUTOSTARTS.includes(opts.autostart) ? opts.autostart : null, localeOf(opts.locale));
     if (!dayTimer) { dayTimer = timers.setInterval(() => { tick(); }, DAY_CHECK_MS); if (dayTimer && typeof dayTimer.unref === 'function') dayTimer.unref(); }
     if (!minuteTimer) { minuteTimer = timers.setInterval(() => { minute(); }, MINUTE_MS); if (minuteTimer && typeof minuteTimer.unref === 'function') minuteTimer.unref(); }
   }
-  async function open(via) {
+  async function open(via, autostart, locale) {
     const day = utcDay(now());
     lastOpenDay = day;
     // A first ask that never reached the server (offline at the time) is
     // tried again by the next ask, so nothing to do here; first_run_end and
     // the steps retry the same way, at their own next trigger.
-    // The day check's hello carries no via: nothing was launched.
-    const r = await track('app_open', { ...(via ? { via } : {}), nudge_group: nudgeGroup() });
+    // The day check's hello carries no via: nothing was launched. Only the launch's
+    // own app_open says how start with Windows stands (eleventh edition, see trackPlus).
+    // locale is a key the live server already takes on any row, so it rides in the plain props.
+    const r = await trackPlus('app_open', { ...(via ? { via } : {}), nudge_group: nudgeGroup(), ...(locale ? { locale } : {}) }, autostart ? { autostart } : null);
     // No answer from the server (a lid just opened and Wi-Fi is not back, a
     // start at sign-in before the network): today's hello is still owed. Until
     // 0.1.29 the day was marked done here and never said again, so such a day
@@ -432,7 +557,22 @@ function createStats(o) {
     let idle = 0;
     try { idle = typeof o.idleSeconds === 'function' ? Number(o.idleSeconds()) || 0 : 0; } catch { idle = 0; }
     if (idle < IDLE_LIMIT_S) activeMinutes += 1;
+    lookNow();
   }
+  // ---- what was on the screen (eleventh edition, app_exit last) ----
+  // The host hands over a function that names it from LAST_SURFACES; the sign-in door and the
+  // paywall are known here. Kept in stats-state.json once a minute and at each ask, only when it
+  // changed, so the uninstaller's one run can say where the last run stood.
+  let surfaceFn = null;
+  function surfaceFrom(fn) { surfaceFn = typeof fn === 'function' ? fn : null; }
+  function surfaceNow() {
+    if (st().gate || gate) return 'signin';
+    if (wallOpen) return 'wall';
+    let s = null;
+    try { s = surfaceFn ? surfaceFn() : null; } catch { s = null; }
+    return LAST_SURFACES.includes(s) ? s : 'idle';
+  }
+  function lookNow() { const s = surfaceNow(); if (st().runSurface !== s) remember({ runSurface: s }); return s; }
   // One app_session for the active minutes so far, then the counter restarts.
   // Under a minute is nothing to report.
   function flushSession() {
@@ -453,6 +593,12 @@ function createStats(o) {
     // firstLaunchAt), whether or not stats are on. Nothing new is sent: the
     // server reads the same gap from the install and first_ask rows.
     if (!st().firstAskAt && !st().firstAskSent) { const at = now(); remember({ firstAskAt: at, ...(st().firstLaunchAt ? { firstAskSeconds: Math.max(0, Math.round((at - st().firstLaunchAt) / 100) / 10) } : {}) }); }
+    // For app_exit (eleventh edition): asks in this run and the time of the last one, on this
+    // computer only; the exit row carries them as bands. Kept whether or not stats are on.
+    remember({ runAsks: (Number(st().runAsks) || 0) + 1, lastAskAt: now() });
+    lookNow();
+    // The next ask closes publik's paywall bubble if it was still up.
+    if (wallOpen) wallClosed('next_ask');
     if (!st().firstAskSent && !firstAskInFlight) {
       firstAskInFlight = true;
       return track('first_ask', props).then(r => { firstAskInFlight = false; if (r.sent) remember({ firstAskSent: true }); return r; });
@@ -475,6 +621,53 @@ function createStats(o) {
     if (n >= ASK_SPEED_PER_DAY) return Promise.resolve({ sent: false, status: 0 });
     remember({ askSpeedDay: day, askSpeedCount: n + 1 });
     return track('ask_speed', { feature, speed: speedOf(ms), gap: gapOf(gapMs) });
+  }
+  // ---- where people leave off (eleventh edition) ----
+  // All of these are new to the server, so they go through the durable queue: a row made before
+  // the server knows the name waits on this computer instead of being lost.
+  // How an ask ended (src/leftoff.js decides): feature, end, and want when words were heard.
+  function askEnd(feature, end, want) {
+    if (!ASK_ENDS.includes(end) || !enabled() || !underCap('ask_end')) return none();
+    return durable('ask_end', { end, ...(FEATURES.includes(feature) ? { feature } : {}), ...(WANTS.includes(want) ? { want } : {}) });
+  }
+  // An ask heard again within 60 s, a hold with nothing heard, a one-word hearing.
+  function askRepeat(kind) {
+    if (!REPEATS.includes(kind) || !enabled() || !underCap('ask_repeat')) return none();
+    return durable('ask_repeat', { repeat: kind });
+  }
+  // The one-tap reaction, as a stats row beside the note itself (which carries no id).
+  function reaction(pick) {
+    if (!REACTIONS.includes(pick) || !enabled() || !underCap('reaction')) return none();
+    return durable('reaction', { pick });
+  }
+  // A bad hearing: asked to repeat, did-you-mean shown, one picked (src/did-you-mean.js).
+  function hearPrompt(kind) {
+    if (!HEAR_PROMPTS.includes(kind) || !enabled() || !underCap('hear_prompt')) return none();
+    return durable('hear_prompt', { prompt: kind });
+  }
+  // publik's paywall (its 402): the bubble shown, Top up pressed, and how the bubble went away. One
+  // wall at a time; shown again while up is the same wall.
+  let wallOpen = false;
+  let wallTopped = false;
+  function wallShown() {
+    if (wallOpen) return none();
+    wallOpen = true; wallTopped = false;
+    lookNow();
+    if (!enabled() || !underCap('wall_shown')) return none();
+    return durable('wall_shown');
+  }
+  function wallTopup() {
+    if (!wallOpen || wallTopped) return none();
+    wallTopped = true;
+    if (!enabled() || !underCap('wall_topup')) return none();
+    return durable('wall_topup');
+  }
+  function wallClosed(how) {
+    if (!wallOpen || !WALL_CLOSES.includes(how)) return none();
+    wallOpen = false;
+    lookNow();
+    if (!enabled() || !underCap('wall_closed')) return none();
+    return durable('wall_closed', { how });
   }
   // The first win: the first task that really worked (the host calls this
   // only once the guide pointed, an answer finished, a reminder was set...),
@@ -499,7 +692,11 @@ function createStats(o) {
     if (engagedOwed === day && now() - engagedTriedAt < ENGAGED_RETRY_MS) return Promise.resolve({ sent: false, status: 0 });
     engagedInFlight = true;
     engagedTriedAt = now();
-    return track('engaged').then(r => {
+    // The part of the day on this computer's clock (eleventh edition; see trackPlus). engaged goes
+    // once per UTC day, at its first action, so this is the part of the day of that first action.
+    let hour = null;
+    try { hour = typeof o.localHour === 'function' ? Number(o.localHour()) : new Date(now()).getHours(); } catch { hour = null; }
+    return trackPlus('engaged', {}, Number.isFinite(hour) ? { daypart: daypartOf(hour) } : null).then(r => {
       engagedInFlight = false;
       if (r.sent) { engagedOwed = ''; remember({ engagedDay: day }); } else { engagedOwed = day; retrySoon(); }
       return r;
@@ -516,8 +713,8 @@ function createStats(o) {
     return track('ai_ready', { path: p }).then(r => { if (r.sent) remember({ aiReadySent: true }); return r; });
   }
   // A retention loop put in front of the person, or taken up. Counts only.
-  // The contact card's rows are new to the server's list (amendment f), so they wait in the queue.
-  function hook(name, h) { return !HOOKS.includes(h) ? none() : h.startsWith('contact_') ? durable(name, { hook: h }) : track(name, { hook: h }); }
+  // The contact card's rows and the Hands rows can be new to the server's list, so they wait in the queue.
+  function hook(name, h) { return !HOOKS.includes(h) ? none() : h.startsWith('contact_') || h.startsWith('hands_') ? durable(name, { hook: h }) : track(name, { hook: h }); }
   const hookShown = h => hook('hook_shown', h);
   const hookUsed = h => hook('hook_used', h);
   // A long-running mode started: the stopper sends feature_session with the
@@ -614,7 +811,18 @@ function createStats(o) {
   function exit(reason) {
     if (exitNoted) return none();
     exitNoted = true;
-    return durable('app_exit', { reason: EXIT_REASONS.includes(reason) ? reason : 'other' });
+    const why = EXIT_REASONS.includes(reason) ? reason : 'other';
+    // Eleventh edition: where this run left off, in bands. The uninstaller's run never booted, so
+    // its asks and screen are what the last run left in stats-state.json; since is from the last
+    // ask on this install either way. Only with a server known to take the keys (see trackPlus):
+    // a refused exit row cannot be sent again without them.
+    const s = st();
+    const more = s.keysTaken === true ? {
+      since: sinceOf(Number(s.lastAskAt) > 0 ? now() - Number(s.lastAskAt) : null),
+      asks: asksBand(s.runAsks),
+      last: why === 'uninstall' ? (LAST_SURFACES.includes(s.runSurface) ? s.runSurface : 'idle') : surfaceNow(),
+    } : {};
+    return durable('app_exit', { reason: why, ...more });
   }
   function stop(reason) {
     if (dayTimer) { timers.clearInterval(dayTimer); dayTimer = null; }
@@ -622,10 +830,12 @@ function createStats(o) {
     if (retryTimer) { timers.clearTimeout(retryTimer); retryTimer = null; }
     const settle = new Promise(resolve => { const t = setTimeout(resolve, 1200, { sent: false, status: 0 }); if (t && typeof t.unref === 'function') t.unref(); });
     const sends = [...openFeatures].map(stopper => stopper());
+    // The exit row reads the screen first: a paywall still up is where this run stood.
+    if (reason) sends.push(exit(reason));
+    if (wallOpen) sends.push(wallClosed('exit'));
     // Quit with the sign-in door still shut: that is signin_closed, written to
     // disk before the send so a slow network cannot lose it. first_run_end
     // keeps its meaning (a first run that got in and never asked), so it waits.
-    if (reason) sends.push(exit(reason));
     sends.push(flushSession(), st().gate ? gateClosed() : firstRunEnd());
     return Promise.race([Promise.all(sends).then(rs => rs[rs.length - 2]), settle]);
   }
@@ -633,8 +843,11 @@ function createStats(o) {
   return { track, boot, tick, minute, flushSession, activeMinutes: () => activeMinutes, ask, dictation, askSpeed, featureSession, onboardingStep, firstRunEnd, crash,
     keyConnected, sourceAnswer, setEnabled, status, stop, exit, installId: id, enabled, dev: () => dev, updateOffered, noticeShown, noticeClicked, noteOneClick,
     win, engaged, aiReady, hookShown, hookUsed, nudgeGroup,
-    gateScreen, gatePress, gatePassed, gateClosed, aiSource, cohort, flush, queued: () => queued().slice() };
+    gateScreen, gatePress, gatePassed, gateClosed, aiSource, cohort, flush, queued: () => queued().slice(),
+    askEnd, askRepeat, reaction, hearPrompt, wallShown, wallTopup, wallClosed, wallOpen: () => wallOpen, surfaceFrom, surfaceNow };
 }
 
 module.exports = { createStats, TRACK_URL, EVENTS, PROP_KEYS, SOURCES, MODES, FEATURES, OUTCOMES, STEPS, EXIT_REASONS, SPEEDS, GAPS, ASK_SPEED_PER_DAY, speedOf, gapOf, SURFACES, NOTICE_ID, NOTICE, IDLE_LIMIT_S, DEV_FILE, utcDay,
-  HOOKS, AI_PATHS, STRUGGLES, VIAS, NUDGE_HOLDOUT, COHORTS, GATE_SCREENS, AI_SOURCES, QUEUE_MAX, QUEUE_MAX_AGE_MS, QUEUE_MAX_TRIES };
+  HOOKS, AI_PATHS, STRUGGLES, VIAS, NUDGE_HOLDOUT, COHORTS, GATE_SCREENS, AI_SOURCES, QUEUE_MAX, QUEUE_MAX_AGE_MS, QUEUE_MAX_TRIES,
+  ASK_ENDS, WANTS, REPEATS, REACTIONS, HEAR_PROMPTS, WALL_CLOSES, SINCE_BANDS, ASK_BANDS, LAST_SURFACES, DAYPARTS, AUTOSTARTS, DAY_CAPS, ELEVENTH,
+  LOCALES, sinceOf, asksBand, daypartOf, localeOf };

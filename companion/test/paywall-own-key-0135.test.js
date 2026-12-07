@@ -22,8 +22,11 @@ const e402 = () => Object.assign(new Error('402 Not enough publik API balance.')
 function topUpAction(hooks) {
   const src = /function publikTopUpAction\(e\) \{[\s\S]*?\n\}\n/.exec(index);
   assert.ok(src, 'publikTopUpAction');
+  // wallUp and wallNote: the eleventh stats edition counts the wall (wall_shown once while it is up).
+  const wall = /let wallUp = false;\n[\s\S]*?function wallDown\(how\) \{[^\n]*\n/.exec(index);
+  assert.ok(wall, 'wallUp and wallNote');
   // eslint-disable-next-line no-new-func
-  return new Function('require', 'hooks', 'let publikTopUp = null;\n' + src[0] + '\nreturn (e) => ({ actions: publikTopUpAction(e), url: publikTopUp });')((id) => (id === './src/publik' ? P : require(id)), hooks);
+  return new Function('require', 'hooks', 'let publikTopUp = null;\n' + wall[0] + src[0] + '\nreturn (e) => ({ actions: publikTopUpAction(e), url: publikTopUp });')((id) => (id === './src/publik' ? P : require(id)), hooks);
 }
 
 test('the paywall bubble: the person\'s own key first, then publik\'s top-up link', () => {
@@ -68,7 +71,7 @@ test('the words: a free Gemini key keeps it going; publik\'s message and its fre
 test('every kind of ask shows the buttons: the typed or spoken ask and the screen ask', () => {
   assert.match(index, /actions: \[\{ id: 'dismiss', label: 'OK', primary: true \}, \.\.\.publikTopUpAction\(e\), \.\.\.publikSwitchAction\(/);
   assert.match(index, /failActions: \(provider, err\) => \[\.\.\.publikTopUpAction\(err\), \.\.\.publikSwitchAction\(provider, err\)\]/);
-  assert.match(index, /if \(p && p\.action === 'publik-own-key'\) \{ publikOwnKey\(\); return; \}/);
+  assert.match(index, /if \(p && p\.action === 'publik-own-key'\) \{ wallDown\('own_key'\); publikOwnKey\(\); return; \}/);
 });
 
 test('the button: switched says so; otherwise Settings opens at Keys and says what to paste', () => {

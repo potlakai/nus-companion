@@ -73,7 +73,7 @@ test('with a notes folder and chats, "what was I working on this week" goes to t
   const r = await recallWith(diary, clock, {}).prepare('what was I working on this week');
   assert.equal(r.kind, 'recent');
   assert.equal(r.mode, 'ask');
-  assert.match(r.prompt, /BEGIN RECENT NOTES/, 'the notes are there');
+  assert.match(r.prompt, /<<<UNTRUSTED source="recent notes">>>/, 'the notes are there, in the untrusted block (ported 2026-12-01)');
   assert.match(r.prompt, /Linear algebra help/, 'and the chats');
   noDiaryIn(r, 'notes and chats');
   done();

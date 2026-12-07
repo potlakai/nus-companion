@@ -13,8 +13,10 @@ const root = path.resolve(__dirname, '..');
 const storeFile = path.join(root, 'src', 'store.js');
 
 // A fresh store over a fake electron, with what it logs.
-function rig({ encrypt, decrypt, available = true, dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nus-store-')) } = {}) {
+// seed(dir): what is already in the folder when the app starts (an earlier install's files).
+function rig({ encrypt, decrypt, available = true, dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nus-store-')), seed } = {}) {
   const logs = [];
+  if (seed) seed(dir);
   const safeStorage = {
     isEncryptionAvailable: () => available,
     encryptString: encrypt || ((s) => Buffer.from(s)),
@@ -52,15 +54,49 @@ test('a good file: read, a switch saved, the boot line says so', () => {
   assert.ok(r.logs.some((l) => l.startsWith('[settings] saved ')));
 });
 
-test('no file yet is a first run, not a failure', () => {
+test('no file yet is a first run, not a failure: Hands is off, as before', () => {
   const r = rig();
   r.quiet(() => {
     assert.match(r.store.statusLine(), /read new, hands false/);
-    r.store.setSettings({ hands: true });
+    assert.equal(r.store.getSettings().handsFrom, undefined);
+    assert.equal(fs.existsSync(r.file), false, 'reading the defaults writes nothing');
+    r.store.setSettings({ sounds: false });
   });
   assert.equal(r.logs.filter((l) => /could not/.test(l)).length, 0);
-  assert.equal(onDisk(r.file).hands, true);
+  assert.equal(onDisk(r.file).hands, false);
   assert.deepEqual(fs.readdirSync(r.dir).filter((f) => /unreadable/.test(f)), []);
+});
+
+test('start-up marks the store before anything that reads it', () => {
+  const main = fs.readFileSync(path.join(root, '..', 'src', 'main-companion.js'), 'utf8');
+  const mark = main.indexOf('store.setStandalone(true);');
+  assert.ok(mark > 0);
+  for (const later of ['createStats({', 'store.getSettings()', 'createFeedback({', 'stats.boot(']) assert.ok(main.indexOf(later) > mark, later + ' comes after');
+});
+
+test('an install that already has a settings file keeps Hands as it was: an update never turns it on', () => {
+  const r = rig();
+  fs.writeFileSync(r.file, sealed({ hands: false, sounds: true }));
+  r.quiet(() => { assert.match(r.store.statusLine(), /hands false/); });
+  assert.equal(r.store.getSettings().handsFrom, undefined);
+  const r2 = rig();
+  fs.writeFileSync(r2.file, sealed({ sounds: true }));   // from before Hands existed: no key at all
+  r2.quiet(() => { assert.equal(r2.store.getSettings().hands, false); });
+});
+
+test('a profile a test build made with Hands on by itself: off again, saved, and the offer may ask', () => {
+  const seed = (o) => (dir) => fs.writeFileSync(path.join(dir, 'companion-settings.json'), sealed(o));
+  const r = rig({ seed: seed({ hands: true, handsFrom: 'new', sounds: false }) });
+  const s = r.quiet(() => r.store.getSettings());
+  assert.equal(s.hands, false, 'nobody said yes');
+  assert.equal(s.handsFrom, undefined);
+  assert.equal(s.sounds, false, 'nothing else is touched');
+  assert.notEqual(s.handsOffered, true);
+  assert.equal(onDisk(r.file).hands, false, 'on disk too');
+  for (const from of ['offer', 'settings', 'voice', undefined]) {
+    const k = rig({ seed: seed({ hands: true, handsFrom: from }) });
+    assert.equal(k.quiet(() => k.store.getSettings()).hands, true, 'a yes stays: ' + from);
+  }
 });
 
 test('a file that cannot be decrypted: says why, runs on the defaults, and is copied aside before the first save', () => {
@@ -129,9 +165,9 @@ test('no encryption on this machine: plain text as before, and it says so once',
 
 test('the person hears about a switch that did not save, and every run logs the state', () => {
   const main = fs.readFileSync(path.join(root, 'index.js'), 'utf8');
-  const apply = main.slice(main.indexOf('function applySettingsPatch(patch)'), main.indexOf('// The voice switch: the renderer must know'));
+  const apply = main.slice(main.indexOf('function applySettingsPatch(patch, from)'), main.indexOf('// The voice switch: the renderer must know'));
   assert.ok(apply.indexOf('store.setSettings(patch)') < apply.indexOf('noteSettingsSave()'));
-  const note = main.slice(main.indexOf('function noteSettingsSave()'), main.indexOf('function applySettingsPatch(patch)'));
+  const note = main.slice(main.indexOf('function noteSettingsSave()'), main.indexOf('function applySettingsPatch(patch, from)'));
   assert.match(note, /routeLog\('settings not saved: ' \+ failed\); flash\('That holds for now, but I could not save it\.', 4000\);/);
   assert.match(note, /routeLog\('settings saved'\);/);
   assert.match(main, /hooks = providedHooks;\n\s*routeLog\(store\.statusLine\(\)\);/, 'at boot');

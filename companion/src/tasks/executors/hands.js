@@ -89,7 +89,7 @@ function createHandsExecutor({ agent: getAgent, now, setTimer, clearTimer, log, 
         live.steps++;
         const T = agent.task;
         noteAction(name, args, ctx, T);
-        live.ctx.emit('step', { n: (live.base || 0) + (T ? T.steps + 1 : live.steps), total: null, line: stepLine({ name, args }, ctx, agent), goal: T ? scrubTyped(T.goal, live.typed) : '', ask: T ? scrubTyped(T.request, live.typed) : '' });
+        live.ctx.emit('step', { n: (live.base || 0) + (T ? T.steps + 1 : live.steps), total: null, line: stepLine({ name, args }, ctx, agent), goal: T ? scrubTyped(T.plan || T.goal, live.typed) : '', ask: T ? scrubTyped(T.request, live.typed) : '' });
       }
       return runAction(name, args, ctx);
     };
@@ -180,7 +180,7 @@ function createHandsExecutor({ agent: getAgent, now, setTimer, clearTimer, log, 
       // so it looks at the screen and does not redo finished steps.
       const history = carried(task, ctx.resumed);
       if (ctx.resumed && task.progress) live.base = task.progress.n || 0;
-      const started = await agent.run(task.request, source, { askedAt: ctx.resumed ? clock() : Date.parse(task.createdAt) || clock(), goal: task.goal || undefined, history });
+      const started = await agent.run(task.request, source, { askedAt: ctx.resumed ? clock() : Date.parse(task.createdAt) || clock(), plan: task.goal || undefined, history });
       if (!started) { ctx.emit('failed', { class: 'busy', detail: 'Hands could not start: it is still on the last task.', retryable: false }); return; }
       // The run ended; the agent's last run says how. A budget or an away
       // stop parks the task on Keep going and the loop resumes as the same task.

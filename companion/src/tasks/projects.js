@@ -185,8 +185,10 @@ function summaryLine({ name, goal, lastStep, nextStep }) {
   return parts.join('. ') + '.';
 }
 
-function defaultName(task) {
-  const g = String((task && (task.goal || task.request)) || 'My project').replace(/\s+/g, ' ').trim();
+function defaultName(task, typed) {
+  // From the person's own ask: a task's goal can be the model's words (its plan).
+  const mine = (t) => (t && !String(t).startsWith(RESUME_LEAD) ? scrubTyped(t, typed) : '');
+  const g = String((task && (mine(task.ask) || mine(task.request) || (task.request ? '' : task.goal))) || 'My project').replace(/\s+/g, ' ').trim();
   const words = g.split(' ').slice(0, 5).join(' ').replace(/[.,;:!?]+$/, '');
   return clip(words.charAt(0).toUpperCase() + words.slice(1), 60);
 }
@@ -249,10 +251,10 @@ function finishedLine(project) {
 // 300 characters of this, and the notes in contextFor carry the rest.
 const RESUME_LEAD = 'Pick up this earlier task at the next step. Do not start it over or redo finished steps.';
 function resumeRequest(project) {
-  const parts = [RESUME_LEAD, 'The ask was: ' + clip(project.ask || project.goal || project.name, 120) + '.'];
-  if (project.lastStep) parts.push('Last finished step: ' + clip(project.lastStep, 50) + '.');
-  if (project.nextStep) parts.push('Next: ' + clip(project.nextStep, 40) + '.');
-  return parts.join(' ');
+  // Only the person's own first ask and our fixed words: the last and next steps can quote what
+  // was on the screen, so they go in the notes (contextFor), never in what counts as the user
+  // speaking (review 2026-12-01).
+  return [RESUME_LEAD, project.ask ? 'The ask was: ' + clip(project.ask, 120).replace(/[.]+$/, '') + '.' : ''].filter(Boolean).join(' ');
 }
 
 // What the executor is handed when a project reopens: notes, not orders.
@@ -328,7 +330,7 @@ function createProjects({ dir, now } = {}) {
     if (p && name && !byName(name)) p.name = name;
     if (!p) { p = name ? byName(name) : null; if (p && p.taskId !== task.id) p.askTask = ''; }   // a new task takes the name on: its ask is the one
     if (!p) {
-      p = { id: 'p_' + crypto.randomBytes(4).toString('hex'), name: name || uniqueName(defaultName(task)), createdAt: clock(), goal: '', sources: [], decisions: [], lastStep: '', nextStep: '', summary: '', state: task.state, taskId: task.id, updatedAt: clock() };
+      p = { id: 'p_' + crypto.randomBytes(4).toString('hex'), name: name || uniqueName(defaultName(task, opts.typed)), createdAt: clock(), goal: '', sources: [], decisions: [], lastStep: '', nextStep: '', summary: '', state: task.state, taskId: task.id, updatedAt: clock() };
       projects.push(p);
     }
     fill(p, task, opts.typed);

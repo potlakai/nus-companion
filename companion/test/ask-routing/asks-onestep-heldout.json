@@ -1,0 +1,25 @@
+{
+  "about": "Phase 2 B held-out set, written AFTER the rules in src/reflex/rules.js (simpleAsk, close_app, lock, open_folder) so it was not tuned on. Same wants as asks-onestep.json, scored with Hands on.",
+  "asks": [
+    { "text": "pls open spotify", "want": "quick", "needsHands": true },
+    { "text": "could u launch word", "want": "quick", "needsHands": true },
+    { "text": "quit spotify", "want": "quick", "needsHands": true },
+    { "text": "exit out of discord", "want": "quick", "needsHands": true },
+    { "text": "lock my laptop", "want": "quick", "needsHands": true },
+    { "text": "open up my documents folder", "want": "quick", "needsHands": true },
+    { "text": "go to reddit", "want": "quick", "needsHands": true },
+    { "text": "open chat gpt", "want": "quick", "needsHands": true },
+    { "text": "open notepad and then open calculator", "want": "quick", "needsHands": true },
+    { "text": "close word and open chrome", "want": "quick", "needsHands": true },
+    { "text": "look up the price of bitcoin", "want": "quick", "needsHands": true },
+    { "text": "skip this song", "want": "quick", "needsHands": true },
+    { "text": "turn it down", "want": "quick", "needsHands": true },
+    { "text": "open youtube and search for lofi beats", "want": "quick", "needsHands": true },
+    { "text": "open chrome and log into my school portal", "want": "hands", "needsHands": true },
+    { "text": "open notepad and write down my grocery list eggs milk bread", "want": "hands", "needsHands": true },
+    { "text": "close all the tabs except this one", "want": "hands", "needsHands": true },
+    { "text": "open the first video on this page", "want": "hands", "needsHands": true },
+    { "text": "play my discover weekly playlist on spotify", "want": "hands", "needsHands": true },
+    { "text": "open settings and turn on dark mode", "want": "hands", "needsHands": true }
+  ]
+}

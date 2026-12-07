@@ -90,7 +90,9 @@ test('the uninstall run sends one row and ends: no window, no sign-in, at most 4
   const block = ready.slice(0, ready.indexOf('const exam = await examGuard.check();'));
   assert.match(block, /if \(UNINSTALLED\) \{/);
   assert.match(block, /setTimeout\(done, 4000\);/);
-  assert.match(block, /stats\.exit\('uninstall'\)\.catch\(\(\) => \{\}\)\.finally\(done\);\n    return;/);
+  // Eleventh edition: the run opens the uninstall question first, then sends its row; code 7 says the page opened.
+  assert.match(block, /const done = \(\) => app\.exit\(opened \? 7 : 0\);/);
+  assert.match(block, /Promise\.all\(\[shell\.openExternal\(uninstallPageUrl\(\)\)\.then\(\(\) => \{ opened = true; \}, \(\) => \{\}\), stats\.exit\('uninstall'\)\.catch\(\(\) => \{\}\)\]\)\.finally\(done\);\n    return;/);
 });
 
 test('the uninstaller: only on a real uninstall, the app once with --uninstalled, stopped after 8 s, then the one question', () => {

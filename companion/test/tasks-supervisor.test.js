@@ -320,6 +320,60 @@ test('10. boot over a journal left mid-flight marks it interrupted, starts what 
   assert.equal(fourth.sup.boot().length, 0, 'a second boot finds nothing to interrupt');
 });
 
+test('a new ask that ends the running task holds what waits behind it: nothing starts until the person presses Start', async () => {
+  const r = rig({ executor: fakeExecutor('fake', { script: (t) => (t.request === 'first' ? [['started'], ['wait']] : [['started'], ['done', { summary: 'ok' }]]) }) });
+  const a = r.sup.submit({ request: 'first', executor: 'fake' });
+  const b = r.sup.submit({ request: 'second', executor: 'fake' });
+  await settle(4);
+  assert.equal(r.journal.get(b).state, 'queued');
+  assert.equal(r.sup.holdQueued(), 1);
+  await r.sup.cancel(a, 'new ask');
+  await settle(6);
+  assert.equal(r.journal.get(b).state, 'queued', 'it did not start');
+  assert.equal(r.journal.get(b).held, true);
+  assert.equal(r.sup.running(), null);
+  const c = r.sup.submit({ request: 'third', executor: 'fake' });
+  await settle(6);
+  assert.equal(r.journal.get(c).state, 'applied', 'the new ask runs at once, past the held one');
+  assert.equal(r.sup.release(b), true);
+  await settle(6);
+  assert.equal(r.journal.get(b).state, 'applied');
+  assert.equal(r.sup.holdQueued(), 0, 'nothing waiting, nothing held');
+  r.sup.dispose();
+});
+
+test('every task that waits is held, not only the first, and the list hears of each', async () => {
+  const r = rig({ executor: fakeExecutor('fake', { script: () => [['started'], ['wait']] }) });
+  const a = r.sup.submit({ request: 'first', executor: 'fake' });
+  const b = r.sup.submit({ request: 'second', executor: 'fake' });
+  const c = r.sup.submit({ request: 'third', executor: 'fake' });
+  await settle(4);
+  const waiting = [a, b, c].filter((id) => r.journal.get(id).state === 'queued');
+  assert.equal(waiting.length, 2);
+  assert.equal(r.sup.holdQueued(), 2);
+  for (const id of waiting) {
+    assert.equal(r.journal.get(id).held, true);
+    assert.ok(r.sup.events(id).some((e) => e.type === 'held'), 'told');
+  }
+  r.sup.dispose();
+});
+
+test('a new ask over a Hands card holds the queue before the card closes', () => {
+  const index = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8').replace(/\r\n/g, '\n');
+  const fn = /function cardTakes\(text, source, heardAt\) \{[\s\S]*?\n\}\n/.exec(index)[0];
+  const order = [];
+  const run = (answer) => {
+    order.length = 0;
+    const env = { agent: { asking: () => true, spoken: () => answer }, openMicSource: () => false, flash: () => {}, restoreKnotState: () => {},
+      tasks: { supervisor: { holdQueued: () => order.push('hold') } }, stopHands: (why) => order.push('stop ' + why) };
+    return new Function(...Object.keys(env), fn + '\nreturn cardTakes;')(...Object.values(env))('what is this page about', 'voice', 1);
+  };
+  assert.equal(run(null), false, 'the words go on to be answered');
+  assert.deepEqual(order, ['hold', 'stop new ask']);
+  assert.equal(run('no'), true, 'an answer to the card holds nothing');
+  assert.deepEqual(order, []);
+});
+
 test('11. listeners come and go; events(id, limit) reads the tail; nothing from electron', () => {
   const r = rig();
   const got = [];

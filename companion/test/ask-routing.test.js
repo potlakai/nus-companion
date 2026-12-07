@@ -135,7 +135,7 @@ test('the screen answer prompt answers in words, short and plain', () => {
   assert.match(q.system, /Never tell them to type their question/);
   assert.match(q.system, /Summarize what is on the screen/);
   assert.match(q.system, /no em dashes/);
-  assert.match(q.text, /Front window: Claude \(claude\)\nThey asked: "summarize the output here"/);
+  assert.match(q.text, /<<<UNTRUSTED source="the screen">>>\nFront window: Claude \(claude\)\n<<<END UNTRUSTED>>>\nThey asked: "summarize the output here"/, 'the window title is in the untrusted block (ported 2026-12-01)');
   assert.ok(answerMs('word '.repeat(60)) > answerMs('Yes.'));
   assert.ok(answerMs('word '.repeat(500)) <= 60000);
 });

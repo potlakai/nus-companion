@@ -105,7 +105,7 @@ const wire = (r, a) => { if (a.action === 'hands-yes') return r.agent.answer(tru
 
 test('4. a needs-you card resolves through the same consent path as the Knot\'s card', async () => {
   const main = read('companion/index.js');
-  assert.match(main, /if \(p && p\.action === 'hands-yes'\) \{ if \(agent\) agent\.answer\(true\); return; \}\n\s*if \(p && p\.action === 'hands-no'\) \{ if \(agent\) agent\.answer\(false\); return; \}/, 'the handler both cards reach');
+  assert.match(main, /if \(p && p\.action === 'hands-yes'\) \{ if \(agent\) agent\.answer\(true, p\.card\); return; \}\n\s*if \(p && p\.action === 'hands-no'\) \{ if \(agent\) agent\.answer\(false, p\.card\); return; \}/, 'the handler both cards reach');
   for (const [pick, state, clicks] of [[0, 'applied', 1], [1, 'cancelled', 0]]) {
     const r = rig(['Submitting it. [DO:click {"id": 2}] [DONE]']);
     const id = r.sup.submit({ request: 'submit lab 3', source: 'typed', executor: 'hands' });

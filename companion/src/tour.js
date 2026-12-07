@@ -68,7 +68,7 @@ const HANDS_CARD = { title: 'Open Notepad and type a list?', hint: 'It runs on t
 const HELLO_LINE = "Hey, I'm Nūs. That was me. Wanna see what else I can do?";
 const HELLO_UNTYPED_LINE = "Hey, I'm Nūs. I live on your screen. Wanna see what I can do?";
 const HELLO_ACTIONS = [{ id: 'tour-next', label: 'Show me', primary: true }, { id: 'tour-later', label: 'Not now' }];
-const HANDS_DONE_LINE = 'That was me on your mouse. Ask me to do something in any app and I will.';
+const HANDS_DONE_LINE = 'That was me typing. With Hands on, I do things in your apps when you ask.';
 // The action could not see the words land: the card says so, never "that was me".
 const HANDS_UNSURE_LINE = 'I typed that, but I could not see it land. Have a look at Notepad.';
 const NOT_ENGLISH_LINE = 'Nūs speaks English for now.';
@@ -228,7 +228,8 @@ function card(step, info = {}) {
     return Object.assign(base, { kind: 'guide', title: 'I see what you see', body: 'No AI is set up yet, so I will show you on the dashboard.', spoken: 'No AI is set up yet, so I will show you on the dashboard.', status: '', actions: [{ id: 'tour-show', label: 'Show me', primary: true }] });
   }
   if (step === STEP.hands) {
-    if (caps.hands) return Object.assign(base, { kind: 'hands', title: 'I can use the mouse too', body: 'Say yes on the card and I will open Notepad and type a short list while you watch. Press Esc to stop me at any time.', spoken: 'I can use the mouse too. Say yes on the card and watch.', status: '', actions: [] });
+    // Hands switched on already (the tour run again): the card also says it is on and where the switch is.
+    if (caps.hands) return Object.assign(base, { kind: 'hands', title: 'I can use the mouse too', body: 'Say yes on the card and I will open Notepad and type a short list while you watch. Press Esc to stop me at any time.' + (caps.handsOn ? ' Hands is on, so I can do things like this whenever you ask. The switch is in Settings, Voice, Hands.' : ''), spoken: 'I can use the mouse too. Say yes on the card and watch.', status: '', actions: [] });
     return Object.assign(base, { kind: 'hands', title: 'I can use the mouse too', body: 'Hands is not available on this computer yet.', spoken: 'Hands is not available on this computer yet.', status: '', actions: continueActions(false) });
   }
   if (step === STEP.dashboard) return Object.assign(base, { kind: 'dashboard', title: 'The dashboard', body: 'Everything I keep and every setting lives on the dashboard. Here it is, beside this card.', spoken: 'Last thing: the dashboard, where everything lives.', status: '', actions: continueActions(true) });

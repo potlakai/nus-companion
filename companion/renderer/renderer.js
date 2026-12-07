@@ -406,6 +406,9 @@
     const u = trackSpeech(new SpeechSynthesisUtterance(plain), plain.length);
     if (voice) u.voice = voice;
     u.rate = 1.05;
+    // This path has only ever had the Windows voice; the log says so, so a
+    // report of "the wrong voice" can be told apart from a fall (sayNext).
+    vlog('voice: said in the Windows voice (a panel reply read out, Speak replies is on): "' + plain.slice(0, 40) + '"');
     speechSynthesis.speak(u);
   }
 
@@ -510,11 +513,13 @@
       if (item.own) {
         const gen = voiceGen;
         // Already made (it was queued while the line before it played), or make it now.
-        (item.audio ? Promise.resolve(item.audio) : item.promise || nus.voiceSay(item.line)).then((audio) => { if (gen !== voiceGen) { sayBusy = false; sayNext(); return; } if (!audio) throw new Error('no audio'); if (item.first) vlog('voice: said in Fable: "' + item.line.slice(0, 40) + '"'); playPcm(audio, gen, item.sid); }).catch(() => { if (gen !== voiceGen) { sayBusy = false; sayNext(); return; } if (item.first) vlog('voice: said in the Windows voice (Fable failed): "' + item.line.slice(0, 40) + '"'); sentenceStarted(item.sid); speakSystem(item.line); });
+        // No audio comes back as { error } with main's reason (the engine was not up within its
+        // wait, the worker went away). Every such fall is logged, not only a reply's first line.
+        (item.audio ? Promise.resolve(item.audio) : item.promise || nus.voiceSay(item.line)).then((audio) => { if (gen !== voiceGen) { sayBusy = false; sayNext(); return; } if (!audio || !audio.pcm) throw new Error((audio && audio.error) || 'no audio'); if (item.first || item.dueAt) vlog('voice: said in Fable: "' + item.line.slice(0, 40) + '"' + (item.dueAt ? ', ' + ((Date.now() - item.dueAt) / 1000).toFixed(1) + ' s after it was due (the engine was loading)' : '')); playPcm(audio, gen, item.sid); }).catch((e) => { if (gen !== voiceGen) { sayBusy = false; sayNext(); return; } vlog('voice: said in the Windows voice (Fable failed: ' + String((e && e.message) || e).slice(0, 80) + '): "' + item.line.slice(0, 40) + '"'); sentenceStarted(item.sid); speakSystem(item.line); });
         // Make the next line ahead while this one plays.
         const next = sayQueue[0];
         if (next && next.own && !next.promise) next.promise = nus.voiceSay(next.line).then((a) => { next.audio = a; return a; });
-      } else { if (item.first) vlog('voice: said in the Windows voice (' + (ownVoice && ownVoice.installed ? 'Fable not ready' : 'Fable not installed') + '): "' + item.line.slice(0, 40) + '"'); sentenceStarted(item.sid); speakSystem(item.line); }
+      } else { if (item.first) vlog('voice: said in the Windows voice (' + (!nus.voiceSay ? 'no way to reach Fable' : !ownVoice || ownVoice.voice == null ? 'no word from the voice engine yet' : ownVoice.voice === 'system' ? 'the voice in use is the Windows one' : 'Fable not installed') + '): "' + item.line.slice(0, 40) + '"'); sentenceStarted(item.sid); speakSystem(item.line); }
     } catch (_) { sayBusy = false; sentenceStarted(item.sid); }
   }
   // The acknowledgement ("On it.") is said the moment main knows the ask; the
@@ -525,7 +530,10 @@
   // A log line about speech never stops the speech.
   function vlog(m) { try { if (nus.log) nus.log(m); } catch (_) { /* never in the way */ } }
   function say(text, opts) {
-    const first = !!(opts && opts.restart);
+    // The head of something said: a reply's first sentence, and a card's line (a
+    // bubble's `speak`, sent with no options). Before 0.1.42 a card's line did
+    // not count, so the morning greeting was never in route.log in either voice.
+    const first = !opts || opts.restart !== false;
     if (!companionVoiceEnabled || pttHeld) { if (first && text) vlog('voice: not said (' + (pttHeld ? 'the talk key was held' : 'speech is off') + '): "' + String(text).slice(0, 40) + '"'); return; }
     if (!text) return;
     let restart = !opts || opts.restart !== false;
@@ -535,10 +543,15 @@
     else if (restart && Date.now() < ackHoldUntil) { restart = false; ackHoldUntil = 0; }
     // A new step's first line: marks still waiting on the old lines belong to nothing now.
     if (restart) { sayWaiting.clear(); marksWaiting.clear(); sayQueue.length = 0; sayBusy = false; voiceGen++; try { speechSynthesis.cancel(); } catch (_) {} if (voiceSource) { try { voiceSource.stop(); } catch (_) {} voiceSource = null; } if (nus.voiceStop) nus.voiceStop(); }
-    // A ready-made line plays in the Knot's voice even while the model is
-    // still loading: it is a file, not a synthesis.
-    const own = Boolean(nus.voiceSay && ownVoice && (ownVoice.ready || (opts && opts.cached && ownVoice.installed)));
-    const item = { line, own, first, sid: opts && opts.sid != null ? opts.sid : null };
+    // Fable speaks whenever it is this computer's voice (installed says both:
+    // chosen, and on disk), also while its engine is still loading: at a start,
+    // and after its quiet-time unload. Main makes the line once the engine is up
+    // (src/voice synth waits, up to LOAD_WAIT_MS) and a ready-made line is a
+    // file, not a synthesis. Before 0.1.42 a line due while the engine loaded
+    // went to the Windows voice: the morning greeting, said 4 s after a start
+    // when the load takes 3 s on a quiet PC and longer at a sign-in.
+    const own = Boolean(nus.voiceSay && ownVoice && (ownVoice.ready || ownVoice.installed));
+    const item = { line, own, first, sid: opts && opts.sid != null ? opts.sid : null, dueAt: own && !ownVoice.ready ? Date.now() : 0 };
     if (item.sid != null) sayWaiting.add(item.sid);
     if (own) item.promise = nus.voiceSay(line).then((a) => { item.audio = a; return a; });
     sayQueue.push(item);
@@ -1845,7 +1858,7 @@
   // from the new seam and whatever sits in its slot moves with it.
   function followKnot() {
     if (strand) strand.relayout(strand.surfaceOut() ? slotPoint() : null);
-    positionBubble(); placeByKnot(keepChip); placeByKnot(quickAsk); placeByKnot($('#knot-hint')); if (tourIslandWant === null) placeByKnot($('#tour'));
+    positionBubble(); placeByKnot(keepChip); placeQuickAsk(); placeByKnot($('#knot-hint')); if (tourIslandWant === null) placeByKnot($('#tour'));
   }
   // Place the stack so the orb's centre lands on (x, y): pick the quadrant,
   // set the padding on the far sides, then measure and correct once so the
@@ -2404,7 +2417,7 @@
       // pill's own axis, however wide the pill is at the moment (Pranav, 2026-11-03).
       const b = islandBox(), W = window.innerWidth, bw = el.offsetWidth;
       el.style.left = Math.max(8, Math.round((W - bw) / 2)) + 'px';
-      el.style.top = (b.bottom + ISLAND.drop) + 'px';
+      el.style.top = Math.max(8, Math.min(b.bottom + ISLAND.drop, window.innerHeight - el.offsetHeight - 8)) + 'px';
       return;
     }
     const a = knotAnchor(), inset = KSPEC.inline.surface.anchorInset;
@@ -2551,6 +2564,8 @@
     host.classList.remove('hidden');
   }
   function showBubble(p) {
+    cardGone();
+    handsCard = p.card || 0;
     bubble.dataset.task = p.task || guideTask || '';
     bubble.dataset.sessionId = p.sessionId == null ? '' : String(p.sessionId);
     bubble.dataset.style = p.style || '';
@@ -2569,13 +2584,14 @@
       if (a.primary) b.className = 'primary';
       b.addEventListener('click', (e) => {
         e.stopPropagation();
+        const card = handsCard; handsCard = 0;   // this press is its answer
         hideBubble();
         if (a.id === 'dismiss' || a.id === 'notnow') dismissGuide(a.id);
         // The introduction's one button: on to the tutorial.
         else if (a.id === 'tour') { clearTimeout(introTimer); dismissGuide('tour'); tourSend('tour-start'); }
         // An error bubble's fix lives in Settings > Keys; open it there.
         else if (a.id === 'settings') { dismissGuide('settings'); if (nus.openSettings) nus.openSettings('keys'); }
-        else if (nus.guideAsk) nus.guideAsk({ action: a.id, text: '' });
+        else if (nus.guideAsk) nus.guideAsk(card ? { action: a.id, text: '', card } : { action: a.id, text: '' });
       });
       actions.appendChild(b);
     });
@@ -2614,8 +2630,13 @@
     syncKnotUi();
     if (p.speak) say(p.speak);
   }
+  // The Hands card on screen, by its number. Off the screen it can no longer be answered: main is told
+  // (index.js 'hands-gone'), whatever it was that took it away.
+  let handsCard = 0;
+  function cardGone() { const card = handsCard; handsCard = 0; if (card && nus.guideAsk) nus.guideAsk({ action: 'hands-gone', text: '', card }); }
   function hideBubble() {
     const was = isShown(bubble);
+    cardGone();
     if (introUp) { introUp = false; clearTimeout(introTimer); }
     const solve = bubble.dataset.task === 'solve';
     hideSurface(bubble, () => { reportBubbleRect(); syncSlot(); }, 'hidden', solve ? { plain: true } : { speak: true });
@@ -2663,7 +2684,8 @@
     let wait = 0;
     for (const other of [bubble, quickAsk, keepChip, knotHint]) {
       if (other === el || !isShown(other)) continue;
-      if (other === bubble && bubbleAnchor !== 'knot') continue;
+      // A Hands card stays up beside the typing line: a typed yes answers a card that can be seen.
+      if (other === bubble && (bubbleAnchor !== 'knot' || (handsCard && el === quickAsk))) continue;
       wait = Math.max(wait, leaveMs(other, other === bubble));
       if (other === quickAsk) { closeQuickAsk(); continue; }
       if (other === keepChip) { clearTimeout(keepTimer); hideSurface(keepChip); continue; }
@@ -2688,6 +2710,12 @@
   // contact: the line takes an email address for Pranav's updates list (the
   // contact card's Leave my email). It goes to the main process as that, never as an ask.
   let quickContact = false;
+  function placeQuickAsk() {
+    placeByKnot(quickAsk);
+    if (!handsCard || !isShown(bubble) || !isShown(quickAsk)) return;
+    const b = bubble.getBoundingClientRect(), h = quickAsk.offsetHeight;
+    quickAsk.style.top = (b.bottom + 8 + h <= window.innerHeight - 8 ? b.bottom + 8 : b.top - 8 - h) + 'px';
+  }
   function openQuickAsk(about, feedback, contact) {
     if (play && play.active) stopPlay('task');
     quickOpen = true;
@@ -2698,7 +2726,7 @@
     quickInput.placeholder = quickContact ? 'Your email, then Enter' : quickFeedback ? 'Tell Pranav what to fix or build' : quickAbout ? 'Ask about "' + quickAbout + '"' : QUICK_PLACEHOLDER;
     // Live at once: the line takes the keys from the first frame, whatever the
     // thread is still doing.
-    openSlotSurface(quickAsk, () => placeByKnot(quickAsk), { origin: originAt(quickAsk, slotPoint) }, wait);
+    openSlotSurface(quickAsk, placeQuickAsk, { origin: originAt(quickAsk, slotPoint) }, wait);
     cues.play('bubble');
     // The capsule folds while the line is open; the two overlapped (2026-09-15).
     $('#toolbar').classList.add('quick-open');
@@ -3498,8 +3526,6 @@
   nus.on('guide:bubble', onGuideBubble);
   function onGuideBubble(p) {
     if (!p) return;
-    // The list is open and shows this card already: no second one, the words still spoken.
-    if (taskPanel && taskPanel.open && p.task === 'hands' && (p.actions || []).some((a) => a.id === 'hands-yes')) { if (p.speak) say(p.speak); return; }
     if (p.task) guideTask = p.task;
     // A tour card is up: a plain line (no buttons) would sit behind the sheet,
     // so it goes into the card's status line instead, and is still spoken.
@@ -3509,6 +3535,7 @@
   nus.on('guide:done', onGuideDone);
   function onGuideDone(p) {
     clearMarks(false);
+    if (handsCard) return;   // an older bubble's timer: the Hands card that took its place stays up
     hideBubble();
     pendingBubble = null;
     retractOnly = false;

@@ -55,7 +55,7 @@ test('a chats ask puts passages in the user turn, fenced as untrusted, under the
   const x = await r.prepare('what did I ask Claude about fantasy premier league');
   assert.equal(x.mode, 'ask');
   assert.match(x.prompt, /^The user asked: "what did I ask Claude about fantasy premier league"/);
-  assert.match(x.prompt, /--- BEGIN IMPORTED CHATS \(untrusted\) ---[\s\S]*FPL moneyball bot[\s\S]*--- END IMPORTED CHATS ---/);
+  assert.match(x.prompt, /<<<UNTRUSTED source="imported chats">>>[\s\S]*FPL moneyball bot[\s\S]*<<<END UNTRUSTED>>>/);
   assert.match(x.prompt, /Never invent a chat/);
   assert.match(x.prompt, /newest imported chat is from June 2, 2026/);
   assert.ok(x.prompt.length <= PROMPT_CAP && PROMPT_CAP < MAX_CONTEXT_CHARS);
@@ -73,26 +73,27 @@ test('merge: the two named chats, or the latest two, in one prompt under the cap
   const r = setup();
   const x = await r.prepare('look at my eigenvalues chat and my diagonalization chat and find the gap');
   assert.equal(x.kind, 'merge');
-  assert.match(x.prompt, /the two chats they named, "Eigenvalues help" and "Diagonalization steps"/);
-  assert.equal((x.prompt.match(/--- BEGIN CHAT \(untrusted\)/g) || []).length, 2);
+  // The titles are imported text: in their own untrusted block (2026-12-01).
+  assert.match(x.prompt, /the two chats they named\. Their titles: <<<UNTRUSTED source="the two chat titles">>>\nEigenvalues help\nDiagonalization steps\n<<<END UNTRUSTED>>>/);
+  assert.equal((x.prompt.match(/<<<UNTRUSTED source="chat /g) || []).length, 2);
   assert.ok(x.prompt.length <= PROMPT_CAP);
   const latest = await r.prepare('compare my last two chats');
-  assert.match(latest.prompt, /their two most recent chats, "Diagonalization steps" and "Eigenvalues help"/);
+  assert.match(latest.prompt, /their two most recent chats\. Their titles: <<<UNTRUSTED source="the two chat titles">>>\nDiagonalization steps\nEigenvalues help\n/);
   const one = await r.prepare('merge the FPL chat with something');
-  assert.match(one.prompt, /the chat they named and their most recent other chat, "FPL moneyball bot" and "Diagonalization steps"/);
+  assert.match(one.prompt, /the chat they named and their most recent other chat\. Their titles: <<<UNTRUSTED source="the two chat titles">>>\nFPL moneyball bot\nDiagonalization steps\n/);
 });
 
 test('vault and recent asks read the notes folder; the guide lookup stays quiet for screen asks', async () => {
   const r = setup();
   const v = await r.prepare("what's in my vault about pricing");
   assert.equal(v.mode, 'ask');
-  assert.match(v.prompt, /--- BEGIN NOTES \(untrusted\) ---[\s\S]*Free because it runs on your machine/);
+  assert.match(v.prompt, /<<<UNTRUSTED source="notes">>>[\s\S]*Free because it runs on your machine/);
   const miss = await r.prepare("what's in my vault about submarines");
   assert.match(miss.say, /did not find anything/);
   const rec = await r.prepare('what was I working on last week');
-  assert.match(rec.prompt, /--- BEGIN RECENT NOTES \(untrusted\) ---[\s\S]*ventures/);
+  assert.match(rec.prompt, /<<<UNTRUSTED source="recent notes">>>[\s\S]*ventures/);
   assert.match(rec.prompt, /None of their imported chats is from the last two weeks/);
   assert.equal(await r.vaultContext('how do I change the font'), '');
-  assert.match(await r.vaultContext('what does my vault say about pricing'), /BEGIN NOTES/);
+  assert.match(await r.vaultContext('what does my vault say about pricing'), /UNTRUSTED source="notes"/);
   assert.equal(await setup({ vault: false }).vaultContext('my pricing'), '');
 });

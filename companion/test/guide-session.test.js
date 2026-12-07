@@ -386,7 +386,8 @@ test('a replay miss hands the step to the live loop with the saved step as a hin
   await g.start('submit my essay', 'typed');
   const t = last(sent, 'guide:target');
   assert.equal(t.kicker, 'step 1', 'live, not replay');
-  assert.match(prompts[0], /Last time, at this point, the step was: Click Assignments \(control "Assignments \(old\)"\)/);
+  // The saved step names a control by the screen's words: in the untrusted block since 2026-12-01.
+  assert.match(prompts[0], /Last time, at this point, the step was \(use it if it still applies\):\n<<<UNTRUSTED source="a saved step from last time">>>\nClick Assignments \(control "Assignments \(old\)"\)\n<<<END UNTRUSTED>>>/);
   assert.equal(store.get(store.keyFor('chrome', 'submit my essay')).misses, 1);
   g.dismiss('test');
   await g.start('submit my essay', 'typed');

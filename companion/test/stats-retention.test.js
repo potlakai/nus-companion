@@ -25,7 +25,8 @@ const settle = () => new Promise(r => setImmediate(r));
 
 test('the amendment (e) lists, with what amendment (f) added, are the contract lists', () => {
   assert.deepEqual(HOOKS, ['checkin', 'morning_line', 'continue_project', 'reminder_toast', 'autostart_offer', 'my_nus', 'knot_report', 'notice',
-    'winback_d3', 'winback_d7', 'winback_d30', 'share_card', 'quiet_mode', 'contact_card', 'contact_declined', 'dictation_news']);
+    'winback_d3', 'winback_d7', 'winback_d30', 'share_card', 'quiet_mode', 'contact_card', 'contact_declined', 'dictation_news',
+    'hands_offer', 'hands_settings', 'hands_voice']);
   assert.deepEqual(AI_PATHS, ['key', 'claude_code', 'none', 'publik']);
   assert.deepEqual(STRUGGLES, ['homework_start', 'feeds', 'find_in_apps', 'writing', 'remember', 'other']);
   assert.deepEqual(VIAS, ['login', 'manual', 'relaunch']);
@@ -87,7 +88,9 @@ test('engaged goes out once per UTC day, and again the next day', async () => {
   r.clock.t += 24 * 3600 * 1000;
   await r.stats.engaged();
   assert.equal(r.named('engaged').length, 2);
-  assert.deepEqual(r.named('engaged')[0].body.props, {});
+  // Eleventh edition: only the part of the day on this computer's clock, from a fixed list.
+  assert.deepEqual(Object.keys(r.named('engaged')[0].body.props), ['daypart']);
+  assert.ok(['morning', 'afternoon', 'evening', 'night'].includes(r.named('engaged')[0].body.props.daypart));
   r.done();
 });
 

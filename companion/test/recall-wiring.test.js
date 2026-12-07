@@ -83,6 +83,7 @@ test('v2 wiring: export watcher (off switch, never in smoke), meaning search, in
   assert.match(main, /if \(parseRecallAsk\(text\)\) \{ warmRecallBrain\(\); return; \}/, 'the answer prompt warms while the person is still talking');
   assert.match(main, /system: guideSystemPrompt\(answerSystem\(ANSWER_SYSTEM\)\)/, 'warms exactly the prompt answerPlain sends');
   assert.match(main, /const system = answerSystem\(opts\.system \|\| ANSWER_SYSTEM\);/);
+  assert.match(main, /const ANSWER_SYSTEM = \[[\s\S]{0,1600}UNTRUSTED_RULE,\n\]\.join/, 'the untrusted rule is part of the answer prompt (2026-12-01)');
   assert.match(main, /recallTopics: \(\) =>/);
   assert.match(read('companion/src/store.js'), /watchImports: true,\n  watchFolder: '',/);
   const mc = read('src/main-companion.js');

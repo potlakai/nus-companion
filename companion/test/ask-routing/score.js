@@ -20,7 +20,10 @@ async function run() {
     for (const a of set) {
       if (a.needsHands && !hands) continue;
       const r = await simulate(m, a.text, { hands });
-      const got = behaviourOf(r.route);
+      // quick and hands (asks-onestep.json) tell the two ways of doing apart: the reflex layer
+      // (local, instant, free) or Hands. Every other want is scored by behaviour, as before.
+      const precise = a.want === 'quick' || a.want === 'hands';
+      const got = precise && r.route === 'reflex' ? 'quick' : precise && r.route === 'hands' ? 'hands' : behaviourOf(r.route);
       rows.push({ text: a.text, want: a.want, got, route: r.route, why: r.why || '', ok: got === a.want, real: a.real || '' });
     }
     runs[hands ? 'handsOn' : 'handsOff'] = rows;

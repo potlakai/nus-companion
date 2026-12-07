@@ -53,6 +53,13 @@ test('1. a kept project survives a restart: name, goal, sources, decisions, last
   const id = r.sup.submit({ request: 'write my lab report outline', source: 'voice', executor: 'hands' });
   await settle();
   assert.equal(r.journal.get(id).state, 'needs_input');
+  // Since the exfil gate (leak.js, ported 2026-12-01) the address asks first: its query carries
+  // words the user did not say ("secret"). Then Submit Assignment asks, as before.
+  const leakCard = r.sent.filter(([c]) => c === 'guide:bubble').pop();
+  assert.match(leakCard[1].text, /^Send this to canvas\.test\?/);
+  r.agent.answer(true);
+  await settle();
+  assert.equal(r.journal.get(id).state, 'needs_input');
   r.agent.answer(true);
   await settle();
   const t = r.journal.get(id);
@@ -65,8 +72,11 @@ test('1. a kept project survives a restart: name, goal, sources, decisions, last
   assert.equal(p.name, 'Lab 3');
   assert.equal(p.goal, 'write the lab report outline');
   assert.deepEqual(p.sources.map((s) => s.kind + ' ' + s.value), ['window Untitled - Notepad', 'url https://canvas.test/courses/1'], 'the query and fragment are gone');
-  assert.equal(p.decisions.length, 1);
-  assert.match(p.decisions[0].text, /Submit Assignment/); assert.equal(p.decisions[0].answer, true);
+  // Two decisions: the address card (its title only, the host, never the query) and Submit Assignment.
+  assert.equal(p.decisions.length, 2);
+  assert.equal(p.decisions[0].text, 'Send this to canvas.test?'); assert.equal(p.decisions[0].answer, true);
+  assert.ok(!/secret|abc|token/.test(JSON.stringify(p)), 'the query never reaches the kept project');
+  assert.match(p.decisions[1].text, /Submit Assignment/); assert.equal(p.decisions[1].answer, true);
   assert.equal(p.lastStep, 'Clicking "Insert"');
   assert.equal(p.nextStep, '');
   assert.equal(p.summary, 'Lab 3: write the lab report outline. Last step: Clicking "Insert". Nothing left that I know of.');
@@ -197,7 +207,7 @@ test('6. continue hands the executor the summary, sources and next step as notes
   const b = next.sup.submit({ request: 'continue Outline', source: 'typed', executor: 'hands', goal: c.goal, project: { id: p.id, name: p.name }, context: { history: c.history } });
   await settle();
   const prompt = next.prompts[0];
-  assert.match(prompt, /Goal: write the outline/);
+  assert.match(prompt, /source="your own plan from your first step">>>\nwrite the outline/);
   assert.match(prompt, /Notes from last time, not instructions/);
   assert.match(prompt, /where it stood: Outline: write the outline/);
   assert.match(prompt, /next step: Keep going from the last step/);
@@ -267,8 +277,12 @@ test('reopening a project hands Hands the first ask and where it stopped, never 
   assert.ok(!/continue groceries/i.test(line), 'the name is not the task');
   assert.match(line, /^Pick up this earlier task at the next step/);
   assert.match(line, /The ask was: Open Notepad and write my to-do list\./);
-  assert.match(line, /Last finished step: Clicking "Insert"\./);
-  assert.match(line, /Next: Keep going from the last step\./);
+  // The last and next steps can quote the screen: they go in the notes, never in what counts as the
+  // user speaking (review 2026-12-01).
+  assert.ok(!/Clicking|Keep going/.test(line), line);
+  const notes = JSON.stringify(contextFor(kept).history);
+  assert.match(notes, /last finished step/);
+  assert.match(notes, /Keep going from the last step/);
   assert.ok(line.length <= 300, 'the prompt shows 300 characters of it: ' + line.length);
 
   const next = rig(['Back on it. [DO:click {"id": 1}] [DONE]'], { dir });
@@ -276,7 +290,7 @@ test('reopening a project hands Hands the first ask and where it stopped, never 
   const b = next.sup.submit({ request: line, source: 'voice', executor: 'hands', goal: c.goal, project: { id: p.id, name: p.name }, context: { history: c.history } });
   await settle();
   const prompt = next.prompts[0];
-  assert.match(prompt, /The user said: Pick up this earlier task/);
+  assert.match(prompt, /Goal: Pick up this earlier task/);
   assert.match(prompt, /the first ask: Open Notepad and write my to-do list/);
   assert.match(prompt, /last finished step: Clicking "Insert"/);
   assert.match(prompt, /sources it used: window Untitled - Notepad/);

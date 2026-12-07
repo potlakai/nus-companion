@@ -803,7 +803,7 @@ test('second review S3, S7, S11: a watch waits for the person, the switch says w
 });
 
 // ---- what is new (0.1.41): an install that took an update is told what it gives them, first ----
-const NEWS = '2026-12-morning';
+const NEWS = '2026-12-quick';
 // An install that was used on 20 Nov and starts this build eleven days later.
 function updater() {
   const x = rig({ t: new Date(2026, 10, 20, 9, 0, 0).getTime() });
@@ -915,18 +915,21 @@ test('host: what is new is decided at start-up, comes first, keeps its lines, an
   const offer = HOST.slice(HOST.indexOf('function rtTryRoutineOffer('), HOST.indexOf('function rtTryRoutineOffer(') + 600);
   assert.match(offer, /if \(R\.whatsNewDue\(WHATS_NEW_ID\)\) return false;/, 'the routine offer, which comes after a quick command');
   const src = HOST.slice(HOST.indexOf("const WHATS_NEW_ID = "), HOST.indexOf('function appVersion('));
-  const W = new Function(src + '; return { WHATS_NEW_ID, WHATS_NEW_URL, WHATS_NEW_MS, WHATS_NEW_LEAD, WHATS_NEW_MORNING, WHATS_NEW_REST };')();
+  const W = new Function(src + '; return { WHATS_NEW_ID, WHATS_NEW_URL, WHATS_NEW_MS, WHATS_NEW_LEAD, WHATS_NEW_QUICK, WHATS_NEW_MORNING, WHATS_NEW_REST };')();
   assert.equal(W.WHATS_NEW_ID, NEWS);
-  const all = [W.WHATS_NEW_LEAD, W.WHATS_NEW_MORNING].concat(W.WHATS_NEW_REST).join('\n');
-  for (const w of ['morning', 'list', 'where did I leave off', 'draw on your screen', 'check my work', 'Nothing starts by itself unless you choose it']) assert.ok(all.includes(w), w);
-  assert.ok(!W.WHATS_NEW_REST.join(' ').includes('morning'), 'the morning is one line, left out when quick commands are off');
+  const all = [W.WHATS_NEW_LEAD, W.WHATS_NEW_QUICK, W.WHATS_NEW_MORNING].concat(W.WHATS_NEW_REST).join('\n');
+  for (const w of ['morning', 'list', 'where did I leave off', 'drawing on your screen', 'check my work', 'open my downloads folder', 'is Hands on', 'While I run, no app or site opens by itself unless you choose it']) assert.ok(all.includes(w), w);
+  assert.match(W.WHATS_NEW_QUICK, /^Quick commands now open folders and lock your PC: /, 'apps opened before this update too');
+  assert.ok(!/open Spotify|cannot make out|nothing starts by itself|I open it all|your morning, ready/i.test(all), 'no line says more than the app does');
+  assert.ok(!/morning|quick command|open my/i.test(W.WHATS_NEW_REST.join(' ')), 'the two lines that need quick commands are left out when they are off');
+  assert.ok(!/click and type|hands free|study session|red pen|\bpen\b/i.test(all), 'nothing this build does not have, and Hands has its own offer');
   assert.ok(!/\u2014/.test(all), 'no long dash');
-  assert.ok(all.length < 520, 'a card, not a page');
+  assert.ok(all.length < 560, 'a card, not a page');
   assert.equal(W.WHATS_NEW_URL, 'https://potlakai.github.io/nus/new/');
   assert.ok(W.WHATS_NEW_MS >= 120000, 'long enough to read');
   const card = HOST.slice(HOST.indexOf('function rtTryWhatsNew('), HOST.indexOf('// Once, for an install that had Nus before this update'));
   assert.match(card, /if \(!R\.whatsNewDue\(WHATS_NEW_ID\)\) return false;/);
-  assert.match(card, /concat\(quick \? \[WHATS_NEW_MORNING\] : \[\], WHATS_NEW_REST\)\.join\('\\n'\)/);
+  assert.match(card, /concat\(quick \? \[WHATS_NEW_QUICK, WHATS_NEW_MORNING\] : \[\], WHATS_NEW_REST\)\.join\('\\n'\)/);
   assert.match(card, /const canSetUp = quick && !has;/, 'the set-up is one press away when there is no morning yet');
   assert.match(card, /\{ id: 'rt-new-open', label: 'See it all', primary: !canSetUp \}, \{ id: 'rt-ok', label: 'OK' \}/);
   assert.match(card, /rtShow\('whats_new', 'what is new', text, actions, \{ ms: WHATS_NEW_MS, style: 'recall' \}\);\n\s+if \(shown\) \{ R\.whatsNewShown\(WHATS_NEW_ID\);/);

@@ -199,14 +199,14 @@ test('an ask about the whole page, with drawing on, is answered from the screens
   const h = harness({ pageText: async (fg) => (fg && fg.hwnd === 7 ? 'SYLLABUS\nLate work loses ten percent a day.\nFinal exam: December 12.' : null) });
   await h.g.start('summarize this page', 'typed', { answer: 'summarize', page: true });
   assert.equal(h.prompts.length, 1);
-  assert.match(h.prompts[0].turns[0].text, /<<<PAGE\nSYLLABUS\nLate work loses ten percent a day\.\nFinal exam: December 12\.\nPAGE>>>/);
+  assert.match(h.prompts[0].turns[0].text, /<<<UNTRUSTED source="page text">>>\nSYLLABUS\nLate work loses ten percent a day\.\nFinal exam: December 12\.\n<<<END UNTRUSTED>>>/, 'the page words in the untrusted block (ported 2026-12-01)');
   assert.match(h.prompts[0].system, /never mark words that are in the page text but not on the screen/);
   assert.match(h.prompts[0].system, /UNDERLINE/, 'and it may draw');
   assert.ok(h.prompts[0].imageDataUrl, 'the screenshot goes too');
   // No words from the window: still an answer, from the screenshot alone.
   const bare = harness({ pageText: async () => null });
   await bare.g.start('summarize this page', 'typed', { answer: 'summarize', page: true });
-  assert.ok(!/<<<PAGE/.test(bare.prompts[0].turns[0].text));
+  assert.ok(!/source="page text"/.test(bare.prompts[0].turns[0].text));
   // Without the page flag nothing is read from the window.
   let asked = 0;
   const plain = harness({ pageText: async () => { asked += 1; return 'x'.repeat(200); } });

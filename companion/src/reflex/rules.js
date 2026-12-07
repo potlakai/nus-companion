@@ -7,9 +7,13 @@
 // complete, addressed) in the same answer shape, so decide() and the rest of
 // the engine run unchanged. They are conservative: when in doubt the clause is
 // handed to the thinking model or dropped, never fired.
-const { soundsLike } = require('./soundslike');
+const { soundsLike, bestApp } = require('./soundslike');
+// open_folder: the spoken folder -> Electron's app.getPath name.
+const FOLDER_OF = { download: 'downloads', downloads: 'downloads', document: 'documents', documents: 'documents', desktop: 'desktop',
+  picture: 'pictures', pictures: 'pictures', photos: 'pictures', music: 'music', video: 'videos', videos: 'videos' };
 
-const POLITE = '(?:(?:hey|ok|okay|so|um|uh|please|nus|can you|could you|would you|lets|let\'s|now|just|and|then)[\\s,]+)*';
+// "can u", "pls": how people type ("can u open oogle crome").
+const POLITE = '(?:(?:hey|ok|okay|so|um|uh|please|pls|plz|nus|can you|could you|would you|can u|could u|would u|lets|let\'s|now|just|and|then)[\\s,]+)*';
 const lead = (body) => new RegExp('^' + POLITE + '(?:' + body + ')\\b', 'i');
 
 // Order matters: the first rule that matches names the intent.
@@ -26,6 +30,11 @@ const RULES = [
   ['web_search', lead('(?:google |web )?search|google|look up|look for')],
   ['new_tab', lead('(?:open |make )?(?:a )?new (?:empty )?tab')],
   ['close_tab', lead('close (?:this |the )?(?:tab|document|window)')],
+  // 0.1.42 (phase 2 B): one-step asks that went to Hands because the quick layer had no such action.
+  // "Lock the PC": Windows' own lock screen. "Open my downloads folder": the folder in File Explorer.
+  // (Closing an app stays with Hands: the quick layer has no safe way to close one window.)
+  ['lock', lead('lock (?:the |my |this )?(?:pc|computer|laptop|screen|windows|machine|device)')],
+  ['open_folder', lead('(?:open|show|go to|pull up) (?:up )?(?:my |the )?(?:downloads?|documents?|desktop|pictures?|photos|music|videos?) folder|(?:open|show) (?:up )?(?:my |the )?(?:downloads|documents)(?=[\\s.!?]*$)')],
   ['new_item', lead('(?:create|make|start|open) (?:a )?new (?:note|document|file|doc|window)')],
   ['snap_left', lead('(?:snap|move|put) (?:it |this |that |this window |that window |the window )?(?:to the )?left')],
   ['snap_right', lead('(?:snap|move|put) (?:it |this |that |this window |that window |the window )?(?:to the )?right')],
@@ -48,7 +57,8 @@ function answer(choice, confidence, extra) { return Object.assign({ choice, conf
 // A site from the router's list named in the words ("open youtube", "pull up
 // gmail", "go to google calendar"). Keys read as words: spotify_web is "spotify".
 function siteNamed(text, sites) {
-  const lower = String(text || '').toLowerCase();
+  // "chat gpt", "you tube": a name said as two words ("open the chat gpt tab").
+  const lower = String(text || '').toLowerCase().replace(/\bchat\s*g\s*p\s*t\b/g, 'chatgpt').replace(/\byou\s+tube\b/g, 'youtube').replace(/\bg\s*mail\b/g, 'gmail');
   for (const k of sites || []) {
     const word = String(k).replace(/_web$/, '').replace(/_/g, ' ');
     if (new RegExp('\\b' + word + '\\b', 'i').test(lower)) return k;
@@ -106,6 +116,11 @@ function ruleAnswers(clause, { apps = [], sites = [] } = {}) {
       else answers.intent = answer('open_app', 0.45);      // "open the thing": the engine tries the sound of it, then the brain
     }
   }
+  if (intent === 'open_folder') {
+    const f = /\b(downloads?|documents?|desktop|pictures?|photos|music|videos?)\b/i.exec(text);
+    answers.folder = f ? FOLDER_OF[f[1].toLowerCase()] : null;
+    if (!answers.folder) answers.intent = answer('open_folder', 0.45);
+  }
   if (intent === 'open_site') {
     const lower = text.toLowerCase();
     const hit = sites.find((k) => new RegExp('\\b' + k.replace(/_/g, ' ') + '\\b', 'i').test(lower));
@@ -159,7 +174,7 @@ function needsScreen(text) {
 // to type, or two actions in a row. A "how do I" / "where is" ask is never a
 // task: that is the guide. Conservative on purpose; the reflex layer still
 // takes the one-word ones (open, type, search) before this is consulted.
-const TASK_VERB = '(?:open|go to|navigate to|click|tap|press|select|choose|pick|type|write|enter|fill(?: in| out)?|scroll|find|search|look up|look for|play|pause|send|email|e-mail|mail|text|message|dm|reply|post|submit|turn in|hand in|book|order|add|remove|delete|close|save|download|upload|attach|drag|move|rename|sort|filter|apply|sign in|log in|check|compare|read|summari[sz]e|grab|copy|paste|share|watch|list|tidy|clean up|organi[sz]e|set|turn on|turn off|switch|mute|unmute)';
+const TASK_VERB = '(?:open|go to|navigate to|click|tap|press|select|choose|pick|type|write|enter|fill(?: in| out)?|scroll|find|search|look up|look for|play|pause|send|email|e-mail|mail|text|message|dm|reply|post|submit|turn in|hand in|book|order|add|remove|delete|close|quit|exit|save|download|upload|attach|drag|move|rename|sort|filter|apply|sign in|log in|check|compare|read|summari[sz]e|grab|copy|paste|share|watch|list|tidy|clean up|organi[sz]e|set|turn on|turn off|switch|mute|unmute)';
 // Polite openers before the verb: "Hello Nūs, can you email ..." (live
 // 2026-10-13 that form missed the task rules and went to the reflex layer).
 const TASK_LEAD = '(?:(?:hey|hi|hello|yo|ok|okay|so|um|uh|please|nus|nūs|news|can you|could you|would you|will you|can u|lets|let\'s|now|just|go ahead and|i want you to|i need you to|i\'d like you to)[\\s,]+)*';
@@ -318,10 +333,66 @@ function greeting(text) {
 // With Hands on, which asks go straight to it instead of through the reflex
 // layer first: several steps, or a task that names where it happens (unless
 // it is only "open <app>", which the reflex layer does faster).
+// 0.1.42 (Hands was used for simple opens). An ask whose every part is one simple command is the quick layer's: local,
+// instant, free. Open, close, switch to or go to a thing (a short name, nothing after it), search
+// or google, play, pause, next song, volume, mute, lock, minimize, a screenshot, a new tab. Up to
+// three such parts ("close finder and open youtube"). Anything that acts on what is on the screen
+// ("click", "this page", "my liked songs") or says more than a name is not simple.
+const SIMPLE_LEAD = '^\\s*' + POLITE;
+const SIMPLE_PARTS = [
+  // The name may not say where or what else: "open a new tab on notepad" acts inside an app (live
+  // 2026-10-11 the quick layer pressed Ctrl+T in the wrong window), so it stays with Hands.
+  '(?:open(?: up)?|launch|start|switch to|go to|bring up|pull up)\\s+(?:the\\s+|my\\s+|a\\s+)?(?!(?:new|on|in|with|for)\\b)[\\w.\'-]+(?:\\s+(?!(?:on|in|with|for|new)\\b)[\\w.\'-]+){0,3}?(?:\\s+(?:app|application|program|website|site|tab|folder|window))?',
+  '(?:search(?: for)?|google|look up)\\s+(?!.*\\b(?:on this|on the page|here|in this)\\b).{1,80}',
+  '(?:play|resume)(?:\\s+(?:the|some|my))?(?:\\s+(?:music|song|songs|it|that|something))?(?:\\s+on\\s+spotify)?',
+  '(?:pause|stop)(?:\\s+(?:the|my))?\\s+(?:music|song|video|it)',
+  '(?:next|previous|skip)(?:\\s+(?:the|this))?\\s+(?:song|track)',
+  '(?:turn\\s+)?(?:the\\s+)?volume\\s+(?:up|down)|turn (?:it|the (?:volume|music|sound)) (?:up|down)|louder|quieter|(?:un)?mute(?:\\s+(?:the\\s+)?(?:sound|volume|audio))?',
+  'lock (?:the |my |this )?(?:pc|computer|laptop|screen|windows|machine|device)',
+  'minimi[sz]e(?:\\s+(?:this|the))?(?:\\s+window)?|maximi[sz]e(?:\\s+(?:this|the))?(?:\\s+window)?',
+  '(?:take )?(?:a )?screenshot',
+  '(?:open )?(?:a )?new tab',
+];
+const SIMPLE_RE = new RegExp(SIMPLE_LEAD + '(?:' + SIMPLE_PARTS.join('|') + ')(?:[\\s,]+(?:please|for me|now|thanks|real quick))*[\\s.,!?]*$', 'i');
+// Words that make even a short open act on the screen or carry content.
+const NOT_SIMPLE = /\b(?:click|tap|type|write|fill|reply|send|email|message|scroll|select|drag|find|on this|this page|here|liked songs|playlist|and (?:then )?(?:see|tell|check|read)|see what|what'?s|which)\b/i;
+// Sites the quick layer opens by name (router.js SITES), said as words.
+const SITE_WORDS = /\b(?:youtube|gmail|google|github|reddit|instagram|claude|chat ?gpt|calendar|drive|docs|linkedin|amazon|netflix|twitter|x|spotify|[a-z0-9-]+\.(?:com|org|net|ai|io|dev|app|co|edu|gov))\b/i;
+const FOLDER_WORDS = /\b(?:downloads?|documents?|desktop|pictures?|photos|music|videos?) folder\b|\b(?:downloads|documents)\b/i;
+const BROWSER_WORDS = /\b(?:chrome|edge|firefox|brave|opera|arc|browser)\b/i;
+// apps: names from the catalog. With more than one part, each thing opened must be a known app, a
+// site, a folder or a browser ("go to canvas and open lab 3" opens something inside Canvas: Hands).
+// Without the names, only a one-part ask can be called simple.
+function simpleAsk(text, apps) {
+  const t = String(text || '').trim();
+  if (!t || NOT_SIMPLE.test(t)) return false;
+  const parts = t.split(/\s*(?:,\s*(?:and\s+|then\s+)?|\band then\b|\bthen\b|\band\b)\s*/i).filter((p) => p && p.trim());
+  if (!parts.length || parts.length > 3) return false;
+  if (parts.length > 1) {
+    if (!Array.isArray(apps)) return false;
+    const OPEN = new RegExp(SIMPLE_LEAD + '(?:open(?: up)?|launch|start|switch to|go to|bring up|pull up)\\s+(?:the\\s+|my\\s+|a\\s+)?(.+?)[\\s.,!?]*$', 'i');
+    const names = targetNames(apps);
+    for (const p of parts) {
+      const m = OPEN.exec(p.trim());
+      if (!m) continue;
+      const what = m[1].toLowerCase().replace(/\s+(?:app|application|program|website|site|tab|window)$/, '');
+      if (!(names.has(what) || SITE_WORDS.test(what) || FOLDER_WORDS.test(p) || BROWSER_WORDS.test(what) || bestApp(what, apps.map((n) => (typeof n === 'string' ? { key: n, name: n } : n))))) return false;
+    }
+  }
+  // A search on a named site or app ("search youtube for lofi beats") is Hands' (a pinned live bug:
+  // the quick layer's plain web search opened the default browser instead).
+  const SEARCH_PART = new RegExp(SIMPLE_LEAD + '(?:search|google|look up)\\b', 'i');
+  if (!parts.every((p) => SIMPLE_RE.test(p.trim()) && !(SEARCH_PART.test(p) && namesTarget(p)))) return false;
+  // "Open YouTube and search for lofi beats" means search YouTube; the quick layer would search
+  // Google beside it. Only a browser opened first keeps the search quick ("open brave and search").
+  const opensSite = parts.some((p) => new RegExp(SIMPLE_LEAD + '(?:open|go to|pull up|bring up)\\b', 'i').test(p) && !/\b(?:chrome|edge|firefox|brave|opera|arc|browser)\b/i.test(p));
+  return !(opensSite && parts.some((p) => SEARCH_PART.test(p)));
+}
 function handsTakes(text, { hands = false, apps = [] } = {}) {
   if (!hands) return false;
   const t = String(text || '').trim();
   if (!t || !isTask(t)) return false;
+  if (simpleAsk(t, apps)) return false;
   if (multistep(t) || MESSAGE_ASK.test(t)) return true;
   return namesTarget(t, apps) && !bareLaunch(t, apps);
 }
@@ -417,4 +488,4 @@ function createRulesClient({ apps = () => [], sites = [], now = () => Date.now()
   };
 }
 
-module.exports = { ruleAnswers, createRulesClient, needsScreen, asksAboutSelf, isTask, multistep, carriesText, namesTarget, bareLaunch, handsTakes, launchClause, rewriteAsk, asksDue, readsPage, greeting, messageAsk, fieldFollowUp, trimCutOff, endsMidPhrase, RULES };
+module.exports = { ruleAnswers, createRulesClient, needsScreen, asksAboutSelf, isTask, multistep, carriesText, namesTarget, bareLaunch, handsTakes, simpleAsk, launchClause, rewriteAsk, asksDue, readsPage, greeting, messageAsk, fieldFollowUp, trimCutOff, endsMidPhrase, RULES };

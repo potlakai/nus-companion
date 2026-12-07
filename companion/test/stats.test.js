@@ -162,7 +162,7 @@ test('the Companion build wires stats through the host and keeps the words out',
   assert.match(main, /crashHandlers\.setOnCrash\(\(\) => stats\.crash\(\)\)/);
   assert.match(main, /stats\.keyConnected\(provider\)/);
   assert.match(main, /home:stats:source/);
-  assert.match(main, /stats\.boot\(\{ via: process\.argv\.includes\('--autostart'\) \? 'login' : 'manual' \}\)/);
+  assert.match(main, /stats\.boot\(\{ via: process\.argv\.includes\('--autostart'\) \? 'login' : 'manual', autostart: autostart\.state\(\), locale: systemLanguage\(\) \}\)/);
   const companion = read('companion/index.js');
   assert.match(companion, /hooks\.onAsk\(\{ mode:/);
   assert.match(companion, /function noteAsk\(mode, feature, outcome\)/);

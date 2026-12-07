@@ -29,12 +29,12 @@ const { createWarm } = require('../guide/assignment-watch');
 const GUIDE_OPEN = /^(?:(?:hey|ok|okay|so|um|uh|please|nus|nus|can you|could you|would you)[\s,]+)*(?:how (?:do|can|would|should) (?:i|you|we)|how to|help me|show me|where is|where's|where are|where do i|where can i|walk me through|point (?:at|to|me to)|guide me|teach me)\b/i;
 function opensLikeGuideAsk(text) { return GUIDE_OPEN.test(String(text || '').trim()); }
 
-function createReflex({ probe, hands, shell, log, vaultDir, notesFile, onFire, onWillFire, onBrain, onVerb, onSpeak, onIntent, jevClient, spawnFn, routinesFile, onOffer, onOfferClosed, offerDelayMs, onUnavailable, onFocusGuard, refuseSite, onStep, rules = true }) {
+function createReflex({ probe, hands, shell, log, vaultDir, notesFile, onFire, onWillFire, onBrain, onVerb, onSpeak, onIntent, jevClient, spawnFn, routinesFile, onOffer, onOfferClosed, offerDelayMs, onUnavailable, onFocusGuard, refuseSite, onStep, folderPath, rules = true }) {
   const say = log || (() => {});
   // With no classifier key the rules (src/reflex/rules.js) answer the same
   // questions, so the engine still runs: conservative, never a guess fired.
   const client = jevClient || (jev.ready() || !rules ? jev : createRulesClient({ apps: () => apps }));
-  const exec = createExecutor({ probe, hands, shell, log: say, vaultDir, notesFile, spawnFn, refuseSite });
+  const exec = createExecutor({ probe, hands, shell, log: say, vaultDir, notesFile, spawnFn, refuseSite, folderPath });
   const session = { lastApp: '', lastSite: '', lastAction: '' };
   const cache = new Map();
   let apps = [];
@@ -361,7 +361,7 @@ function createReflex({ probe, hands, shell, log, vaultDir, notesFile, onFire, o
   // kept only if Jev says the part before it is a complete action of its own
   // that carries no free text. So "search how to type faster" stays whole (its
   // front half is a search), and "create a new note | type hello" splits.
-  const VERB_AT = /^(?:open|launch|create|make|type|write|search|google|close|switch|snap|take|turn|mute|play|pause|add|remember|remind|maximize|minimize)$/i;
+  const VERB_AT = /^(?:open|launch|create|make|type|write|search|google|close|switch|snap|take|turn|mute|play|pause|add|remember|remind|maximize|minimize|lock)$/i;
   const CARRIES_TEXT = new Set(['type_text', 'web_search', 'remember_note', 'ask', 'guide', 'none', 'brief', 'focus_guard']);
   // "help me make a pivot table": the "make" is part of the ask, not a second
   // command. A clause that opens like a request for guidance is never cut, which

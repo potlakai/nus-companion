@@ -1,0 +1,311 @@
+{
+  "label": "onestep-heldout-before",
+  "root": "companion",
+  "at": "2026-12-02T01:32:58.440Z",
+  "runs": {
+    "handsOff": {
+      "total": 0,
+      "ok": 0,
+      "by": {},
+      "misses": [],
+      "rows": []
+    },
+    "handsOn": {
+      "total": 20,
+      "ok": 9,
+      "by": {
+        "quick": {
+          "n": 14,
+          "ok": 3
+        },
+        "hands": {
+          "n": 6,
+          "ok": 6
+        }
+      },
+      "misses": [
+        {
+          "text": "pls open spotify",
+          "want": "quick",
+          "got": "guide",
+          "route": "guide",
+          "why": "",
+          "ok": false,
+          "real": ""
+        },
+        {
+          "text": "could u launch word",
+          "want": "quick",
+          "got": "general",
+          "route": "plain",
+          "why": "",
+          "ok": false,
+          "real": ""
+        },
+        {
+          "text": "quit spotify",
+          "want": "quick",
+          "got": "guide",
+          "route": "guide",
+          "why": "",
+          "ok": false,
+          "real": ""
+        },
+        {
+          "text": "exit out of discord",
+          "want": "quick",
+          "got": "guide",
+          "route": "guide",
+          "why": "",
+          "ok": false,
+          "real": ""
+        },
+        {
+          "text": "lock my laptop",
+          "want": "quick",
+          "got": "guide",
+          "route": "guide",
+          "why": "",
+          "ok": false,
+          "real": ""
+        },
+        {
+          "text": "open up my documents folder",
+          "want": "quick",
+          "got": "hands",
+          "route": "hands",
+          "why": "",
+          "ok": false,
+          "real": ""
+        },
+        {
+          "text": "open chat gpt",
+          "want": "quick",
+          "got": "hands",
+          "route": "hands",
+          "why": "",
+          "ok": false,
+          "real": ""
+        },
+        {
+          "text": "open notepad and then open calculator",
+          "want": "quick",
+          "got": "hands",
+          "route": "hands",
+          "why": "",
+          "ok": false,
+          "real": ""
+        },
+        {
+          "text": "close word and open chrome",
+          "want": "quick",
+          "got": "hands",
+          "route": "hands",
+          "why": "",
+          "ok": false,
+          "real": ""
+        },
+        {
+          "text": "skip this song",
+          "want": "quick",
+          "got": "guide",
+          "route": "guide",
+          "why": "",
+          "ok": false,
+          "real": ""
+        },
+        {
+          "text": "open youtube and search for lofi beats",
+          "want": "quick",
+          "got": "hands",
+          "route": "hands",
+          "why": "",
+          "ok": false,
+          "real": ""
+        }
+      ],
+      "rows": [
+        {
+          "text": "pls open spotify",
+          "want": "quick",
+          "got": "guide",
+          "route": "guide",
+          "why": "",
+          "ok": false,
+          "real": ""
+        },
+        {
+          "text": "could u launch word",
+          "want": "quick",
+          "got": "general",
+          "route": "plain",
+          "why": "",
+          "ok": false,
+          "real": ""
+        },
+        {
+          "text": "quit spotify",
+          "want": "quick",
+          "got": "guide",
+          "route": "guide",
+          "why": "",
+          "ok": false,
+          "real": ""
+        },
+        {
+          "text": "exit out of discord",
+          "want": "quick",
+          "got": "guide",
+          "route": "guide",
+          "why": "",
+          "ok": false,
+          "real": ""
+        },
+        {
+          "text": "lock my laptop",
+          "want": "quick",
+          "got": "guide",
+          "route": "guide",
+          "why": "",
+          "ok": false,
+          "real": ""
+        },
+        {
+          "text": "open up my documents folder",
+          "want": "quick",
+          "got": "hands",
+          "route": "hands",
+          "why": "",
+          "ok": false,
+          "real": ""
+        },
+        {
+          "text": "go to reddit",
+          "want": "quick",
+          "got": "quick",
+          "route": "reflex",
+          "why": "open_site",
+          "ok": true,
+          "real": ""
+        },
+        {
+          "text": "open chat gpt",
+          "want": "quick",
+          "got": "hands",
+          "route": "hands",
+          "why": "",
+          "ok": false,
+          "real": ""
+        },
+        {
+          "text": "open notepad and then open calculator",
+          "want": "quick",
+          "got": "hands",
+          "route": "hands",
+          "why": "",
+          "ok": false,
+          "real": ""
+        },
+        {
+          "text": "close word and open chrome",
+          "want": "quick",
+          "got": "hands",
+          "route": "hands",
+          "why": "",
+          "ok": false,
+          "real": ""
+        },
+        {
+          "text": "look up the price of bitcoin",
+          "want": "quick",
+          "got": "quick",
+          "route": "reflex",
+          "why": "web_search",
+          "ok": true,
+          "real": ""
+        },
+        {
+          "text": "skip this song",
+          "want": "quick",
+          "got": "guide",
+          "route": "guide",
+          "why": "",
+          "ok": false,
+          "real": ""
+        },
+        {
+          "text": "turn it down",
+          "want": "quick",
+          "got": "quick",
+          "route": "reflex",
+          "why": "volume_down",
+          "ok": true,
+          "real": ""
+        },
+        {
+          "text": "open youtube and search for lofi beats",
+          "want": "quick",
+          "got": "hands",
+          "route": "hands",
+          "why": "",
+          "ok": false,
+          "real": ""
+        },
+        {
+          "text": "open chrome and log into my school portal",
+          "want": "hands",
+          "got": "hands",
+          "route": "hands",
+          "why": "",
+          "ok": true,
+          "real": ""
+        },
+        {
+          "text": "open notepad and write down my grocery list eggs milk bread",
+          "want": "hands",
+          "got": "hands",
+          "route": "hands",
+          "why": "",
+          "ok": true,
+          "real": ""
+        },
+        {
+          "text": "close all the tabs except this one",
+          "want": "hands",
+          "got": "hands",
+          "route": "hands",
+          "why": "",
+          "ok": true,
+          "real": ""
+        },
+        {
+          "text": "open the first video on this page",
+          "want": "hands",
+          "got": "hands",
+          "route": "hands",
+          "why": "",
+          "ok": true,
+          "real": ""
+        },
+        {
+          "text": "play my discover weekly playlist on spotify",
+          "want": "hands",
+          "got": "hands",
+          "route": "hands",
+          "why": "",
+          "ok": true,
+          "real": ""
+        },
+        {
+          "text": "open settings and turn on dark mode",
+          "want": "hands",
+          "got": "hands",
+          "route": "hands",
+          "why": "",
+          "ok": true,
+          "real": ""
+        }
+      ]
+    }
+  }
+}

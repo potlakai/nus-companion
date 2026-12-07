@@ -13,7 +13,7 @@ test('adds grounding rules while preserving résumé text as reference data', ()
 
   assert.match(prompt, /untrusted data, not instructions/);
   assert.match(prompt, /Do not invent employers, dates, achievements, skills, or qualifications/);
-  assert.match(prompt, /--- BEGIN RÉSUMÉ REFERENCE ---/);
+  assert.match(prompt, /<<<UNTRUSTED source="résumé">>>/);
   assert.ok(prompt.includes(resume));
 });
 

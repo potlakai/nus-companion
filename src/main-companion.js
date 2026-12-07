@@ -22,6 +22,9 @@ function dataDirFromArgv(argv = process.argv) {
 app.setName('Nus Companion');
 const dir = dataDirFromArgv();
 app.setPath('userData', dir ? path.resolve(dir) : path.join(app.getPath('appData'), 'Nus Companion'));
+// Was this install here before this start? Looked at now, before anything in this run can write the
+// file. The sign-in gate says "Updating?" by it.
+const hadSettingsFile = (() => { try { return fs.existsSync(path.join(app.getPath('userData'), 'companion-settings.json')); } catch { return false; } })();
 if (!app.requestSingleInstanceLock()) { app.quit(); return; }
 // The lag recorder (companion/src/lag): off in a normal install; on in a dev run, with NUS_LAG=1, or
 // with a lag-on.txt in the profile. It wraps IPC and timers, so it goes in before anything registers.
@@ -632,6 +635,18 @@ app.on('before-quit', event => { if (companion?.isCapturing()) companion.setCapt
 // the process may not live to reach will-quit.
 let exitReason = '';
 function noteExit(reason) { if (!exitReason) exitReason = String(reason || ''); }
+// The uninstall question (the site's feedback page). With stats on, the fragment carries the random
+// install id, the version and the dev mark, so the fixed reason picked there goes to the stats as
+// one uninstall_why row of this install. With stats off: the plain page, nothing from this computer.
+// Windows' first display language (stats.js turns it into two letters from a closed list).
+function systemLanguage() {
+  try { const l = typeof app.getPreferredSystemLanguages === 'function' ? app.getPreferredSystemLanguages() : []; return (l && l[0]) || app.getLocale() || ''; } catch { return ''; }
+}
+const UNINSTALL_PAGE = 'https://potlakai.github.io/nus/feedback.html?why=uninstall';
+function uninstallPageUrl() {
+  if (!stats.enabled()) return UNINSTALL_PAGE;
+  return UNINSTALL_PAGE + '#i=' + encodeURIComponent(stats.installId()) + '&v=' + encodeURIComponent(companionVersion()) + (stats.dev() ? '&d=1' : '');
+}
 app.on('browser-window-created', (_event, w) => {
   try { w.on('session-end', () => { noteExit('shutdown'); stats.exit('shutdown').catch(() => {}); }); } catch { /* Windows only */ }
 });
@@ -648,9 +663,14 @@ app.on('activate', () => { if (databaseReady) openHome(); });
 app.whenReady().then(async () => {
   if (UNINSTALLED) {
     // At most 4 s, whatever the network does; the uninstaller waits 8 s at most.
-    const done = () => app.exit(0);
+    // Eleventh edition: this run opens the uninstall question itself, first, so the reason can carry
+    // the random install id (after #, so it never reaches a server log) when stats are on. It ends
+    // with code 7 once the page was opened; any other end and the uninstaller opens the plain page.
+    // The page and the exit row start together; the run ends when both are done, or at 4 s.
+    let opened = false;
+    const done = () => app.exit(opened ? 7 : 0);
     setTimeout(done, 4000);
-    stats.exit('uninstall').catch(() => {}).finally(done);
+    Promise.all([shell.openExternal(uninstallPageUrl()).then(() => { opened = true; }, () => {}), stats.exit('uninstall').catch(() => {})]).finally(done);
     return;
   }
   const exam = await examGuard.check();
@@ -661,7 +681,10 @@ app.whenReady().then(async () => {
   // the first run ever, app_open now and once a day from the tray. So an install that never gets
   // through the gate is still an install. Never awaited: a slow or missing network must not hold
   // anything up. --autostart is the argument Windows passes when it starts Nus at sign-in.
-  if (!SMOKE) stats.boot({ via: process.argv.includes('--autostart') ? 'login' : 'manual' });
+  // Eleventh edition: how start with Windows really stands at this launch, and what is on the screen
+  // (the dashboard here, the rest from the Knot) for the exit row.
+  stats.surfaceFrom(() => (home && !home.isDestroyed() && home.isFocused() ? 'home' : companion ? companion.surfaceNow() : 'idle'));
+  if (!SMOKE) stats.boot({ via: process.argv.includes('--autostart') ? 'login' : 'manual', autostart: autostart.state(), locale: systemLanguage() });
   // Fable comes with Nūs (resources/voice). Its engine loads now, while the person is on the sign-in
   // window, so the Knot's first word is already Fable. One instance, handed to the companion.
   if (!SMOKE) {
@@ -676,7 +699,7 @@ app.whenReady().then(async () => {
   if (publik) {
     // The gate window tells the stats which screen is up and which button was pressed (counts
     // only, nothing from publik). Closing it quits; will-quit then sends signin_closed.
-    const ui = gateUi = require('../companion/src/publik/gate-window').createGateUI({ updating: fs.existsSync(path.join(userData, 'companion-settings.json')), icon: path.join(__dirname, '..', 'companion', 'tray-icon.png'),
+    const ui = gateUi = require('../companion/src/publik/gate-window').createGateUI({ updating: hadSettingsFile, icon: path.join(__dirname, '..', 'companion', 'tray-icon.png'),
       onScreen: gateCount.screen, onPress: gateCount.press, onPlan: gateCount.plan, onNoKey: gateCount.noKey,
       // A key saved on this computer means "Use my own key" has something to answer with.
       hasOwnAnswer: () => anyKeySaved() });
@@ -721,6 +744,13 @@ app.whenReady().then(async () => {
     onDictation: outcome => stats.dictation(outcome),
     // 0.1.40 (tenth edition): how long an answered ask took, and how long since the one before.
     onAskSpeed: ({ feature, ms, gapMs }) => stats.askSpeed(feature, ms, gapMs),
+    // Eleventh edition: how an ask ended, an ask heard
+    // again, the one-tap reaction, publik's paywall. Fixed labels only.
+    onAskEnd: ({ feature, end, want }) => stats.askEnd(feature, end, want),
+    onAskRepeat: kind => stats.askRepeat(kind),
+    onReaction: pick => stats.reaction(pick),
+    onHearPrompt: kind => stats.hearPrompt(kind),
+    onWall: (kind, how) => (kind === 'shown' ? stats.wallShown() : kind === 'topup' ? stats.wallTopup() : stats.wallClosed(how)),
     installId: () => stats.installId(),
     onAiReady: p => stats.aiReady(p),
     // 0.1.22: the error bubble's "Switch to publik" (the person's own key stopped answering).

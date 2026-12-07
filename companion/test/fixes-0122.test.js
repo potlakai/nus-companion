@@ -52,7 +52,7 @@ test('the switch button is wired: answer bubble, guide, the no-AI bubbles, and i
   const main = read('src/main-companion.js');
   assert.match(main, /publikSwitch: \(\) => \{\s*if \(!publik \|\| !publik\.canSwitch\(\)\) return false;/);
   // The unknown-id path in the overlay page forwards the press to the main process.
-  assert.match(read('companion/renderer/renderer.js'), /else if \(nus\.guideAsk\) nus\.guideAsk\(\{ action: a\.id, text: '' \}\)/);
+  assert.match(read('companion/renderer/renderer.js'), /else if \(nus\.guideAsk\) nus\.guideAsk\([^\n]*\{ action: a\.id, text: '' \}\)/);
 });
 
 test('the switch is only offered to someone signed in with publik who answers another way', () => {
@@ -150,5 +150,5 @@ test('the build config and publik\'s module carry the same release version', () 
   const mod = /const APP_VERSION = "(\d+\.\d+\.\d+)";/.exec(read('companion/src/publik/publik.js'));
   assert.ok(build && mod, 'both name a version');
   assert.equal(mod[1], build[1]);
-  assert.equal(build[1], '0.1.41');
+  assert.equal(build[1], '0.1.42');
 });

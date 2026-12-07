@@ -45,7 +45,21 @@ function createAutostart(o) {
     cleanup();
     return true;
   }
-  return { apply, cleanup };
+  // How start with Windows really stands at this launch, as Windows has it (the person can turn it
+  // off in Task Manager's Startup apps or Settings without telling Nūs): 'on', 'off', or null when
+  // nothing can be read (a dev run, not Windows). Our own item, by its fixed name, enabled or not;
+  // without that list, whether this exe will start at sign-in at all.
+  function state() {
+    if (!live()) return null;
+    try {
+      const s = app.getLoginItemSettings({ path: execPath, args: [ARG] }) || {};
+      const mine = Array.isArray(s.launchItems) ? s.launchItems.find((i) => i && i.name === ENTRY) : null;
+      if (mine) return mine.enabled === false ? 'off' : 'on';
+      if (typeof s.executableWillLaunchAtLogin === 'boolean') return s.executableWillLaunchAtLogin ? 'on' : 'off';
+      return s.openAtLogin ? 'on' : 'off';
+    } catch (e) { log('[autostart] ' + e.message); return null; }
+  }
+  return { apply, cleanup, state };
 }
 
 // The arguments of a copy that Windows started at sign-in.

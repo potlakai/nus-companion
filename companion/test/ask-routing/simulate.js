@@ -21,6 +21,12 @@ const APPS = [
   { key: 'google_chrome', name: 'Google Chrome', describe: 'Google Chrome (chrome, the browser)' },
   { key: 'word', name: 'Word', describe: 'Word (microsoft word, word)' },
   { key: 'settings', name: 'Settings', describe: 'Settings (windows settings)' },
+  // Phase 2 B (2026-12-01): apps people ask for by name, as a Start menu would list them.
+  { key: 'file_explorer', name: 'File Explorer', describe: 'File Explorer (explorer, files, my files)' },
+  { key: 'task_manager', name: 'Task Manager', describe: 'Task Manager' },
+  { key: 'calculator', name: 'Calculator', describe: 'Calculator (calc)' },
+  { key: 'brave', name: 'Brave', describe: 'Brave (brave browser)' },
+  { key: 'discord', name: 'Discord', describe: 'Discord' },
 ];
 
 function load(root) {
@@ -45,7 +51,7 @@ function load(root) {
 // nothing is ever fired. -> { fired: [intent], brain: 'text' | '' }
 async function reflexPass(m, text) {
   const GUIDE_OPEN = /^(?:(?:hey|ok|okay|so|um|uh|please|nus|can you|could you|would you)[\s,]+)*(?:how (?:do|can|would|should) (?:i|you|we)|how to|help me|show me|where is|where's|where are|where do i|where can i|walk me through|point (?:at|to|me to)|guide me|teach me)\b/i;
-  const VERB_AT = /^(?:open|launch|create|make|type|write|search|google|close|switch|snap|take|turn|mute|play|pause|add|remember|remind|maximize|minimize)$/i;
+  const VERB_AT = /^(?:open|launch|create|make|type|write|search|google|close|switch|snap|take|turn|mute|play|pause|add|remember|remind|maximize|minimize|lock)$/i;
   const CARRIES = new Set(['type_text', 'web_search', 'remember_note', 'ask', 'guide', 'none', 'brief', 'focus_guard']);
   const PASS_FILLER = /^\s*(?:(?:alright|okay|ok|great|cool|nice|hmm+|uh+|um+|yeah|yes|no|right|so|well|hold on|one sec|wait|it's okay|its okay|never mind|nevermind|thanks|thank you)[\s.,!?]*)+$/i;
   const decide = (clause) => m.router.route(clause, { final: true, apps: APPS, context: {}, jev: m.client, log: () => {} });

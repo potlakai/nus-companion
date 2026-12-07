@@ -3,7 +3,7 @@
 // not match those to Notepad. This is the sound half: when Jev is sure the
 // person wants an app opened but cannot say which, compare what was heard with
 // every app's spoken names by spelling distance and take a clear winner.
-const VERB = /^(?:(?:can|could|would) you |please |and |then |now |lets |let's |just )*(?:open(?: up)?|launch|start|go to|switch to|bring up|pull up)\s+(?:the |my |a |an )?/i;
+const VERB = /^(?:(?:can|could|would) (?:you|u) |please |pls |and |then |now |lets |let's |just )*(?:open(?: up)?|launch|start|go to|switch to|bring up|pull up)\s+(?:the |my |a |an )?/i;
 const TAIL = /\s+(?:app|application|program|window|for me|please|now|real quick)[\s.,!?]*$/i;
 
 const squash = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -40,7 +40,12 @@ const MARGIN = 0.1;
 function soundsLike(clause, apps) {
   const m = VERB.exec(String(clause || '').trim());
   if (!m) return null;
-  const heard = String(clause).trim().slice(m[0].length).replace(TAIL, '').replace(/[.,!?]+$/, '').trim();
+  return bestApp(String(clause).trim().slice(m[0].length), apps);
+}
+// The app a spoken name (with no verb in front) most likely means, or null. Used by open_app
+// through soundsLike.
+function bestApp(name, apps) {
+  const heard = String(name || '').replace(TAIL, '').replace(/[.,!?]+$/, '').trim();
   if (squash(heard).length < 4 || heard.split(/\s+/).length > 3) return null;
   // "open canvas" for "Canvas Student": the spoken word is the whole first
   // word of the name. That counts as a near-exact match; a word cut short
@@ -65,4 +70,4 @@ function soundsLike(clause, apps) {
   return best;
 }
 
-module.exports = { soundsLike, similarity, spokenNames };
+module.exports = { distance, soundsLike, bestApp, similarity, spokenNames };

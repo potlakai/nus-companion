@@ -4,6 +4,7 @@
 // and not from the model. Anything that fails validation becomes "I couldn't
 // find it", never a thread: a wrong pointer is worse than none.
 'use strict';
+const { wrapUntrusted, UNTRUSTED_RULE } = require('../untrusted');
 
 const MAX_ELEMENTS = 150;
 // 2026-09-15: these were 0.5 / 0.6 / 0.75 and turned a real control from the
@@ -45,6 +46,7 @@ const SYSTEM = [
   '- [DONE] when the goal is reached or nothing more needs clicking; then the sentence is a short closing line and the point is none.',
   '- If the front window is not the app the goal needs, the sentence says which app to open, point none.',
   '- Plain words. Never say "I can see" and never describe the screenshot. Never say ids, coordinates or tags out loud; they only go in the tags.',
+  '- ' + UNTRUSTED_RULE,
 ].join('\n');
 
 // NUS_GUIDE_PLAN=inline: the model also says what it expects the following
@@ -69,12 +71,16 @@ function buildPointRequest(input) {
   const history = (input.history || []).map((h, i) => `${i + 1}. ${clip(h.instruction, 100)}${h.outcome ? ' (' + h.outcome + ')' : ''}`);
   const text = [
     'Goal: ' + clip(input.task, 300),
-    'Front window: ' + clip(input.window && input.window.title, 120) + (input.window && input.window.process ? ' (' + input.window.process + ')' : ''),
     'Steps already done:',
     history.length ? history.join('\n') : '(none yet)',
-    'Controls in the front window (id | type | name | box x,y,w,h as fractions of the screen):',
-    lines.length ? lines.join('\n') : '(none available: use a bbox with a label, or null)',
-    ...(input.hint && input.hint.instruction ? ['', 'Last time, at this point, the step was: ' + clip(input.hint.instruction, 100) + (input.hint.target && input.hint.target.name ? ' (control "' + clip(input.hint.target.name, 60) + '")' : '') + '. Use it if it still applies.'] : []),
+    // The window title and control names are the screen's words: wrapped.
+    wrapUntrusted('the screen', [
+      'Front window: ' + clip(input.window && input.window.title, 120) + (input.window && input.window.process ? ' (' + input.window.process + ')' : ''),
+      'Controls in the front window (id | type | name | box x,y,w,h as fractions of the screen):',
+      lines.length ? lines.join('\n') : '(none available: use a bbox with a label, or null)',
+    ].join('\n')),
+    // A saved step names a control by what the screen called it: in the block (2026-12-01).
+    ...(input.hint && input.hint.instruction ? ['', 'Last time, at this point, the step was (use it if it still applies):', wrapUntrusted('a saved step from last time', clip(input.hint.instruction, 100) + (input.hint.target && input.hint.target.name ? ' (control "' + clip(input.hint.target.name, 60) + '")' : ''))] : []),
     // A follow-up: what was just done, so "and how do I resize it" has an "it".
     ...(input.previous && input.previous.task ? ['', 'Just before this the user asked: ' + clip(input.previous.task, 200) + (input.previous.steps && input.previous.steps.length ? '. Steps they did: ' + input.previous.steps.map((st) => clip(st, 80)).join('; ') : '') + '. This ask probably continues from there.'] : []),
     '',

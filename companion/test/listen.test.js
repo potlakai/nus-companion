@@ -179,6 +179,6 @@ test('the Knot heard back is nothing: its own lines, whole, and never a person\'
   const main = require('fs').readFileSync(require('path').join(__dirname, '..', 'index.js'), 'utf8');
   const route = main.slice(main.indexOf('async function routeUtterance('));
   assert.ok(route.indexOf('heardBack(text)') > 0 && route.indexOf('heardBack(text)') < route.indexOf('getReflex()'), 'before the reflex layer can fire');
-  assert.match(route, /heardBack\(text\) && !\(agent && agent\.asking\(\)\)/, 'with a card up the words answer the card');
+  assert.match(route, /agent\.asking\(\) && handsConsent\.bareAnswer\(text\) && cardTakes\(text, source, heardAt\)\) return;\n[^\n]*heardBack\(text\)/, 'with a card up a yes or no answers the card first');
   assert.match(main, /onPartial: \(text, meta\) => \{ showHeard\(text\); if \(ptt\.heldText \|\| heardBack\(text\)/, 'a partial cannot fire it either');
 });

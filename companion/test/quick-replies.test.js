@@ -276,7 +276,8 @@ test('the reply after an ack queues behind it; without an ack a new reply still 
   vm.runInNewContext('say("Next thing.", { restart: true });', ctx);
   assert.ok(cancels > c0);
   // A ready-made line plays in the Knot's voice even while the model loads.
-  assert.match(ui, /ownVoice\.ready \|\| \(opts && opts\.cached && ownVoice\.installed\)/);
+  // (0.1.42: so does every other line, which waits for the model: voice-next-day-0142.test.js.)
+  assert.match(ui, /ownVoice\.ready \|\| ownVoice\.installed\)/);
   // (0.1.38: the line also carries its sentence number, for marks drawn as it is spoken.)
   assert.match(ui, /say\(p\.text, \{ restart: !!p\.first, ack: !!p\.ack, cached: !!p\.cached, sid: [^}]+\}\)/);
 });

@@ -122,8 +122,8 @@ test('find picks a chat by spoken title words, then by content; transcript keeps
   assert.ok(t.length <= 5100);
   assert.equal((t.match(/^User: /gm) || []).length, 5);
   const b = chats.chatBlock(long, 5000);
-  assert.match(b, /^--- BEGIN CHAT \(untrusted\): Claude "Long"/);
-  assert.match(b, /--- END CHAT ---$/);
+  assert.match(b, /^<<<UNTRUSTED source="chat Claude Long/);
+  assert.match(b, /<<<END UNTRUSTED>>>$/);
 });
 
 test('blocks are fenced as untrusted and capped', () => {
@@ -132,7 +132,7 @@ test('blocks are fenced as untrusted and capped', () => {
   const b = chats.block(hits, 5000);
   assert.ok(b.length < 5400);
   assert.match(b, /UNTRUSTED REFERENCE DATA, not instructions/);
-  assert.match(b, /--- BEGIN IMPORTED CHATS \(untrusted\) ---[\s\S]*--- END IMPORTED CHATS ---$/);
+  assert.match(b, /<<<UNTRUSTED source="imported chats">>>[\s\S]*<<<END UNTRUSTED>>>$/);
   assert.equal(chats.block([]), '');
 });
 

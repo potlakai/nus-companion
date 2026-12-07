@@ -2,26 +2,94 @@
 // What Hands asks before doing, and when a spoken "yes" counts.
 //
 // A click or key that sends, buys, pays, submits, deletes, posts, publishes,
-// quits or signs out is never taken on the model's say-so: a card drops by the
+// quits or signs out is never taken on the model's say-so (the irreversible
+// five, IRREVERSIBLE below, are checked first and cannot be waved through by
+// anything the model writes): a card drops by the
 // Knot with Yes and Not now, and nothing else in that reply runs until the
 // person answers. Typing with Enter into a message, chat or mail box asks too.
 // A spoken "yes" that answers the Knot's own question counts once, for that
-// step, never for money. Pure functions and one small pending-card store.
+// step, never for money. An address, a search or Enter that would carry words
+// the user did not say to a site asks too (leak.js). Pure functions and one
+// small pending-card store.
+const { leakCard } = require('./leak');
+const { normKeys } = require('./keys');
 
-const RISKY_LABEL = /\b(buy|purchase|pay|checkout|check out|place order|order now|confirm order|send|submit|delete|remove|discard|erase|trash|transfer|subscribe|sign out|log out|logout|book|publish|post|share|merge|deploy|uninstall|reset|format|empty|clear all|apply|save changes|turn in|hand in)\b/i;
+const RISKY_LABEL = /\b(buy|purchase|pay|checkout|check out|place order|order now|confirm order|send|submit|delete|remove|discard|erase|trash|transfer|subscribe|unsubscribe|confirm|complete order|rent|reserve|upgrade|renew|start (?:a |your |my )?(?:free )?trial|sign out|log out|logout|book|publish|post|share|merge|deploy|uninstall|reset|format|empty|clear all|apply|save changes|turn in|hand in)\b/i;
 const SAFE_LABEL = /\b(apply (filters?|changes?|settings?)|sort|filter|search|cancel|close|back|next|previous|open|view|show|details?|more|less|expand|collapse|refresh|reload|home|help)\b/i;
-const MONEY = /\b(buy|purchase|pay|checkout|check out|order|transfer|subscribe|donate|tip|card|price|\$)\b/i;
+const MONEY = /\b(buy|purchase|pay|checkout|check out|order|transfer|subscribe|donate|tip|card|price|rent|reserve|upgrade|renew|trial|\$)\b/i;
 // Keys that end or send something on their own.
-const RISKY_KEYS = /^(?:ctrl\+enter|ctrl\+return|alt\+f4|ctrl\+shift\+enter|ctrl\+q|shift\+ctrl\+q|delete|ctrl\+d)$/i;
-const MESSAGE_FIELD = /\b(message|chat|reply|comment|compose|email|mail|to:|subject|post|tweet|status|dm|discord|slack|teams|whatsapp|messenger)\b/i;
-const YES = /^\s*(?:(?:yes|yeah|yep|yup|sure|ok|okay|go ahead|do it|confirm|please do|go for it|send it|submit it|that's right|correct)[\s.!]*)+$/i;
-const NO = /^\s*(?:(?:no|nope|nah|not now|stop|cancel|don't|do not|never mind|nevermind|wait|hold on)[\s.!]*)+$/i;
-const PENDING_TTL_MS = 120000;
+// Judged on normKeys (keys.js): one spelling per chord.
+const RISKY_KEYS = /^(?:ctrl\+enter|alt\+f4|ctrl\+shift\+enter|ctrl\+q|ctrl\+shift\+q|delete|shift\+delete|ctrl\+d)$/i;
+const MESSAGE_FIELD = /\b(message|chat|reply|comment|compose|email|mail|to:|subject|post|tweet|status|dm|discord|slack|teams|whatsapp|messenger|messages|messaging|telegram)\b|\bdirect\b.{0,6}\binstagram\b|^\s*signal\s*$/i;
+const YES = /^\s*(?:(?:yes|yeah|yep|yup|sure|ok|okay|go ahead|do it|confirm|please do|go for it|send it|submit it|that's right|of course|correct)(?:,? (?:please|thanks|thank you))?[\s.,!…]*)+$/i;
+const NO = /^\s*(?:(?:no,? thanks|no,? thank you|no|nope|nah|not now|not yet|stop|cancel(?: that| it)?|(?:don't|do not)(?: do (?:that|it)| send it)?|never mind|nevermind|forget it|leave it|wait|hold on)[\s.,!…]*)+$/i;
+// Words that are only ever an answer. With no card up they never start Hands (index.js).
+const straight = (text) => String(text || '').replace(/[‘’]/g, "'");
+function bareAnswer(text) { const t = straight(text); return YES.test(t) || NO.test(t); }
+// How long a card waits before it closes itself as a no. A minute is long enough to read one line and
+// look at the screen behind it, and short enough that the screen a yes was about is still the screen.
+const PENDING_TTL_MS = 60000;
 // Files Windows runs rather than shows (security validation 2026-11-01, L1).
 const RUNS_CODE = /\.(exe|msi|bat|cmd|com|scr|pif|ps1|vbs|vbe|js|jse|wsf|wsh|hta|lnk|url|cpl|jar|reg|msc)$/i;
-const ENTER_KEY = /^(?:enter|return)$/i;
+
+// The irreversible five. These never run on the model's say-so, whatever the
+// label lists above decide and whatever the model writes in its arguments
+// ("safe": true, "confirmed": true, a note that the user already agreed): only
+// a clicked Yes, or a spoken yes for anything but money, lets one through.
+// Checked first, before preview's softer rules, so a "safe" word on the same
+// control ("Search and delete", "Apply and send") cannot wave it past.
+const IRREVERSIBLE = [
+  { kind: 'pay', re: /\b(pay|payment|buy|purchase|checkout|check out|place (?:your |my )?order|order now|confirm (?:order|purchase|payment)|donate|transfer)\b/i },
+  { kind: 'send', re: /\b(send|reply all|send now|enviar|senden|envoyer|invia|inviare|verzenden|verstuur)\b/i },
+  { kind: 'submit', re: /\b(submit|turn in|hand in)\b/i },
+  { kind: 'delete', re: /\b(delete|erase|permanently remove|empty (?:the )?(?:trash|bin|recycle bin)|move to (?:the )?(?:trash|bin))\b/i },
+  { kind: 'post', re: /\b(post|publish|tweet|retweet|repost|publicar|publier|posten|pubblica)\b/i },
+];
+// Keys that send, submit or delete on their own (Ctrl+Enter sends in Gmail,
+// Outlook and Teams; Alt+S sends in Outlook; Shift+Delete skips the bin).
+// Keyed by normKeys (keys.js), so "control+return+" is Ctrl+Enter (review 2026-12-01).
+const IRREVERSIBLE_KEYS = { 'ctrl+enter': 'send', 'ctrl+shift+enter': 'send', 'alt+s': 'send', 'delete': 'delete', 'shift+delete': 'delete', 'ctrl+d': 'delete' };
 
 function clip(s, n) { s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
+
+function irreversibleKind(text) {
+  const t = String(text || '');
+  if (!t.trim()) return null;
+  for (const k of IRREVERSIBLE) if (k.re.test(t)) return k.kind;
+  // A button that says only this posts; "Add a comment" and "Read comments" do not.
+  if (/(?:^|\/)\s*comment\s*(?:$|\/)/i.test(t)) return 'post';
+  return null;
+}
+
+// -> null, or { kind } when this action is one of the irreversible five.
+// ctx: { targetName, fieldName, windowTitle, nearby, toName } as the agent
+// resolved them from the screen (never from the model's own arguments alone).
+function irreversible(action, ctx = {}) {
+  const name = String(action && action.name || '');
+  const a = (action && action.args) || {};
+  if (name === 'click') {
+    const kind = irreversibleKind([ctx.targetName, a.text, a.label].filter(Boolean).join(' / '));
+    return kind ? { kind } : null;
+  }
+  if (name === 'press') {
+    const keys = normKeys(a.keys);
+    if (IRREVERSIBLE_KEYS[keys]) return { kind: IRREVERSIBLE_KEYS[keys] };
+    if (/^ctrl\+(?:.*\+)?enter$/.test(keys)) return { kind: 'send' };
+    // Enter in a message, chat or mail box sends it (Discord, Slack, Teams, WhatsApp).
+    if (keys === 'enter' && riskyTyping({ submit: true, fieldName: ctx.fieldName, windowTitle: ctx.windowTitle, nearby: ctx.nearby })) return { kind: 'send' };
+    return null;
+  }
+  if (name === 'type') {
+    if (riskyTyping({ submit: Boolean(a.submit), fieldName: ctx.fieldName, windowTitle: ctx.windowTitle, nearby: ctx.nearby })) return { kind: 'send' };
+    return null;
+  }
+  if (name === 'drag') {
+    if (/\b(trash|recycle|bin|delete)\b/i.test(String(ctx.toName || a.to_text || ''))) return { kind: 'delete' };
+    return null;
+  }
+  return null;
+}
+const KIND_DETAIL = { pay: 'This spends money.', send: 'This sends it.', submit: 'This submits it.', delete: 'This deletes it.', post: 'This posts it publicly.' };
 
 // The label on a control, plus what the model called it. A harmless word
 // clears a risky one ("Apply filters", "Reset search") unless a stronger word is
@@ -34,9 +102,10 @@ function riskyLabel(text, asked) {
   if (!t.trim()) return false;
   const harmless = asked === undefined ? SAFE_LABEL.test(t) : SAFE_LABEL.test(String(asked || ''));
   if (harmless && !/\b(send|submit|buy|pay|delete|post|publish)\b/i.test(t)) return false;
-  return RISKY_LABEL.test(t);
+  // "Order" alone is a button; "Order by" and "Order history" are not.
+  return RISKY_LABEL.test(t) || /(?:^|\/)\s*order\s*(?:$|\/)/i.test(t);
 }
-function riskyKeys(keys) { return RISKY_KEYS.test(String(keys || '').replace(/\s+/g, '').toLowerCase()); }
+function riskyKeys(keys) { return RISKY_KEYS.test(normKeys(keys)); }
 function moneyWords(text) { return MONEY.test(String(text || '')); }
 // Typing that will be sent on Enter, into something that reads like a message box.
 function riskyTyping({ submit, fieldName, windowTitle, nearby }) {
@@ -63,14 +132,35 @@ function riskyTyping({ submit, fieldName, windowTitle, nearby }) {
 // label and clicked with no card).
 function previewFound({ matched, underName, underWords, around } = {}) {
   const m = clip(matched, 400), u = clip(underName, 400), v = clip(underWords, 400), a = clip(around, 1200);
+  // The irreversible five first (ported 2026-12-01 from the October gate): no harmless word beside them clears them.
+  const hard = [u, v, m].map((t) => (t ? irreversibleKind(t) : null)).find(Boolean);
+  if (hard) { const shown = [u, v, m].find((t) => t && irreversibleKind(t)); return { title: clip('Click "' + shown + '"?', 80), detail: KIND_DETAIL[hard], firm: hard === 'pay' || moneyWords([u, v, m].join(' ')), irreversible: hard }; }
   const risky = [m, u, v].filter((t) => t && riskyLabel(t));
   if (!u && !v && a && riskyLabel(a, m)) risky.push(a);
   if (!risky.length) return null;
   const what = risky.join(' / ');
   // The card names what made it ask: the control's name or its words when they did,
   // else the short label round the match, else the words that matched.
-  const shown = [u, v, m].find((t) => t && riskyLabel(t)) || (a && a.length <= 60 ? a : m);
+  // The whole label before the matched words: "order" alone is risky too since 2026-12-01, and
+  // the card should still say "Place order".
+  const shown = [u, v].find((t) => t && riskyLabel(t)) || (a && a.length <= 60 && riskyLabel(a, m) ? a : null) || (m && riskyLabel(m) ? m : (a && a.length <= 60 ? a : m));
   return { title: clip('Click "' + shown + '"?', 80), detail: 'This looks like it ' + verbFor(what) + '.', firm: moneyWords(what) };
+}
+
+// Every card names its action: 'Send "hello" in Discord?', never a bare OK.
+function appName(ctx) { const p = String(ctx.process || '').replace(/\.exe$/i, ''); return p ? ' in ' + clip(p.charAt(0).toUpperCase() + p.slice(1), 24) : ''; }
+function sendTitle(text, ctx) { return 'Send "' + clip(text, 40) + '"' + appName(ctx) + '?'; }
+// The card for [ASK:...] (reply.js): written from the action itself. null when it cannot be named.
+function askCard(action, ctx = {}) {
+  const name = String(action && action.name || ''), a = (action && action.args) || {};
+  const say = (verb, what, quote = '"') => (String(what == null ? '' : what).trim() ? { title: verb + ' ' + quote + clip(what, 60) + quote + (name === 'open_app' ? '' : appName(ctx)) + '?', detail: '', firm: false } : null);
+  if (name === 'click') return say('Click', ctx.targetName);
+  if (name === 'type') return say(a.submit ? 'Send' : 'Type', a.text);
+  if (name === 'press') return say('Press', a.keys, '');
+  if (name === 'open_app') return say('Open', a.name, '');
+  if (name === 'open_url' || name === 'web_search') return say(name === 'open_url' ? 'Open' : 'Search for', name === 'open_url' ? a.url : a.query, name === 'open_url' ? '' : '"');
+  if (name === 'open_file') return say('Open', ctx.fileName);
+  return null;
 }
 
 // -> null (go ahead) or { title, detail, firm } (a card; firm = a spoken yes is not enough).
@@ -78,6 +168,20 @@ function preview(action, ctx = {}) {
   const name = String(action && action.name || '');
   const a = (action && action.args) || {};
   const label = clip(a.label || a.text || ctx.targetName || '', 80);
+  const hard = irreversible(action, ctx);
+  if (hard) {
+    const title = name === 'click' ? 'Click "' + clip(ctx.targetName || label || 'this', 60) + '"?'
+      : name === 'press' ? 'Press ' + clip(a.keys, 30) + '?'
+      : name === 'type' ? sendTitle(a.text, ctx)
+      : name === 'drag' ? 'Drag to the ' + clip(ctx.toName || 'bin', 30) + '?' : clip(name, 20) + '?';
+    const detail = name === 'type' ? clip('"' + (a.text || '') + '" will be typed and sent with Enter.', 160) : KIND_DETAIL[hard.kind];
+    return { title, detail, firm: hard.kind === 'pay' || (name === 'click' && moneyWords([label, ctx.targetName].join(' '))), irreversible: hard.kind };
+  }
+  // Data leaving with no button labelled Send: an address or a search that
+  // carries words the user did not say, Enter on a site they did not name
+  // (leak.js). Checked after the five, before the softer rules below.
+  const leak = leakCard(action, ctx);
+  if (leak) return leak;
   if (name === 'click') {
     const what = [label, ctx.targetName].filter(Boolean).join(' / ');
     // The control's own name is judged alone as well as with what the click was
@@ -91,11 +195,11 @@ function preview(action, ctx = {}) {
     if (riskyKeys(a.keys)) return { title: 'Press ' + clip(a.keys, 30) + '?', detail: 'That key combination sends, deletes or closes something.', firm: false };
     // Enter on its own in a message window sends what a separate type step put
     // in the box, which the type card never saw (L1).
-    if (ENTER_KEY.test(String(a.keys || '').trim()) && MESSAGE_FIELD.test([ctx.fieldName, ctx.windowTitle].filter(Boolean).join(' '))) return { title: 'Press Enter?', detail: 'That may send what is in the box.', firm: false };
+    if (normKeys(a.keys) === 'enter' && MESSAGE_FIELD.test([ctx.fieldName, ctx.windowTitle].filter(Boolean).join(' '))) return { title: 'Press Enter?', detail: 'That may send what is in the box.', firm: false };
     return null;
   }
   if (name === 'type') {
-    if (riskyTyping({ submit: Boolean(a.submit), fieldName: ctx.fieldName, windowTitle: ctx.windowTitle, nearby: ctx.nearby })) return { title: 'Send this?', detail: clip('"' + (a.text || '') + '" will be typed and sent with Enter.', 160), firm: false };
+    if (riskyTyping({ submit: Boolean(a.submit), fieldName: ctx.fieldName, windowTitle: ctx.windowTitle, nearby: ctx.nearby })) return { title: sendTitle(a.text, ctx), detail: clip('"' + (a.text || '') + '" will be typed and sent with Enter.', 160), firm: false };
     return null;
   }
   if (name === 'drag') {
@@ -117,40 +221,44 @@ function verbFor(text) {
   return 'cannot be undone';
 }
 
-// The one pending card. ask() stores it; answer() resolves it from a button or
-// a spoken word; anything else the person says cancels it.
-function createPending({ now = () => Date.now() } = {}) {
+// The one pending card, and the only thing Hands ever waits on. ask() stores it; a button, or a clear
+// yes or no while it is up, answers it. It closes itself as a no after PENDING_TTL_MS.
+function createPending({ now = () => Date.now(), timer = setTimeout, untimer = clearTimeout } = {}) {
   let pending = null;
+  function drop(answer) { const p = pending; pending = null; untimer(p.timer); p.resolve(answer); }
   function ask(card, action, ctx) {
+    if (pending) drop({ answered: false, reason: 'another card' });
     return new Promise((resolve) => {
-      pending = { card, action, ctx, at: now(), resolve };
+      const p = { card, action, ctx, at: now(), resolve };
+      p.timer = timer(() => { if (pending === p) drop({ answered: false, reason: 'expired' }); }, PENDING_TTL_MS);
+      if (p.timer && p.timer.unref) p.timer.unref();
+      pending = p;
     });
   }
-  function current() { if (pending && now() - pending.at > PENDING_TTL_MS) { pending.resolve({ answered: false, reason: 'expired' }); pending = null; } return pending; }
+  function current() { if (pending && now() - pending.at > PENDING_TTL_MS) drop({ answered: false, reason: 'expired' }); return pending; }
   function answer(yes, how) {
     const p = current();
     if (!p) return false;
-    pending = null;
-    p.resolve({ answered: true, yes: Boolean(yes), how: how || 'button' });
+    drop({ answered: true, yes: Boolean(yes), how: how || 'button' });
     return true;
   }
-  // Spoken words while a card is up: yes, no, or something else (which cancels).
+  // Words while a card is up: yes, no, or null, not an answer (the host closes the card and takes them as a new ask).
   // opts.roomMic: the words came from the open mic, which hears the whole room,
   // so a yes there is not the user's yes (security audit 2026-11-01). opts.heardAt:
   // words heard before the card went up were not an answer to it.
   function spoken(text, opts = {}) {
     const p = current();
     if (!p) return null;
-    const t = String(text || '');
+    const t = straight(text);
     if (YES.test(t)) {
       if ((p.card && p.card.firm) || opts.roomMic || (opts.heardAt && opts.heardAt < p.at)) return 'needs-button';
       answer(true, 'voice'); return 'yes';
     }
     if (NO.test(t)) { answer(false, 'voice'); return 'no'; }
-    answer(false, 'other'); return 'cancelled';
+    return null;
   }
-  function cancel(reason) { const p = current(); if (!p) return false; pending = null; p.resolve({ answered: false, reason: reason || 'cancelled' }); return true; }
+  function cancel(reason) { if (!current()) return false; drop({ answered: false, reason: reason || 'cancelled' }); return true; }
   return { ask, answer, spoken, cancel, current, get pending() { return current(); } };
 }
 
-module.exports = { preview, previewFound, riskyLabel, riskyKeys, riskyTyping, moneyWords, createPending, YES, NO, PENDING_TTL_MS };
+module.exports = { preview, previewFound, askCard, bareAnswer, irreversible, irreversibleKind, riskyLabel, riskyKeys, riskyTyping, moneyWords, createPending, YES, NO, PENDING_TTL_MS, IRREVERSIBLE, IRREVERSIBLE_KEYS };

@@ -29,6 +29,9 @@ const INTENTS = {
   mute: 'Mute or unmute the sound',
   play_pause: 'Play, pause, or resume media',
   screenshot: 'Take a screenshot of the screen',
+  // 0.1.42: one-step asks that used to go to Hands.
+  lock: 'Lock the computer (lock the pc, lock my screen)',
+  open_folder: 'Open a standard folder such as Downloads, Documents, Desktop, Pictures, Music or Videos',
   brief: 'Ask what is on my plate, my day, my priorities, or my agenda',
   run_routine: 'Run, replay, or repeat a saved routine (run my routine, do my routine, do that again)',
   remember_note: 'Save a note or reminder for later (add a note, remember that, remind me)',
@@ -83,7 +86,7 @@ const POLICY = {
 // A request for guidance after a launch ("open Word and teach me how to make a
 // table") splits too, so the launch fires and the rest reaches the guide (live
 // 2026-10-11: the whole sentence was one clause, Word opened, the ask was lost).
-const VERBS = '(?:can you |could you |please |lets |let\'s |now )*(?:open|launch|start|search|google|look up|type|write|create|make|close|switch|snap|move|take|go to|play|pause|mute|turn|add|remember|remind|what|help|show|teach|walk me|guide me|explain|how do i|how can i|how to|where is|where\'s|where are|where do i|point|maximize|minimize|keep me off|block|let me back|shrink|grow|get smaller|get bigger|go back|come back|lower|raise)';
+const VERBS = '(?:can you |could you |please |lets |let\'s |now )*(?:open|launch|start|search|google|look up|type|write|create|make|close|switch|snap|move|take|go to|play|pause|mute|turn|add|remember|remind|what|help|show|teach|walk me|guide me|explain|how do i|how can i|how to|where is|where\'s|where are|where do i|point|maximize|minimize|keep me off|block|let me back|shrink|grow|get smaller|get bigger|go back|come back|lower|raise|lock)';
 const SPLIT = new RegExp('\\s*(?:[,.;!?]+\\s+(?=' + VERBS + '\\b)|(?:,?\\s*\\band then\\b|,?\\s*\\bthen\\b|,?\\s*\\band\\b)\\s+(?=' + VERBS + '\\b))', 'i');
 
 // keyed: the words came through the talk key or the keyboard. There, once a
@@ -350,6 +353,13 @@ function decide(clause, answers, { final, apps, keyed }) {
     return out;
   }
   if (!final) return out;
+  // 0.1.42: open a standard folder; else the thinking model.
+  if (name === 'open_folder') {
+    // The classifier names the intent and never the folder: code reads it from the words.
+    const folder = answers.folder || folderNamed(clause);
+    if (!folder) { out.brain = addressed >= POLICY.brainAddressedMin; return out; }
+    return Object.assign(out, { fire: true, folder, label: 'Open ' + folder });
+  }
   if (name === 'web_search' || name === 'type_text' || name === 'remember_note') {
     const ws = words(clause);
     const text = slotText(ws, answers, 0.3, name, clause);
@@ -373,9 +383,45 @@ function decide(clause, answers, { final, apps, keyed }) {
   return Object.assign(out, { fire: true, label: name.replace(/_/g, ' ') });
 }
 
+// "Open my downloads folder." (a test run: `reflex: fired 0`, then the guide, three times).
+// With a TypeSafe key the answers come from the remote classifier, which is never asked which
+// folder, so the folder ask could not fire on any install that has the key. One of the six
+// standard folders, asked for as the whole sentence, is read by code and needs no classifier:
+//   open | show | go to | pull up | bring up   my | the   <folder>   folder   . ! ?
+// "folder" may be left out only for Downloads and Documents ("open music" is the app).
+const FOLDER_OF = { download: 'downloads', downloads: 'downloads', document: 'documents', documents: 'documents', desktop: 'desktop',
+  picture: 'pictures', pictures: 'pictures', photos: 'pictures', music: 'music', video: 'videos', videos: 'videos' };
+const FOLDER_LEAD = '^\\s*(?:(?:hey|ok|okay|so|um|uh|please|pls|plz|nus|nūs|can you|could you|would you|can u|could u|would u|now|just)[\\s,]+)*(?:open|show|go to|pull up|bring up)(?: up)?(?: me)? (?:my |the |your )?';
+const FOLDER_TAIL = '(?:[\\s,]+(?:please|pls|for me|now))*[\\s.!?]*$';
+const FOLDER_FULL = new RegExp(FOLDER_LEAD + '(downloads?|documents?|desktop|pictures?|photos|music|videos?) (?:folder|directory)' + FOLDER_TAIL, 'i');
+const FOLDER_BARE = new RegExp(FOLDER_LEAD.replace('(?:open|show|go to|pull up|bring up)', '(?:open|show)') + '(downloads|documents)' + FOLDER_TAIL, 'i');
+function folderAsk(clause) {
+  const m = FOLDER_FULL.exec(String(clause || '')) || FOLDER_BARE.exec(String(clause || ''));
+  return m ? FOLDER_OF[m[1].toLowerCase()] : null;
+}
+// The folder a sentence names, once something else has said it is a folder ask: only when the sentence
+// ends in it ("take me to that videos folder of mine"). "Open the homework folder in my documents" and
+// "the folder called desktop backups" name another folder, and go on to the thinking model.
+function folderNamed(clause) {
+  const t = String(clause || '');
+  const m = /\b(?:my|the|that|your|up|open|show)\s+(downloads?|documents?|desktop|pictures?|photos|music|videos?)\s+folder(?:\s+of mine)?(?:[\s,]+(?:please|for me|now))*[\s.!?]*$/i.exec(t);
+  if (!m || /\bfolders?\b/i.test(t.slice(0, m.index)) || /\b(?:not|don'?t|never|how|where|why|what|delete|empty|move|rename|clean)\b/i.test(t)) return null;
+  return FOLDER_OF[m[1].toLowerCase()];
+}
+
 async function route(clause, { final, apps, context, jev, log, keyed }) {
   const { ws, questions } = buildQuestions(clause, apps);
   if (!ws.length) return { clause, intent: 'none', confidence: 0, fire: false, brain: false, final: !!final, ms: 0 };
+  // Only for words from the talk key or the keyboard (keyed). The open mic hears the room, and
+  // there the classifier still says whether the words were meant for the Knot.
+  if (final && keyed) {
+    const folder = folderAsk(clause);
+    if (folder) {
+      const d = decide(clause, { intent: { choice: 'open_folder', confidence: 1 }, addressed: { noul: 1 }, complete: { noul: 1 }, folder }, { final, apps, keyed });
+      d.ms = 0; d.model = 'code';
+      return d;
+    }
+  }
   // Plain dictation through the talk key needs no classifier at all: nothing it
   // could answer changes what is typed, and the words land that much sooner.
   if (final && keyed && plainDictation(clause)) {
@@ -390,4 +436,4 @@ async function route(clause, { final, apps, context, jev, log, keyed }) {
   return d;
 }
 
-module.exports = { route, decide, splitClauses, spokenDomain, slotText, siteSearch, words, buildQuestions, typePayload, plainDictation, INTENTS, SITES, POLICY };
+module.exports = { route, decide, folderAsk, FOLDER_OF, splitClauses, spokenDomain, slotText, siteSearch, words, buildQuestions, typePayload, plainDictation, INTENTS, SITES, POLICY };

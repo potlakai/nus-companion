@@ -384,8 +384,13 @@ function createRetention(o) {
     if (!s.morningNews) patch.morningNews = day;
     save(patch);
   }
+  // Had Nus before this build (decided by whatsNewLook, at start-up).
+  function hadBefore() { return (st().whatsNew || {}).had === true; }
   // A button on it was pressed: it was read, and does not come again.
   function whatsNewDone() { const w = st().whatsNew; if (w && w.id && !w.done) save({ whatsNew: { ...w, done: true } }); }
+  // The one Hands offer was put on screen (host: rtTryHandsOffer).
+  function handsOffered() { return !!st().handsOffered; }
+  function handsOfferShown() { save({ handsOffered: localDay(now()) }); }
   function routineOfferDue() { return st().routineOfferDay !== localDay(now()); }
   function routineOffered() { save({ routineOfferDay: localDay(now()) }); }
 
@@ -463,7 +468,7 @@ function createRetention(o) {
   function dictationNewsShown() { save({ dictationNews: 'shown' }); }
   function dictationKnown() { if (!st().dictationNews) save({ dictationNews: 'known' }); }
 
-  return { greeting, greetingShown, seen, dayStarted, routineSet, routineOfferDue, routineOffered, morningAskDue, morningAskShown, morningAskAnswered, morningNewsDue, morningNewsShown, whatsNewLook, whatsNewDue, whatsNewShown, whatsNewDone, dictationNewsDue, dictationNewsShown, dictationKnown, noteEngaged, noteWin, noteBlocked, record, autostartDue, autostartOffered, autostartAnswer, canPop, popped, outcome, quiet, morningLine, morningShown,
+  return { greeting, greetingShown, seen, dayStarted, routineSet, routineOfferDue, routineOffered, morningAskDue, morningAskShown, morningAskAnswered, morningNewsDue, morningNewsShown, whatsNewLook, hadBefore, handsOffered, handsOfferShown, whatsNewDue, whatsNewShown, whatsNewDone, dictationNewsDue, dictationNewsShown, dictationKnown, noteEngaged, noteWin, noteBlocked, record, autostartDue, autostartOffered, autostartAnswer, canPop, popped, outcome, quiet, morningLine, morningShown,
     checkinOffer, checkinOffered, checkinAnswered, milestone, milestoneShown, knotReport, knotReportShown, winback, winbackShown, pmfDue, pmfAsked,
     state: () => ({ ...st() }) };
 }

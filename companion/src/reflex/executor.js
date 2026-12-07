@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { looksSensitive } = require('../memory');
 
-const VK = { CTRL: 0x11, SHIFT: 0x10, ALT: 0x12, WIN: 0x5B, TAB: 0x09, LEFT: 0x25, UP: 0x26, RIGHT: 0x27, DOWN: 0x28, N: 0x4E, T: 0x54, W: 0x57, PRTSC: 0x2C, VOL_MUTE: 0xAD, VOL_DOWN: 0xAE, VOL_UP: 0xAF, PLAY: 0xB3 };
+const VK = { CTRL: 0x11, SHIFT: 0x10, ALT: 0x12, WIN: 0x5B, TAB: 0x09, LEFT: 0x25, UP: 0x26, RIGHT: 0x27, DOWN: 0x28, N: 0x4E, T: 0x54, W: 0x57, PRTSC: 0x2C, VOL_MUTE: 0xAD, VOL_DOWN: 0xAE, VOL_UP: 0xAF, PLAY: 0xB3, F4: 0x73 };
 
 const CHORDS = {
   new_item: [[VK.CTRL, VK.N]],
@@ -63,11 +63,13 @@ function browserExe(appName) {
   return found;
 }
 
-function createExecutor({ probe, hands, shell, log, vaultDir, notesFile, spawnFn, refuseSite }) {
+function createExecutor({ probe, hands, shell, log, vaultDir, notesFile, spawnFn, refuseSite, folderPath: folderOf }) {
   // probe reads (foreground window); hands presses keys. Tests pass one fake for both.
   const keys = hands || probe;
   const say = log || (() => {});
   const start = spawnFn || spawn;
+  // A standard folder by its Electron name (downloads, documents ...): the host's app.getPath, else the home folder's.
+  const folderPath = (name) => { try { const p = folderOf ? folderOf(name) : null; if (p) return p; } catch (_) { /* the home folder's below */ } const sub = { downloads: 'Downloads', documents: 'Documents', desktop: 'Desktop', pictures: 'Pictures', music: 'Music', videos: 'Videos' }[name]; return sub ? path.join(require('os').homedir(), sub) : null; };
 
   async function fg() {
     try { return await probe.request('fg', { ignorePid: process.pid }, 1500); } catch (_) { return null; }
@@ -157,6 +159,19 @@ function createExecutor({ probe, hands, shell, log, vaultDir, notesFile, spawnFn
         const r = await keys.request('keys.text', { text: d.text }, 4000);
         if (r && r.refused) return { ok: false, refused: r.refused };
         return { ok: Boolean(r && r.ok) };
+      }
+      // Windows' own lock screen (the same as Win+L, which no program may press).
+      case 'lock': {
+        const child = start('rundll32.exe', ['user32.dll,LockWorkStation'], { detached: true, stdio: 'ignore', windowsHide: true });
+        if (child.on) child.on('error', (e) => say('[reflex] lock failed: ' + e.message));
+        child.unref();
+        return { ok: true, target: 'lock' };
+      }
+      case 'open_folder': {
+        const dir = folderPath(d.folder);
+        if (!dir) return { ok: false, error: 'no folder' };
+        const err = await shell.openPath(dir);
+        return err ? { ok: false, error: err } : { ok: true, target: d.folder };
       }
       case 'remember_note': {
         if (looksSensitive('note', d.text)) return { ok: false, refused: 'sensitive' };

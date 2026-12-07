@@ -297,7 +297,8 @@ test('6c. an interrupted Hands task resumes with its goal and how far it got, an
   await settle(12);
   const t = j2.get(id);
   assert.equal(t.state, 'applied');
-  assert.match(seen[0], /Goal: write the list/);
+  // The model's earlier plan comes back as its own plan, in the block; the goal is the user's words.
+  assert.match(seen[0], /source="your own plan from your first step">>>\nwrite the list/);
   assert.match(seen[0], /last step was: Opening Notepad/);
   assert.equal(t.progress.n, 2, 'the step count carries on');
 });

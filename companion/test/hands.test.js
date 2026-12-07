@@ -28,13 +28,15 @@ test('consent: risky labels, keys and message typing ask first; safe ones do not
   assert.ok(consent.preview({ name: 'open_app', args: { name: 'setup.exe' } }, {}).firm);
 });
 
-test('the pending card: a spoken yes answers once, no cancels, other words cancel, firm cards need the button', async () => {
+test('the pending card: a spoken yes answers once, other words are not an answer, firm cards need the button', async () => {
   const p = consent.createPending();
   const a = p.ask({ title: 'Submit?', firm: false }, { name: 'click' }, {});
   assert.equal(p.spoken('yeah go ahead'), 'yes');
   assert.deepEqual(await a, { answered: true, yes: true, how: 'voice' });
   const b = p.ask({ title: 'Delete?', firm: false }, {}, {});
-  assert.equal(p.spoken('open notepad instead'), 'cancelled');
+  assert.equal(p.spoken('open notepad instead'), null);
+  assert.ok(p.pending, 'still up: the host closes it on a new ask');
+  assert.equal(p.spoken('no, thanks'), 'no');
   assert.equal((await b).yes, false);
   const c = p.ask({ title: 'Buy?', firm: true }, {}, {});
   assert.equal(p.spoken('yes'), 'needs-button');
@@ -43,14 +45,15 @@ test('the pending card: a spoken yes answers once, no cancels, other words cance
   assert.equal(p.answer(true), false, 'nothing pending');
 });
 
-test('the reply parser takes goal, several actions with JSON, done, and drops what is broken', () => {
-  const t = parseTags('[GOAL: open lab 3 on canvas] Heading there. [DO:open_url {"url": "https://canvas.test"}] [DO:click {"text": "Lab 3 [draft]", "near": "Week 4"}] [DO:nope {bad json] [DONE]');
+test('the reply parser takes goal, several actions with JSON, done, and refuses what is not exact', () => {
+  const t = parseTags('[GOAL: open lab 3 on canvas] Heading there. [DO:open_url {"url": "https://canvas.test"}] [DO:click {"text": "Lab 3 [draft]", "near": "Week 4"}] [DONE]');
+  assert.ok(parseTags('Going. [DO:open_url {"url": "https://canvas.test"}] [DO:nope {bad json] [DONE]').error);
   assert.equal(t.goal, 'open lab 3 on canvas');
   assert.equal(t.done, true);
   assert.deepEqual(t.actions.map((a) => a.name), ['open_url', 'click']);
   assert.equal(t.actions[1].args.text, 'Lab 3 [draft]');
   const leak = parseTags('Click File. <function_calls><invoke name="Read"> [DO:click {"id": 1}]');
-  assert.equal(leak.muted, true); assert.equal(leak.actions.length, 0);
+  assert.ok(leak.error);
   const s = new AgentStream();
   const said = [];
   for (const piece of ['Opening Notepad for you. Then I', ' will type it. [DO:open_app {"name": "Notepad"}]']) said.push(...s.feed(piece));
@@ -249,7 +252,9 @@ test('out of steps, "keep going" resumes the same task with its history; Esc is 
   assert.equal(g.agent.canResume(), true);
   await g.agent.resume('voice');
   assert.equal(last(g.sent, 'guide:bubble').kicker, 'done');
-  assert.equal(g.agent.last.goal, 'tidy the folder', 'the goal carries over');
+  // Since 2026-12-01 the model's [GOAL] is its plan, kept apart from the user's words (prompt.js, leak.js).
+  assert.equal(g.agent.last.plan, 'tidy the folder', 'the plan carries over');
+  assert.equal(g.agent.last.goal, 'tidy my downloads folder', 'the goal stays the user\'s words');
   assert.equal(g.agent.canResume(), false);
   assert.deepEqual(g.active, [true, false, true, false]);
 
@@ -325,10 +330,9 @@ test('bug 2: the prompt forbids invented content and empty typing, and treats od
   assert.match(SYSTEM, /names a browser \(Chrome, Firefox, Edge\), every address in that task goes to it/);
   assert.match(SYSTEM, /The done line is for the user and is short/);
   const t = parseTags('New tab. [DO:press {"keys": "ctrl+n"}] [DO:type {"text": ""}] What should I type?');
-  assert.deepEqual(t.actions.map((a) => a.name), ['press'], 'the empty type is dropped');
-  assert.equal(t.emptyType, true);
-  assert.equal(parseTags('[DO:type {"text": "   "}]').emptyType, true);
-  assert.equal(parseTags('[DO:type {"text": "hi"}]').emptyType, false);
+  assert.match(t.error, /type action with no text/);
+  assert.ok(parseTags('[DO:type {"text": "   "}]').error);
+  assert.ok(!parseTags('[DO:type {"text": "hi"}]').error);
 });
 
 test('bug 2: after an empty type the model is told to ask, not guess; a reply with only a question ends the task', async () => {
@@ -339,7 +343,7 @@ test('bug 2: after an empty type the model is told to ask, not guess; a reply wi
   await g.agent.run('open a new tab on notepad and write my to-do list', 'voice');
   assert.equal(g.r.hands.calls.filter((c) => c.op === 'keys.text').length, 0, 'nothing typed');
   assert.match(prompts[1], /no text/);
-  assert.ok(g.logs.some((m) => /empty type/.test(m)));
+  assert.equal(g.r.hands.calls.filter((c) => c.op === 'keys.press').length, 0, 'and nothing else in that reply ran');
   const b = last(g.sent, 'guide:bubble');
   assert.match(b.text, /What should go on the list/);
   assert.equal(g.agent.active(), false);
@@ -615,6 +619,8 @@ test('a paste the field cannot confirm is never called done: the result says so,
   assert.equal(unknown.unverified, true); assert.match(unknown.report, /could not read the box back/);
   // The agent: done right after an unconfirmed type is sent back once.
   const g = agentRig(['Searching. [DO:type {"text": "study music", "submit": true}] [DONE]', 'Looking again. [DO:look {}]', 'Done, results are up. [DONE]']);
+  // YouTube in front: Enter on a site the user named needs no card (leak.js).
+  g.r.ctx.fg = Object.assign({}, g.r.ctx.fg, { title: 'YouTube - Google Chrome' });
   const hands = g.r.hands; const inner2 = hands.request.bind(hands);
   hands.request = async (op, params) => (op === 'keys.text' ? { ok: true, how: 'paste', verified: false, submitted: false } : inner2(op, params));
   const prompts = [];
@@ -853,4 +859,25 @@ test('a field follow-up is routed before the reflex layer, the open mic never ta
   assert.match(main, /agent\.followUp\(text, source === 'typed' \? 'typed' : 'voice', \{ askedAt: heardAt \}\)/);
   assert.match(main, /function handsFollowUp\(text\) \{ return Boolean\(handsOn\(\) && agent && !agent\.active\(\) && !OPEN_MIC && agent\.canFollowUp\(\) && fieldFollowUp\(text\)\); \}/);
   assert.match(main, /!handsClaims\(text\) && !handsFollowUp\(text\) && !\(agent && agent\.active\(\)\)\) getReflex\(\)\.handle\(text, \{ final: false/);
+});
+
+// 0.1.42: Hands stayed on longer than it needed to.
+test('a one-step ask Hands still gets ends after its first open: no second look, no second model call', async () => {
+  const g = agentRig(['Opening Notepad. [DO:open_app {"name": "notepad"}]', 'should never be asked']);
+  await g.agent.run('open notepad', 'voice');
+  assert.equal(g.reads.length, 1, 'one look');
+  assert.deepEqual(g.r.launched, ['np']);
+  assert.equal(last(g.sent, 'guide:bubble').kicker, 'done');
+  const more = agentRig(['[GOAL: notepad then type] Opening Notepad. [DO:open_app {"name": "notepad"}]', 'Typing. [DO:type {"text": "hi"}] Done. [DONE]']);
+  await more.agent.run('open notepad and type hi', 'voice');
+  assert.ok(more.reads.length >= 2, 'a real second step still gets its look');
+});
+
+test('[DONE] after an open does not wait for the screen to settle', async () => {
+  let waits = 0;
+  const g = agentRig(['Opening Notepad. [DO:open_app {"name": "notepad"}] Done, Notepad is open. [DONE]'], { watcher: undefined });
+  g.agent.d.watcher = { async waitForChange() { waits++; return { changed: true, settled: true }; } };
+  await g.agent.run('open notepad please, and put it on the left', 'voice');
+  assert.equal(waits, 0);
+  assert.equal(last(g.sent, 'guide:bubble').kicker, 'done');
 });
