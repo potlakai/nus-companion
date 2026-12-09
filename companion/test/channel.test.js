@@ -204,7 +204,7 @@ test('wiring: the Knot has fixed buttons, the link stays in the main process, an
   assert.match(read('companion/renderer/renderer.js'), /window\.__knotSlotFree = \(\) => !\[bubble, quickAsk, keepChip\]\.some\(\(el\) => isShown\(el\)\)/, 'isShown takes a class as its second argument, so never pass it to some() bare');
   assert.match(index, /\/\^nt-\/\.test\(String\(p\.action\)\)\) \{ channelAction/);
   assert.match(main, /openNotice: item => \{ const url = safeLink\(item && item\.link\); if \(!url\) return;/);
-  assert.match(main, /next: enabled => \(tourMod\.shouldShow\(api\.getPreferences\(\)\) \? null : getChannel\(\)\.next\(enabled\)\)/, 'never during the first-run tour');
+  assert.match(main, /next: enabled => \(!CHANNEL_FULL \|\| tourMod\.shouldShow\(api\.getPreferences\(\)\) \? null : getChannel\(\)\.next\(enabled\)\)/, 'never during the first-run tour, and only where the whole file applies (Windows)');
   assert.match(main, /canRun: app\.isPackaged && process\.platform === 'win32' && !process\.env\.PORTABLE_EXECUTABLE_DIR/);
   assert.match(main, /if \(typeof patch\.channelMessages === 'boolean'\)/, 'the off switch reaches settings');
 });

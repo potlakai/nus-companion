@@ -45,7 +45,7 @@ test('ready: the final is the engine\'s words, whisper is not asked, and the log
   assert.equal(r.server.calls.length, 0);
   assert.equal(e.calls.length, 1);
   assert.equal(e.calls[0].length, pcm(400).length, 'it gets the raw 16 kHz samples, not a wav');
-  assert.match(finalLog(r.logs), /^\[listen\] final \d+ms \(flush, 400ms audio, speech~\d+ quiet~\d+, parakeet\) "Parakeet words\."$/);
+  assert.match(finalLog(r.logs), /^\[listen\] final \d+ms \(flush, 400ms audio, speech~\d+ quiet~\d+, parakeet\) 15 chars$/);
 });
 
 test('the engine\'s words go through the same clean-up as whisper\'s', async () => {
@@ -60,27 +60,27 @@ test('not loaded yet: whisper answers at once and the engine is not called', asy
   r.l.push(pcm(400)); await r.l.flush();
   assert.deepEqual(r.finals.map((f) => f.t), ['whisper words']);
   assert.equal(e.calls.length, 0);
-  assert.match(finalLog(r.logs), /, whisper, parakeet not loaded\) "whisper words"$/);
+  assert.match(finalLog(r.logs), /, whisper, parakeet not loaded\) 13 chars$/);
 });
 
 test('off: the log says plain whisper, as if the engine were not there', async () => {
   const r = rig(engine({ ready: false, wanted: false }));
   r.l.push(pcm(400)); await r.l.flush();
-  assert.match(finalLog(r.logs), /, whisper\) "whisper words"$/);
+  assert.match(finalLog(r.logs), /, whisper\) 13 chars$/);
 });
 
 test('no engine at all behaves as before', async () => {
   const r = rig(undefined);
   r.l.push(pcm(400)); await r.l.flush();
   assert.deepEqual(r.finals.map((f) => f.t), ['whisper words']);
-  assert.match(finalLog(r.logs), /, whisper\) "whisper words"$/);
+  assert.match(finalLog(r.logs), /, whisper\) 13 chars$/);
 });
 
 test('an engine error falls back to whisper, and says why', async () => {
   const r = rig(engine({ transcribe: async () => { throw new Error('worker exited'); } }));
   r.l.push(pcm(400)); await r.l.flush();
   assert.deepEqual(r.finals.map((f) => f.t), ['whisper words']);
-  assert.match(finalLog(r.logs), /, whisper, parakeet worker exited\) "whisper words"$/);
+  assert.match(finalLog(r.logs), /, whisper, parakeet worker exited\) 13 chars$/);
 });
 
 test('an engine that throws out of ready() or transcribe() cannot cost the person their words', async () => {
@@ -141,7 +141,7 @@ test('reused-partial path: engine off, the partial is the final as before, witho
   assert.deepEqual(r.finals.map((f) => f.t), ['open notepad partial']);
   assert.equal(r.server.calls.length, 1);
   assert.equal(e.calls.length, 0);
-  assert.match(finalLog(r.logs), /^\[listen\] final 0ms \(flush, reused partial, speech~\d+ quiet~\d+, whisper\) "open notepad partial"$/);
+  assert.match(finalLog(r.logs), /^\[listen\] final 0ms \(flush, reused partial, speech~\d+ quiet~\d+, whisper\) 20 chars$/);
 });
 
 test('reused-partial path: the engine fails, and the whole partial answers instead of a second decode', async () => {

@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="home.css" />
   <link rel="stylesheet" href="now.css" />
   <link rel="stylesheet" href="mynus.css" />
+  <link rel="stylesheet" href="growth.css" />
 </head>
 <body>
   <aside class="rail">
@@ -47,9 +48,48 @@
       <div class="n-stats" id="n-stats"></div>
       <div class="n-eyebrow">This week</div>
       <div class="n-week" id="n-week"></div>
+      <section class="glass card g-entry" id="g-entry" aria-label="Speaking practice"></section>
       <div class="n-lower">
         <div><div class="n-eyebrow">What you use me for</div><ul class="n-list" id="n-uses"></ul></div>
         <div><div class="n-eyebrow">Coming up</div><ul class="n-list" id="n-unlocks"></ul><div class="n-eyebrow" style="margin-top:22px">What I keep for you</div><ul class="n-list" id="n-kept"></ul><div class="n-acts"><button type="button" class="primary" id="n-share">Share my week</button></div><p class="muted" id="n-share-note" hidden>A picture of these numbers and the Knot. Never your screen or what you asked.</p></div>
+      </div>
+    </section>
+    <section id="view-growth" class="view" aria-label="My growth">
+      <div class="n-head"><div class="n-eyebrow"><button type="button" class="g-crumb" id="g-back">My Nūs</button> / My growth</div><h2 class="n-title">My <em>growth.</em></h2><p class="n-sub">Speaking practice. What Nūs keeps about it stays on this computer.</p></div>
+      <p id="g-status" class="g-status" role="status" hidden></p>
+      <div id="g-setup" hidden></div>
+      <div id="g-main" hidden>
+        <div class="n-stats g-stats" id="g-stats"></div>
+        <section class="glass card g-rec" id="g-rec-card" aria-label="Suggested for today" hidden><div id="g-recommend"></div></section>
+        <section class="glass card g-practice" id="g-practice-card" aria-labelledby="g-practice-h"><h3 class="card-label" id="g-practice-h">Start a practice</h3><div id="g-practice"></div><p id="g-last" class="g-last" hidden></p>
+          <form id="g-own-form" class="g-say g-own"><label for="g-own">Practise something of your own</label><textarea id="g-own" rows="3" minlength="20" maxlength="1500" placeholder="Paste a few lines: an intro, a pitch, notes for a talk"></textarea><div class="g-own-row"><p class="muted">This text is used for this one practice and is not kept. It goes once to the AI service your Nūs uses, with the first round, for feedback; only the short exercise line is saved.</p><button type="submit">Start</button></div><p id="g-own-note" class="muted" role="status" aria-live="polite"></p></form></section>
+        <section class="glass card g-objs-card" aria-labelledby="g-objs-h"><h3 class="card-label" id="g-objs-h">What you are working on</h3><div id="g-objectives"></div><div id="g-obj-add"></div></section>
+        <div class="g-top">
+          <section class="glass card g-cal-card" aria-labelledby="g-cal-h">
+            <div class="g-cal-head"><button type="button" class="quiet" id="g-prev" aria-label="Previous month">&lsaquo;</button><h3 id="g-cal-h" class="g-month"></h3><button type="button" class="quiet" id="g-next" aria-label="Next month">&rsaquo;</button><label class="check g-filter"><input type="checkbox" id="g-show-changes">Show changes</label></div>
+            <div id="g-objfilter"></div><div id="g-cal"></div>
+            <div id="g-legend" class="g-legend"></div>
+          </section>
+          <section class="glass card g-day-card" id="g-day" aria-label="The day you picked" aria-live="polite"></section>
+        </div>
+        <section class="glass card g-prefs-card" aria-labelledby="g-prefs-h">
+          <div class="item-head"><h3 id="g-prefs-h" class="card-label">Current preferences</h3><button type="button" id="g-ask" class="quiet" aria-controls="g-ask-list" aria-expanded="false">What can I change?</button></div>
+          <div id="g-ask-list" class="g-ask" hidden></div>
+          <div id="g-prefs"></div>
+          <form id="g-say-form" class="g-say"><label for="g-say">Or type a change in plain words</label><div class="g-say-row"><input id="g-say" maxlength="200" autocomplete="off" placeholder="Make sessions 3 minutes"><button type="submit">Change</button></div><p id="g-say-note" class="muted" role="status" aria-live="polite"></p><div id="g-say-acts" class="row-actions g-say-acts"></div></form>
+        </section>
+        <div class="g-dev">
+          <section class="glass card" aria-labelledby="g-obj-h"><h3 class="card-label" id="g-obj-h">Next step, main objective</h3><div id="g-objective"></div><h3 class="card-label g-sub">Milestones</h3><div id="g-milestones"></div></section>
+          <section class="glass card" aria-labelledby="g-base-h"><h3 class="card-label" id="g-base-h">Starting point and latest check-in</h3><div id="g-baseline"></div><h3 class="card-label g-sub">Trend</h3><div id="g-trend"></div></section>
+        </div>
+        <section class="glass card g-rem-card" aria-labelledby="g-rem-h"><h3 class="card-label" id="g-rem-h">What Nūs remembers about your practice</h3><div id="g-remembers"></div></section>
+        <section class="glass card g-changes-card" aria-labelledby="g-changes-h"><div class="item-head"><h3 class="card-label" id="g-changes-h">Changes</h3><label class="g-inline">Show<select id="g-change-filter"><option value="all">All changes</option><option value="important">Important</option><option value="small">Small: length, how often, times, tone</option><option value="temporary">Temporary</option></select></label></div><div id="g-changes"></div></section>
+        <section class="glass card g-controls" aria-labelledby="g-controls-h"><h3 class="card-label" id="g-controls-h">Switches and your data</h3>
+          <label class="check"><input type="checkbox" id="g-on">Speaking practice <small>Off: no offers and no practice. Your history stays here.</small></label>
+          <label class="check"><input type="checkbox" id="g-tips">Tips about what you can change <small>At most one short line a day, on a card that is already up.</small></label>
+          <div class="g-acts"><button type="button" id="g-export">Export everything</button><button type="button" id="g-reset" class="quiet">Reset my profile</button><button type="button" id="g-delete-all" class="quiet">Delete all practice data</button></div><p class="muted">An export is your own file. Delete all does not remove it.</p>
+          <p class="muted">Your numbers, the feedback and one short quote per round are kept on this computer only. The sound is never saved.</p>
+        </section>
       </div>
     </section>
     <section id="view-start" class="view" aria-label="Dashboard">
@@ -169,6 +209,6 @@
   </main>
   <script src="../renderer/knot-spec.js"></script><script src="../renderer/knot-engine.js"></script>
   <script src="../renderer/mac-words.js"></script><script src="../renderer/task-panel.js"></script><script src="../renderer/quick-options.js"></script><script src="../renderer/mic-devices.js"></script><script src="now.js"></script>
-  <script src="share.js"></script><script src="map.js"></script><script src="home.js"></script>
+  <script src="share.js"></script><script src="map.js"></script><script src="growth.js"></script><script src="home.js"></script>
 </body>
 </html>

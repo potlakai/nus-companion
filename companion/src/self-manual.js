@@ -51,6 +51,11 @@ const SETTINGS = [
   { id: 'memory-key', section: 'What Nūs knows about you', name: 'Add something Nūs should know (kind)', words: 'memory remember name school major', what: 'Add a fact by hand: your name, school, major, a note.' },
   { id: 'memory-source', section: 'What Nūs knows about you', name: 'Paste memory from another AI (source)', words: 'memory paste chatgpt claude gemini', what: 'Paste what ChatGPT, Claude or Gemini remembers about you.' },
   { id: 'account-sync', section: 'Account', name: 'Sync my settings to my account', words: 'account sync sign in google', what: 'Optional: a few settings follow you to another computer. Never your keys, memory or notes.' },
+  // 0.1.43, the speaking coach: the switches on My Nūs, My growth (wording from the page's own note).
+  { id: 'g-on', section: 'My growth', name: 'Speaking practice', words: 'speaking practice coach coaching off on', what: 'Short speaking practice at good moments. Off: no offers and no practice; your history stays in My Nūs, My growth.' },
+  { id: 'g-tips', section: 'My growth', name: 'Tips about what you can change', words: 'tips hints suggestions', what: 'At most one short line a day on a card that is already up. Off: no more tips.' },
+  { id: 'g-show-changes', generic: true, section: 'My growth', name: 'Show changes', words: 'calendar changes filter', what: 'Adds small markers to the practice calendar for changes to length, how often, times and tone.' },
+  { id: 'g-change-filter', generic: true, section: 'My growth', name: 'Changes filter', words: 'changes history filter', what: 'Shows all changes, the important ones, the small ones or the temporary ones.' },
 ];
 
 // Every global key (companion/index.js registerShortcuts and the talk key). accel is the Electron
@@ -87,6 +92,10 @@ const FEATURES = [
   { id: 'routine', name: 'Routines', what: '"Remember how I did that" saves steps you can run again: "do my study setup".' },
   { id: 'watch', name: 'Watches', what: '"Watch my Gmail for OA" and the Knot tells you when it shows up.' },
   { id: 'draw', name: 'Drawing', what: 'Ask about your screen and the Knot circles what it means. "Check my work" marks mistakes in red.' },
+  // Round 2: a practice is a short conversation, and there can be several things to work on.
+  // Only what this version does (not built, concept: Nūs noticing by itself what you work on,
+  // cutting in while you are mid-sentence, other voices, scores).
+  { id: 'coach', name: 'Speaking practice', what: 'Off until you set it up in My Nūs, My growth. Then say "practise speaking for 3 minutes" or "let\'s work on pitching today": Nūs sets a scene, asks, listens until you stop talking (or press Done talking), reacts and asks a follow-up, and at the end you get one thing that went well and one thing to try. The card shows each step and how many words it heard. You can work on more than one thing: "I also want to get better at storytelling", "switch my main focus to public speaking", "pause interview practice until Friday", "resume interviews", "stop working on interviews" (it asks first). "What should I practise today?" gives a suggestion and the reason. "Don\'t speak in practice" shows the lines without saying them; "hide what you heard in practice" hides the last few words.' },
   { id: 'feedback', name: 'Tell Pranav', what: '"Tell Pranav the voice is too slow" sends a note to the person who builds Nūs.' },
 ];
 
@@ -249,6 +258,8 @@ function answer(ask, state = {}) {
     }
     case 'setting': {
       const s = ask.setting;
+      // Speaking practice is switched off from Nūs's side on this version: say that, and nothing else about it.
+      if (st.coachOff && s && s.section === 'My growth') return { text: 'Speaking practice is switched off for now.', speak: 'Speaking practice is switched off for now.', section: null };
       const on = onOf(s, settings);
       return { text: s.name + ' is in Settings, ' + s.section + ', on the dashboard' + (on == null ? '.' : ', and it is ' + yesNo(on) + '.') + ' ' + s.what + (ask.status ? ' To switch it, say "turn on ' + s.name.toLowerCase() + '" or "turn off ' + s.name.toLowerCase() + '".' : ''), speak: ask.status && on != null ? s.name + ' is ' + yesNo(on) + '.' : s.name + ' is in Settings, ' + s.section + '.', section: s.section.toLowerCase() };
     }
@@ -260,9 +271,9 @@ function answer(ask, state = {}) {
 function manualText(state = {}) {
   const talk = prettyKey(state.talkKey || 'Control+Alt');
   return 'NŪS MANUAL (answer questions about Nūs from this, never from the screenshot): ' +
-    'Features: ' + FEATURES.map((f) => f.name + ': ' + f.what).join(' ') + ' ' +
+    'Features: ' + FEATURES.filter((f) => !(state.coachOff && f.id === 'coach')).map((f) => f.name + ': ' + f.what).join(' ') + ' ' +
     'Keys: ' + KEYS.map((k) => (k.id === 'talk' ? 'Talk key ' + talk + ': ' + k.what : k.what)).join(' ') + ' ' +
-    'Settings (on the dashboard, Settings): ' + SETTINGS.map((s) => s.section + ', ' + s.name + ': ' + s.what).join(' ') + ' ' +
+    'Settings (on the dashboard, Settings): ' + SETTINGS.filter((s) => !(state.coachOff && s.section === 'My growth')).map((s) => s.section + ', ' + s.name + ': ' + s.what).join(' ') + ' ' +
     'This install: version ' + (state.version || 'unknown') + ', Hands ' + yesNo(state.hands) + ', answers from ' + (state.brain || 'unknown') + '.';
 }
 

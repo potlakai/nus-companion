@@ -23,7 +23,7 @@ const { appendEvent } = require('./src/nus-outbox');
 const { createProbe } = require('./src/win/probe');
 const { createOnTopGuard } = require('./src/win/on-top');
 const { createReflex, opensLikeGuideAsk } = require('./src/reflex');
-const { createFocusGuard, parseFocusCommand, COPY: FOCUS_COPY } = require('./src/reflex/focus-guard');
+const { createFocusGuard, parseFocusCommand, matchFeed, isBrowserProcess, COPY: FOCUS_COPY } = require('./src/reflex/focus-guard');
 const jev = require('./src/reflex/jev');
 const { createListener, findWhisper } = require('./src/reflex/listen');
 const { GuideSession } = require('./src/guide/session');
@@ -225,6 +225,7 @@ function send(channel, data) {
   if (data && data.speak) {
     speakMuteUntil = Date.now() + 900 + String(data.speak).length * 70;
     if (listener) listener.reset();
+    if (typeof coachSpeaking === 'function') coachSpeaking(900 + String(data.speak).length * 70);
   }
   if (win && !win.isDestroyed()) win.webContents.send(channel, data);
 }
@@ -471,6 +472,8 @@ function createOverlayWindow() {
     lastLuma = null; knotAt = null; setTimeout(sampleBackdrop, 600);
     // Give the desktop a moment to push its semester snapshot, then speak first.
     setTimeout(maybeSendDailyLine, 3000);
+    // A page that just loaded shows no coach card: an offer that was up is over, and its place is free.
+    try { if (coachHost) coachHost.displaced(); } catch (_) { /* nothing was up */ }
   });
   win.webContents.on('render-process-gone', (_e, d) => console.log('[nus] overlay renderer gone', JSON.stringify(d)));
 }
@@ -594,6 +597,8 @@ function stopFlushLoop() { if (flushTimer) { clearInterval(flushTimer); flushTim
 // -------- capture toggle --------
 function setCapturing(active) {
   if (active === state.capturing) return active;
+  // A round that is recording owns the mic: the capture is refused. Between rounds, the practice ends for it.
+  if (active && coachHost) { if (coachHost.recording()) { send('status', { message: 'Finish or cancel the speaking practice first.' }); return false; } coachHost.interrupted('meeting'); }
   if (active && hooks.captureAllowanceMs) {
     const allowance = Number(hooks.captureAllowanceMs());
     if (Number.isFinite(allowance) && allowance <= 0) {
@@ -706,15 +711,18 @@ function channelQuiet() {
   return !(state.capturing || state.busy || (guide && guide.active()) || (agent && agent.active()) || activeNudge || (assignment && assignment.showing()) || harness.active || selection || tour);
 }
 async function channelTick() {
+  coachFullTickAt = Date.now();   // this platform runs the whole quiet tick: the coach's own one stands down
   if (!hooks.channel || !channelQuiet()) return;
   // A bubble by the Knot takes the slot from whatever is there. Never from a
   // composer being typed in or an answer still being read.
   let free = false;
   try { free = await win.webContents.executeJavaScript('window.__knotSlotFree ? window.__knotSlotFree() : false'); } catch (_) { free = false; }
   if (free !== true || !channelQuiet()) return;
+  if (coachHost && (coachHost.active() || coachHost.offerUp())) return;
   if (rtTryQuietMoment()) return;
   // Nothing to say first: a page a watch names, if it is in front, is read now.
   watchTick().catch((e) => console.log('[watch] ' + e.message));
+  if (Date.now() < coachBlocksUntil()) return;   // 20 minutes after a coach offer, nothing else speaks first
   const settings = store.getSettings();
   let item = null;
   try { item = hooks.channel.next(settings.channelMessages !== false && settings.proactive !== false); } catch (_) { item = null; }
@@ -743,6 +751,262 @@ function channelProgress(s) {
   else if (s.phase === 'installing') flash('Checked. Restarting to update.', 8000);
   else if (s.phase === 'failed') send('guide:bubble', { text: 'The update did not finish, and nothing changed. You can get it from the release page.', anchor: 'knot', task: 'ask', kicker: 'new version',
     actions: [{ id: 'nt-page', label: 'Open the page', primary: true }, { id: 'dismiss', label: 'OK' }], sessionId: null });
+}
+
+// -------- the speaking coach (0.1.43; the logic is in companion/src/coach/host.js) --------
+// Thin wiring only. Coach text reaches the Knot on coach:* channels (what Nūs says in a practice on
+// coach:session and coach:say), never guide:bubble, guide:say or guide:hint. Nothing here logs words: route.log and the console get codes.
+// Practice sound goes to the coach's own sink (companion:coach:pcm) and nowhere else: not
+// routeUtterance, not the listener, not setCapturing, not createSTT.
+let coachHost = null;
+let coachOtherNudgeAt = 0;        // the last pop-up that was not the coach's, for its 20 minute gap
+let coachRect = null;             // the coach card, in screen DIPs, masked out of model screenshots
+let coachTellUntil = 0;           // "Tell the maker" on a coach card: the next note sent is tagged coach
+let coachGateText = null;         // { text, takes }: one gate answer per sentence, shared by the typed path and routeUtterance
+function coachSwitches() { try { return typeof hooks.coachSwitches === 'function' ? hooks.coachSwitches() : null; } catch (_) { return null; } }
+// The microphone as this computer's privacy settings stand. A Mac answers per app: 'granted',
+// 'denied', 'restricted' or 'not-determined'. Windows gives no per-app answer here, so it counts as granted.
+function coachMicAccess() {
+  if (process.platform !== 'darwin') return 'granted';
+  try { return String(require('electron').systemPreferences.getMediaAccessStatus('microphone') || 'unknown'); } catch (_) { return 'unknown'; }
+}
+function coachCaps() {
+  const s = store.getSettings();
+  let speech = false;
+  try { speech = require('../src/stt-local').status().available === true; } catch (_) { speech = false; }
+  const access = coachMicAccess();
+  return { canSeeFront: probeReady(), canHoldFeeds: process.platform === 'win32' && probeReady() && s.focusGuard !== false, hasMic: access !== 'denied' && access !== 'restricted', hasSpeech: speech, platform: process.platform };
+}
+// Just before a practice opens the mic: 'ok', 'denied', or 'asking' (the Mac's own question is up
+// now, and this start does not also listen; the next one does).
+function coachMicReady() {
+  const access = coachMicAccess();
+  if (access === 'denied' || access === 'restricted') return 'denied';
+  if (access !== 'not-determined') return 'ok';
+  try {
+    Promise.resolve(require('electron').systemPreferences.askForMediaAccess('microphone'))
+      .then((ok) => routeLog('[coach] microphone ' + (ok ? 'allowed' : 'not allowed')), () => routeLog('[coach] microphone ask failed'));
+  } catch (_) { return 'ok'; }
+  return 'asking';
+}
+// Why a practice cannot start now, or null. A round never opens the mic over any of these.
+function coachBusy() {
+  if (state.capturing) return 'meeting';
+  if (dict.held || dict.busy) return 'dictation';
+  if (ptt.held) return 'talk';
+  if (agent && (agent.active() || agent.asking())) return 'hands';
+  if ((guide && guide.active()) || (assignment && assignment.showing()) || tour) return 'guide';
+  if (harness.active || selection) return 'other';
+  return null;
+}
+function coachGateFree() {
+  if (store.getSettings().proactive === false || state.capturing || ptt.held || dict.held || dict.busy) return false;
+  return getRetention().canPop('coach_offer') && rtFree();
+}
+function getCoach() {
+  if (coachHost) return coachHost;
+  const { createGrowthStore } = require('./src/growth/store');
+  const { createEngine } = require('./src/growth/engine');
+  const { createCoachHost } = require('./src/coach/host');
+  const { createTrade } = require('./src/coach/trade');
+  const prefs = require('./src/growth/prefs');
+  const changes = require('./src/growth/changes');
+  const discovery = require('./src/discovery');
+  const growth = createGrowthStore({ file: path.join(app.getPath('userData'), 'companion', 'growth.json') });
+  const engine = createEngine({ store: growth, now: () => Date.now(), tz: () => -new Date().getTimezoneOffset(), caps: coachCaps, prefs, changes, discovery, flags: { trend: false } });
+  const stat = (kind) => (props) => { if (typeof hooks.onCoach === 'function') hooks.onCoach(kind, props); };
+  coachHost = createCoachHost({
+    store: growth, engine, prefs, discovery,
+    send: (channel, payload) => send(channel, payload),
+    caps: coachCaps, switches: coachSwitches, micReady: coachMicReady,
+    // A coach card is painted on the Knot now (the page reports its box; cleared when it hides).
+    cardUp: () => !!coachRect,
+    // Another coach card took the invite's place: its slot in the pop-up budget ends with it.
+    inviteOver: () => { if (rtShowing && rtShowing.hook === 'coach_invite') rtEnd('dismissed'); },
+    featureFlags: () => { const s = store.getSettings(); return { diary: s.diary !== false, focusGuard: s.focusGuard !== false, hands: s.hands === true }; },
+    // Its own two model calls, straight to the provider: no memory, screen, folders or diary added.
+    llm: () => createLLM(store.getSettings()),
+    transcribe: (pcm) => require('../src/stt-local').transcribePcm(pcm),
+    // The microphone picked in Settings, by name, for "I can't hear anything yet from ..." (empty: the
+    // Knot's page names the one it opened). Sent to the coach card only.
+    micLabel: () => store.getSettings().micDeviceLabel || '',
+    trade: createTrade({ guard: () => getFocusGuard() }),
+    busy: coachBusy,
+    gate: { free: coachGateFree, up: (id) => { rtShowing = { hook: 'coach_offer', coach: id, timer: null }; }, down: () => { if (rtShowing && rtShowing.hook === 'coach_offer') rtShowing = null; }, personHere: rtPersonHere },
+    stats: { setup: stat('setup'), offer: stat('offer'), session: stat('session') },
+    hook: (kind, h) => noteHook(kind, h),
+    engaged: () => noteEngaged(),
+    // Esc is never taken from the whole computer for a practice: the card's own Esc, its Cancel
+    // button and "cancel practice" end one. When one ends, sound files a round left behind go.
+    onActive: (on) => { if (!on) coachSweepAfterSession(); },
+    ledger: (rec) => { try { getLedger().record({ feature: 'coach', provider: '', outcome: rec.outcome, ms: rec.ms, note: rec.note }); } catch (_) { /* the ledger never breaks practice */ } },
+    openGrowth: () => { if (typeof hooks.showGrowth === 'function') hooks.showGrowth(); },
+    openTell: () => { coachTellUntil = Date.now() + 5 * 60000; openTell(); },
+    openVoiceSettings: () => { if (typeof hooks.showSettings === 'function') hooks.showSettings('voice'); },
+    changed: () => { if (typeof hooks.onGrowthChanged === 'function') hooks.onGrowthChanged(); },
+    log: (m) => routeLog(m),
+  });
+  return coachHost;
+}
+// Would the coach take these words? One answer per sentence, before the diary, the left-off
+// tracker, the quick-command service, route.log or any model may read them.
+function coachGates(text) { try { return !!coachHost && coachHost.gates(text); } catch (_) { return false; } }
+// The words so far of a sentence still being said: would the coach take them? The same gate as for
+// the finished sentence (30 to 60 millionths of a second a call), and nothing wider, so an ordinary
+// ask that only names practice keeps its echo, its second hearing and its early reads. While it is
+// true the words are not echoed, logged or sent ahead to the quick-command service.
+function coachMayBe(text) { return coachGates(String(text || '')); }
+async function coachTakes(text, source) {
+  if (!coachHost || !String(text || '').trim()) return false;
+  const t = String(text).trim();
+  if (coachGateText && coachGateText.text === t && Date.now() - coachGateText.at < 8000) return false;   // already handed back once
+  let took = false;
+  try { took = await coachHost.takes(t, source === 'typed' ? 'typed' : 'voice'); } catch (e) { console.log('[coach] gate failed: ' + ((e && e.code) || 'error')); took = false; }
+  if (took) { restoreKnotState(); return true; }
+  coachGateText = { text: t, at: Date.now() };
+  return false;
+}
+function coachSpeaking(ms) { try { if (coachHost) coachHost.speaking(ms); } catch (_) { /* practice goes on */ } }
+function coachBlocksUntil() { try { return coachHost ? coachHost.blocksOthersUntil() : 0; } catch (_) { return 0; } }
+// The feeds in front, from the window the probe already read for the plan nudges.
+function coachFeedsIn(fgWindow) {
+  try {
+    if (!fgWindow || !isBrowserProcess(fgWindow.process || fgWindow.exe || '')) return [];
+    const feed = matchFeed(String(fgWindow.title || ''), store.getSettings().focusGuardFeeds || []);
+    return feed ? [feed] : [];
+  } catch (_) { return []; }
+}
+function coachCue(which, feeds) {
+  if (!coachHost) return false;
+  try {
+    let own = false;
+    try { own = !!(focusGuard && focusGuard.active()); } catch (_) { own = false; }
+    return coachHost.cue(which, { feedInFront: !!(feeds && feeds.length), feeds: feeds || [], ownGuard: own, busy: knotBusyWithSomething(), personHere: rtPersonHere(), lastOtherNudgeAt: coachOtherNudgeAt });
+  } catch (e) { console.log('[coach] cue failed: ' + ((e && e.code) || 'error')); return false; }
+}
+// Every 15 seconds, with the window in front: minutes at the computer, pauses that end, the drift cue.
+let coachExpireAt = 0;
+function coachTick(fgWindow) {
+  if (!coachHost) return;
+  try {
+    const feeds = coachFeedsIn(fgWindow);
+    let idle = 0;
+    try { idle = require('electron').powerMonitor.getSystemIdleTime(); } catch (_) { idle = 0; }
+    coachHost.presence({ idleSec: idle, feedInFront: feeds.length > 0 });
+    if (Date.now() - coachExpireAt > 60000) { coachExpireAt = Date.now(); coachHost.expire(); }
+    if (feeds.length) coachCue('drift', feeds);
+  } catch (e) { console.log('[coach] tick failed: ' + ((e && e.code) || 'error')); }
+}
+// The one morning line, when the greeting has nothing of its own to say. Only in the greeting's own
+// moment (the start of the person's day, src/retention.js dayStarted), and once that day: never at
+// four in the afternoon because the Knot happened to be quiet.
+let coachMorningDay = '';
+function rtTryCoachGreeting() {
+  let open = false;
+  try { open = getRetention().dayStarted(); } catch (_) { open = false; }
+  const day = new Date().toDateString();
+  if (!open || coachMorningDay === day) return false;
+  if (!coachCue('morning', [])) return false;
+  coachMorningDay = day;
+  return true;
+}
+// The quiet moment: the one invite (once, through the normal pop-up budget), else the long-stretch cue.
+function rtTryCoach() {
+  if (!coachHost) return false;
+  const s = store.getSettings();
+  if (!s.coachInvited && coachHost.inviteDue()) {
+    const R = getRetention();
+    if (!R.canPop('coach_invite') || !rtFree() || Date.now() < coachBlocksUntil()) return false;
+    const inviteId = coachHost.invite();
+    if (!inviteId) return false;
+    R.popped('coach_invite');
+    rtShowing = { hook: 'coach_invite', coachCard: inviteId, timer: setTimeout(() => rtEnd('ignored'), 60000) };
+    store.setSettings({ coachInvited: true });
+    noteHook('shown', 'coach_invite');
+    return true;
+  }
+  return coachCue('work', []);
+}
+// The coach's own quiet moment, for a build that never starts the Knot's quiet tick (a Mac: its
+// greetings, notices and other pop-ups stay Windows-only there). The same moments in the same order
+// as on Windows (the morning line where the greeting would be, then the invite or the long stretch),
+// the same gates (the Knot free, the person here, "speak first" on, the pop-up budget), coach cards
+// only. Wherever channelTick ran in the last ten minutes it does nothing: that tick does all this.
+let coachFullTickAt = 0;
+const COACH_TICK_DEFER_MS = 10 * 60000;
+async function coachQuietTick() {
+  if (!coachHost || Date.now() - coachFullTickAt < COACH_TICK_DEFER_MS) return false;
+  if (!channelQuiet()) return false;
+  let free = false;
+  try { free = await win.webContents.executeJavaScript('window.__knotSlotFree ? window.__knotSlotFree() : false'); } catch (_) { free = false; }
+  if (free !== true || !channelQuiet() || Date.now() - coachFullTickAt < COACH_TICK_DEFER_MS) return false;
+  if (coachHost.active() || coachHost.offerUp() || rtShowing) return false;
+  const s = store.getSettings();
+  if (s.proactive === false || !rtPersonHere()) return false;
+  try {
+    // Where no greeting runs, this is the sighting that opens the start of the day.
+    try { getRetention().seen(); } catch (_) { /* the morning line waits */ }
+    if (s.morningGreeting !== false && rtTryCoachGreeting()) return true;
+    return rtTryCoach();
+  } catch (e) { console.log('[coach] quiet tick failed: ' + ((e && e.code) || 'error')); return false; }
+}
+// What was pressed on a coach card. The invite's two buttons also close its place in the pop-up budget.
+function coachAct(p) {
+  if (!coachHost || !p || typeof p !== 'object') return;
+  const action = String(p.action || '');
+  const onInvite = !!(rtShowing && rtShowing.hook === 'coach_invite' && (p.id == null || String(p.id) === String(rtShowing.coachCard)) && (action === 'open_growth' || action === 'later'));
+  // The menu's "Speaking practice" row with coaching never set up: the set-up card, which the host sends.
+  try { coachHost.act(p); } catch (e) { console.log('[coach] act failed: ' + ((e && e.code) || 'error')); }
+  if (onInvite && rtShowing && rtShowing.hook === 'coach_invite') rtEnd(action === 'open_growth' ? 'used' : 'dismissed');
+}
+// Recordings the speech model left behind (the app was killed mid-piece, or the speech program was
+// stopped at its time limit while it still held the file). All of them at start-up; when a practice
+// ends, the ones older than olderThanMs. -> how many could not be removed.
+function coachSweepVoiceTmp(olderThanMs = 0) {
+  let left = 0;
+  try {
+    const dir = path.join(app.getPath('userData'), 'voice-tmp');
+    for (const name of fs.readdirSync(dir)) {
+      if (!/\.wav$/i.test(name)) continue;
+      const file = path.join(dir, name);
+      try { if (olderThanMs && Date.now() - fs.statSync(file).mtimeMs < olderThanMs) continue; fs.unlinkSync(file); } catch (_) { left++; }
+    }
+  } catch (_) { /* no folder: nothing was left */ }
+  return left;
+}
+// A practice ended. A file the speech program is still reading is at most 30 seconds old (its time
+// limit), and the talk key writes its own files in the same folder, so only older ones go now; one
+// more pass after that limit takes what this practice's last piece left.
+const COACH_TMP_OLD_MS = 40000;
+let coachSweepTimer = null;
+function coachSweepAfterSession() {
+  coachSweepVoiceTmp(COACH_TMP_OLD_MS);
+  if (coachSweepTimer) clearTimeout(coachSweepTimer);
+  coachSweepTimer = setTimeout(() => { coachSweepTimer = null; if (!(coachHost && coachHost.active())) coachSweepVoiceTmp(COACH_TMP_OLD_MS); }, COACH_TMP_OLD_MS + 5000);
+  if (coachSweepTimer.unref) coachSweepTimer.unref();
+}
+// P-S4. With "hide from capture" off the Knot's window is in screen pictures. The model capture
+// paints the coach card white (overlayMasks); this does the same for a picture taken another way
+// (the in-process fallback, a solve, a selection, assignment mode). A picture that cannot be
+// cleaned is not handed on.
+function coachMaskOut(cap) {
+  if (!cap || !coachRect) return cap;
+  try {
+    if (captureHidden() || !win || win.isDestroyed()) return cap;
+    if (!cap.image) return null;
+    const d = cap.display || {};
+    const scale = d.scaleFactor || 1;
+    const b = d.bounds || { x: 0, y: 0, width: (cap.pxWidth || cap.width) / scale, height: (cap.pxHeight || cap.height) / scale };
+    const origin = screen.dipToScreenPoint({ x: b.x, y: b.y });
+    const p = screen.dipToScreenPoint({ x: Math.round(coachRect.x), y: Math.round(coachRect.y) });
+    const q = screen.dipToScreenPoint({ x: Math.round(coachRect.x + coachRect.w), y: Math.round(coachRect.y + coachRect.h) });
+    const image = require('./src/guide/capture-model').applyMasks(cap.image, [{ x: p.x, y: p.y, w: q.x - p.x, h: q.y - p.y }],
+      origin, { width: Math.round(b.width * scale), height: Math.round(b.height * scale) }, nativeImage);
+    if (image === cap.image) return cap;             // the card is on another display
+    const out = Object.assign({}, cap, { dataUrl: cap.dataUrl ? image.toDataURL() : cap.dataUrl });
+    Object.defineProperty(out, 'image', { value: image, enumerable: false });
+    return out;
+  } catch (_) { return null; }
 }
 
 // -------- feature runner --------
@@ -845,6 +1109,8 @@ function userQuit() {
 }
 function rtFree() {
   if (rtShowing || tour || selection || knotBusyWithSomething()) return false;
+  // A practice is running: nothing of the app's own pops up over it.
+  if (typeof coachHost !== 'undefined' && coachHost && coachHost.active() === true) return false;
   return !!(win && !win.isDestroyed() && win.isVisible());
 }
 // The person is at the computer: input in the last minute.
@@ -856,6 +1122,10 @@ function rtPersonHere() {
 function rtShow(hook, kicker, text, actions, extra) {
   const R = getRetention();
   if (!R.canPop(hook) || !rtFree()) return false;
+  // A pop-up of the app's own waits 20 minutes after a coach offer. What the person set themselves
+  // or what answers something they just did (the exempt list in src/retention.js) does not wait.
+  if (!require('./src/retention').EXEMPT.has(hook) && Date.now() < coachBlocksUntil()) return false;
+  coachOtherNudgeAt = Date.now();
   R.popped(hook);
   rtShowing = Object.assign({ hook, timer: setTimeout(() => rtEnd('ignored'), (extra && extra.ms) || RT_IGNORE_MS) }, extra || {});
   // speak: the line is also said, in the Knot's own voice (the greeting).
@@ -872,7 +1142,13 @@ function rtEnd(how) {
   if (!s) return null;
   rtShowing = null;
   clearTimeout(s.timer);
-  if (how === 'ignored') guideDismiss('retention');
+  // A coach offer that something else ended (an ask, a reminder, a dismiss) was displaced: never a
+  // no, never ignored. The host records it and takes the card down (coach:clear).
+  if (s.hook === 'coach_offer') { try { if (coachHost) coachHost.displaced(); } catch (_) { /* the card goes with the next one */ } return s; }
+  // The invite's place ended (its minute passed, the person went on to something else): its card
+  // comes down by its own id, so no other coach card is ever cleared with it.
+  if (s.coachCard) { try { if (coachHost) coachHost.inviteGone(); } catch (_) { /* the card goes with the next one */ } }
+  else if (how === 'ignored') guideDismiss('retention');
   // What is new, with a button pressed: read, so it does not come again. An
   // ask or a click elsewhere that closes it is not a button: it comes once more.
   if (s.hook === 'whats_new' && how === 'used') { try { getRetention().whatsNewDone(); } catch (_) { /* shown once more at worst */ } }
@@ -966,7 +1242,8 @@ function rtTryQuietMoment() {
   if (wb && rtShow(wb.hook, wb.step === 'd30' ? 'from the Knot' : 'still here', wb.text, wb.actions, wb.projectId ? { projectId: wb.projectId } : null)) { R.winbackShown(wb.step); return true; }
   if (rtTryMorning()) return true;
   if (rtTryContact()) return true;
-  if (hooks.feedback && R.pmfDue() && R.canPop('pmf') && rtFree()) {
+  if (rtTryCoach()) return true;
+  if (hooks.feedback && R.pmfDue() && R.canPop('pmf') && rtFree() && Date.now() >= coachBlocksUntil()) {
     R.popped('pmf');
     rtShowing = { hook: 'pmf', timer: setTimeout(() => rtEnd('ignored'), RT_IGNORE_MS) };
     send('guide:bubble', { text: 'Quick one. How would you feel if you could no longer use Nūs?', anchor: 'knot', task: 'ask', kicker: 'one question',
@@ -1352,7 +1629,9 @@ function selfStateNow() {
   try { const p = require('./src/publik'); if (p.on() && p.active()) brain = 'publik'; } catch (_) { /* a build without publik */ }
   if (!brain) { try { const l = createLLM(s); brain = l.ready ? (/claude.?code|cli/i.test(String(l.provider || s.provider || '')) ? 'claude_code' : 'own_key') : null; } catch (_) { brain = null; } }
   try { routines = (Routines.load(routinesFile()) || []).length; } catch (_) { routines = 0; }
-  return { version: appVersion(), talkKey: ptt.accelerator || (s.shortcuts && s.shortcuts.ptt) || DEFAULT_PTT_SHORTCUT, hands: handsOn(), openMic: OPEN_MIC,
+  let coachOff = false;
+  try { const sw = coachSwitches(); coachOff = !!(sw && sw.coach === false); } catch (_) { coachOff = false; }
+  return { version: appVersion(), talkKey: ptt.accelerator || (s.shortcuts && s.shortcuts.ptt) || DEFAULT_PTT_SHORTCUT, hands: handsOn(), openMic: OPEN_MIC, coachOff,
     settings: s, mic: s.micDeviceLabel || '', provider: s.provider || '', brain, listCount, nextReminder, morning, routines, watches, leftOff };
 }
 async function selfState(withBalance) {
@@ -1544,7 +1823,7 @@ function rtTryGreeting() {
   try { const prof = getMemory().profile() || {}; firstName = String(prof['name.first'] || prof['name.full'] || ''); } catch (_) { firstName = ''; }
   const g = R.greeting({ reminders: reminderList, projects: greetOn ? rtProjects() : [], leftOff, routine: greetOn || (routine && routine.auto) ? routine : null,
     routineWords: routine ? Routines.stepNames(routine.auto ? autoSteps : routine.steps) : '', name: firstName });
-  if (!g) return false;
+  if (!g) return greetOn ? rtTryCoachGreeting() : false;
   // Five seconds for "Not today". Right after sign-in the list of apps may
   // still be loading, so the start waits for it (up to 20 s) and never skips
   // an app it simply has not heard of yet.
@@ -2214,7 +2493,7 @@ async function sendTell(text, collector) {
 // Words addressed to Pranav: true when they were taken here.
 function tellIntercept(text, explicit) {
   if (!hooks.feedback) return false;
-  if (explicit) { const t = String(text || '').trim(); if (t) sendTell(t, 'tell-line'); return true; }
+  if (explicit) { const t = String(text || '').trim(); if (t) { const fromCoach = Date.now() < coachTellUntil; coachTellUntil = 0; sendTell(t, fromCoach ? 'coach' : 'tell-line'); } return true; }
   const m = tellText(text);
   if (m === null) return false;
   routeLog('-> feedback: ' + (m ? m.length + ' chars' : 'empty, note line opened'));
@@ -2251,7 +2530,8 @@ async function thanksCard() {
 function maybeAskFeedback(reason) {
   if (!hooks.feedback || reason !== 'dismiss' || Date.now() - lastAskAt > 5 * 60000) return;
   setTimeout(() => {
-    const busy = (guide && guide.active()) || (agent && agent.active()) || activeNudge || (assignment && assignment.showing()) || state.busy || harness.active || selection || rtShowing || rtAutostartPending || rtMilestonePending;
+    const busy = (guide && guide.active()) || (agent && agent.active()) || activeNudge || (assignment && assignment.showing()) || state.busy || harness.active || selection || rtShowing || rtAutostartPending || rtMilestonePending
+      || (typeof coachHost !== 'undefined' && coachHost && coachHost.active() === true) || (typeof coachBlocksUntil === 'function' && Date.now() < coachBlocksUntil());
     if (busy || !win || win.isDestroyed() || !win.isVisible()) return;
     let which = null;
     try { which = hooks.feedback.due(); } catch (_) { which = null; }
@@ -2998,6 +3278,10 @@ function registerIpc() {
     ptt.chunks.push(buf);
     if (ptt.streaming && Date.now() > speakMuteUntil) getListener().push(buf);
   });
+  // Speaking practice: what was pressed on its card, and the practice mic's frames. The frames go to
+  // the coach's sink and nowhere else.
+  companionIpc.on('companion:coach:act', (_e, p) => coachAct(p));
+  companionIpc.on('companion:coach:pcm', (_e, arrayBuffer) => { if (coachHost && coachHost.recording()) coachHost.pcm(Buffer.from(arrayBuffer)); });
   companionIpc.on('companion:system:pcm', (_e, arrayBuffer) => { if (state.capturing) buffers.them.push(Buffer.from(arrayBuffer)); });
   companionIpc.on('companion:mouse:ignore', (_e, v, why) => {
     // While Hands is acting the overlay stays click-through, so a click it
@@ -3076,6 +3360,7 @@ function registerIpc() {
   companionIpc.handle('companion:voice:say', async (_e, text) => {
     try {
       const line = String(text || '').slice(0, 400);
+      if (typeof coachSpeaking === 'function') coachSpeaking(900 + line.length * 70);
       const hit = getLines().get(line);
       if (hit) return { sampleRate: hit.sampleRate, pcm: hit.pcm.buffer.slice(hit.pcm.byteOffset, hit.pcm.byteOffset + hit.pcm.byteLength), ms: 0, secs: hit.secs, cached: true };
       const a = await getVoice().synth(line);
@@ -3138,6 +3423,11 @@ function registerIpc() {
       const typedAt = Date.now();
       // The contact card's line: an email address for Pranav's updates list. It stops here.
       if (p.contact === true) { contactGive(String(p.text).slice(0, 200), 'knot').catch(() => {}); return; }
+      // The coach gate, before anything else may read the words (the Hands card, Tell Pranav, the
+      // focus guard, memory, the diary, route.log). A sentence it takes stops here.
+      // A Hands card that is asking takes a clear yes or no first: that answer is the card's alone.
+      if (p.feedback !== true && agent && agent.asking() && handsConsent.bareAnswer(p.text) && cardTakes(p.text, p.source || 'typed', typedAt)) return;
+      if (p.feedback !== true && await coachTakes(p.text, 'typed')) return;
       if (p.feedback !== true && cardTakes(p.text, p.source || 'typed', typedAt)) return;
       // "Tell Pranav ...", or the Tell Pranav line: a note to the founder.
       if (tellIntercept(p.text, p.feedback === true)) return;
@@ -3208,6 +3498,12 @@ function registerIpc() {
     else if (p.panel && ['x', 'y', 'w', 'h'].every(k => Number.isFinite(p.panel[k])) && p.panel.w > 0 && p.panel.h > 0 && win && !win.isDestroyed()) {
       const b = win.getBounds();
       knotPanelRect = { x: b.x + p.panel.x, y: b.y + p.panel.y, w: Math.min(b.width, p.panel.w), h: Math.min(b.height, p.panel.h) };
+    }
+    // The coach card can quote the person's own words: masked the same way.
+    if (p.coach === null) coachRect = null;
+    else if (p.coach && ['x', 'y', 'w', 'h'].every(k => Number.isFinite(p.coach[k])) && p.coach.w > 0 && p.coach.h > 0 && win && !win.isDestroyed()) {
+      const b = win.getBounds();
+      coachRect = { x: b.x + p.coach.x, y: b.y + p.coach.y, w: Math.min(b.width, p.coach.w), h: Math.min(b.height, p.coach.h) };
     }
     const pending = assignmentPaints.get(p.id);
     if (!pending) return;
@@ -3474,7 +3770,10 @@ function refusedByGuard(text, source, heardAt) {
 function handleFocusCommand(cmd, source) {
   if (!cmd || !cmd.kind) return false;
   const g = getFocusGuard();
-  if (cmd.kind === 'back') { g.back(); return true; }
+  // A guard the practice started becomes the person's own the moment they change it: the coach's mark
+  // goes then, and only then (a start that is refused below leaves the practice's guard as it was).
+  const coachGuardTaken = () => { try { if (coachHost) coachHost.guardTaken(); } catch (_) { /* the guard is theirs either way */ } };
+  if (cmd.kind === 'back') { coachGuardTaken(); g.back(); return true; }
   const s = store.getSettings();
   // Turned off in Settings: say so, do nothing. Never used yet: the first ask
   // turns the switch on, so Settings shows the truth.
@@ -3482,6 +3781,7 @@ function handleFocusCommand(cmd, source) {
   if (!probeReady()) { flash('I cannot see your windows right now. Try again in a moment.', 4000); return true; }
   if (s.focusGuard !== true) applySettingsPatch({ focusGuard: true });
   const r = g.start(cmd);
+  if (r.ok) coachGuardTaken();
   if (r.ok) { noteAsk('guide', 'focus_guard'); noteWin('focus_guard'); }
   console.log('[focus] ' + (source || 'typed') + ' -> ' + JSON.stringify(cmd) + ' ' + (r.ok ? 'on' : 'refused'));
   return true;
@@ -4437,7 +4737,7 @@ function solveLlm() {
 
 // The frame the model and the OCR read: a JPEG, a fraction of the PNG's bytes.
 async function solveCapture() {
-  const cap = await captureDisplay(store.getSettings().knotDisplayId, { maxSide: SOLVE_MAXSIDE, dataUrl: false });
+  const cap = coachMaskOut(await captureDisplay(store.getSettings().knotDisplayId, { maxSide: SOLVE_MAXSIDE, dataUrl: false }));
   if (!cap || !cap.image) return null;
   const started = performance.now();
   const jpeg = cap.image.toJPEG(85);
@@ -4492,7 +4792,7 @@ function getAssignment() {
       for (let y = y0; y < y0 + mh; y++) for (let x = x0; x < x0 + mw; x++) cells[y * FRAME_W + x] = 0;
       return { cells };
     },
-    capture: (opts = {}) => captureAssignment({ foreground: () => getGuide().foreground(), bubbleRect: assignmentBubbleRect, model: !!opts.model, captureDisplay: captureAssignmentDisplay, electron: { screen, nativeImage } }),
+    capture: (opts = {}) => captureAssignment({ foreground: () => getGuide().foreground(), bubbleRect: assignmentBubbleRect, model: !!opts.model, captureDisplay: (displayId, o) => captureAssignmentDisplay(displayId, o).then(coachMaskOut), electron: { screen, nativeImage } }),
     warm: () => getReflex().warm(),
     observeLook: reason => observeLook(m => console.log('[assignment] ' + m), reason),
     ocr: (cap) => ocrJpeg(cap.jpeg, capturesDir(), probe),
@@ -4689,6 +4989,7 @@ function overlayMasks() {
     if (assignmentBubbleRect) masks.push(rect(assignmentBubbleRect.x, assignmentBubbleRect.y, assignmentBubbleRect.x + assignmentBubbleRect.w, assignmentBubbleRect.y + assignmentBubbleRect.h));
     if (hintRect) masks.push(rect(hintRect.x, hintRect.y, hintRect.x + hintRect.w, hintRect.y + hintRect.h));
     if (knotPanelRect) masks.push(rect(knotPanelRect.x, knotPanelRect.y, knotPanelRect.x + knotPanelRect.w, knotPanelRect.y + knotPanelRect.h));
+    if (coachRect) masks.push(rect(coachRect.x, coachRect.y, coachRect.x + coachRect.w, coachRect.y + coachRect.h));
   } catch (_) { /* a display went away mid-read */ }
   return masks;
 }
@@ -4704,7 +5005,7 @@ async function guideCapture() {
   // "not allowed" from anything else (a tester's Mac, 2026-11-15, logged only "capture failed: undefined").
   if (!cap && IS_MAC) { let st = 'unknown'; try { st = require('electron').systemPreferences.getMediaAccessStatus('screen'); } catch (_) { /* older Electron */ } routeLog('screen: capture came back ' + (err ? 'with an error (' + (err.message || String(err)) + ')' : 'empty') + '; macOS Screen Recording for this app: ' + st); }
   if (err) throw err;
-  return cap;
+  return coachMaskOut(cap);
 }
 // The words on the screen and where each one is, for marks drawn on it
 // (src/guide/marks.js). Windows reads small text badly off the model's 1568 px
@@ -5047,12 +5348,13 @@ async function proactiveTick() {
     const settings = store.getSettings();
     if (settings.proactive === false || !win || win.isDestroyed()) return;
     if (!proactive) proactive = createProactive();
-    const quiet = !win.isVisible() || state.capturing || state.busy || (guide && guide.active()) || !!activeNudge || harness.active;
+    const quiet = !win.isVisible() || state.capturing || state.busy || (guide && guide.active()) || !!activeNudge || harness.active || !!rtShowing || !!tour || !!(coachHost && coachHost.active()) || Date.now() < coachBlocksUntil();
     let fgWindow = null;
     if (probeReady()) {
       try { fgWindow = await probe.request('fg', { ignorePid: process.pid }, 1500); } catch (_) { fgWindow = null; }
       if (fgWindow && (fgWindow.pid === process.pid || !fgWindow.hwnd)) fgWindow = null;
     }
+    coachTick(fgWindow);
     const trig = proactive.tick({ snapshot: desktopSnapshot(), fgWindow, walkthroughs: getWalkthroughs(), snoozes: settings.snoozes || {}, quiet });
     if (!trig) return;
     console.log('[proactive]', trig.kind, trig.key);
@@ -5061,6 +5363,7 @@ async function proactiveTick() {
       return;
     }
     activeNudge = trig;
+    coachOtherNudgeAt = Date.now();
     send('guide:state', { state: 'nudging', task: 'nudge' });
     send('guide:bubble', {
       kicker: STANDALONE ? 'from your Companion' : 'from your Nūs plan',
@@ -5144,7 +5447,7 @@ function getListener() {
         routeUtterance(text, 'voice', meta.heardAt, meta.seg);
         return true;
       },
-      onPartial: (text, meta) => { showHeard(text); if (ptt.heldText || heardBack(text) || selection || assignment?.isOn() || classifyAsk(text, false)) return; if (morningAskPending() || layerWords(text)) return; if (parseRecallAsk(text)) { warmRecallBrain(); return; } earlyGuideRead(text, 'voice'); if (!state.busy && !ownPath(text) && !handsClaims(text) && !handsFollowUp(text) && !(agent && agent.active())) getReflex().handle(text, { final: false, uttId: meta && meta.seg, keyed: !OPEN_MIC }).catch(() => {}); },
+      onPartial: (text, meta) => { showHeard(text); if (ptt.heldText || heardBack(text) || (typeof coachMayBe === 'function' && coachMayBe(text)) || selection || assignment?.isOn() || classifyAsk(text, false)) return; if (morningAskPending() || layerWords(text)) return; if (parseRecallAsk(text)) { warmRecallBrain(); return; } earlyGuideRead(text, 'voice'); if (!state.busy && !ownPath(text) && !handsClaims(text) && !handsFollowUp(text) && !(agent && agent.active())) getReflex().handle(text, { final: false, uttId: meta && meta.seg, keyed: !OPEN_MIC }).catch(() => {}); },
       // Names whisper should know: the product, and the people and courses in memory.
       vocabulary: () => whisperVocabulary(),
       // The optional engine for finished sentences; nothing changes until it is on and loaded.
@@ -5211,9 +5514,13 @@ async function hearWholePress(pcm, press) {
   if (!h || ptt.midTimer || h.press !== press || !wholePressWanted(h.text)) return;
   ptt.heldText = null;   // ours until it is routed: a new press starting meanwhile cannot drop it
   let text = h.text;
+  // A sentence for the coach is not heard again and not written to route.log.
+  if (typeof coachMayBe === 'function' && coachMayBe(text)) { routeUtterance(text, 'voice', h.heardAt, h.seg); return; }
   const t0 = Date.now();
   let better = '';
   try { better = await getListener().whole(pcm); } catch (e) { console.log('[listen] ' + e.message); }
+  // Heard again as a sentence for the coach: it goes to the gate, and route.log gets no word of it.
+  if (better && typeof coachMayBe === 'function' && coachMayBe(better)) { routeLog('whole press heard again in ' + (Date.now() - t0) + 'ms'); routeUtterance(better, 'voice', h.heardAt, h.seg); return; }
   if (better && better !== text && wholePressWanted(better)) { routeLog('whole press heard again in ' + (Date.now() - t0) + 'ms: "' + better.slice(0, 120) + '" (in pieces: "' + text.slice(0, 120) + '")'); text = better; }
   else routeLog('whole press ' + (!better ? 'gave no answer' : better === text ? 'heard the same' : 'not kept: "' + better.slice(0, 80) + '"') + ' in ' + (Date.now() - t0) + 'ms');
   if (!ptt.heldText && endsMidPhrase(text, { keyUp: true })) { ptt.heldText = { text, heardAt: h.heardAt, seg: h.seg, press: h.press }; ptt.midTimer = setTimeout(routeHeldText, MID_PHRASE_MS); return; }
@@ -5243,6 +5550,17 @@ function showHeard(partial, ms) {
   if (!ptt.held && !ms) return;
   const t = heardText(partial);
   if (!t) return;
+  // Words for the coach are not echoed: coach text goes on its own channels only. The moment the
+  // gate turns true the words already shown ("You: I have exams all week so please") are swapped
+  // out, and nothing more of this press is echoed. Words said before the coach word were on the
+  // Knot until then: that part cannot be taken back.
+  if (ptt.coachHushPress != null && ptt.coachHushPress === ptt.press) return;
+  if (typeof coachMayBe === 'function' && coachMayBe(((ptt.heard || '') + ' ' + (partial || '')).trim())) {
+    ptt.coachHushPress = ptt.press;
+    ptt.lastPartial = '';
+    send('guide:hint', { text: 'You: …', ms: 600, live: true });
+    return;
+  }
   ptt.lastPartial = partial || '';
   send('guide:hint', { text: 'You: ' + t, ms: ms || 15000, live: true });
 }
@@ -5358,6 +5676,8 @@ function pttStart() {
   hooks.onVoiceTakeover?.();
   speechTurn++;
   ptt.held = true;
+  // The talk key during a practice: an ordinary ask. The practice mic and its clock stop for the press.
+  try { if (coachHost) coachHost.talkKey(true); } catch (_) { /* practice goes on */ }
   ptt.press++;
   ptt.chunks = [];
   ptt.startedAt = Date.now();
@@ -5413,6 +5733,7 @@ async function pttStop(reason) {
   const keyUpAt = Date.now();
   const press = ptt.press, began = ptt.startedAt;
   ptt.held = false;
+  try { if (coachHost) coachHost.talkKey(false); } catch (_) { /* practice goes on */ }
   clearTimeout(ptt.timer);
   ptt.timer = null;
   send('ptt:state', { held: false });
@@ -5459,7 +5780,7 @@ async function pttStop(reason) {
   const t0 = Date.now();
   try { res = await stt.transcribe(pcm); } catch (e) { res = { text: '', error: { message: e.message } }; }
   const text = cleanTranscript(res && res.text);
-  console.log('[ptt] ' + (Date.now() - t0) + 'ms via ' + (res && res.provider || '?') + ': ' + (text ? JSON.stringify(text) : '(nothing)') + (reason ? ' [' + reason + ']' : ''));
+  console.log('[ptt] ' + (Date.now() - t0) + 'ms via ' + (res && res.provider || '?') + ': ' + (text ? (typeof coachMayBe === 'function' && coachMayBe(text) ? '(for the coach)' : JSON.stringify(text)) : '(nothing)') + (reason ? ' [' + reason + ']' : ''));
   if (!text && res && res.error) routeLog('ptt: transcription failed via ' + (res.error.provider || '?') + ': ' + String(res.error.message || '').slice(0, 200));
   // Nothing heard (a failed transcription is not counted: that is the speech model, not the person).
   if (!text && !(res && res.error)) leftOffSay((L) => L.heardNothing());
@@ -5560,6 +5881,8 @@ function dictStart(gate) {
   if (dict.held || dict.busy || !dictationOn()) return;
   if (!win || win.isDestroyed()) return;
   if (state.capturing) { flash('Listening to a meeting right now. Stop that first to dictate.', 3500); return; }
+  if (coachHost && coachHost.recording()) { flash('A speaking practice is listening. Press Done or Cancel first.', 3500); return; }
+  if (coachHost) coachHost.displaced();
   dict.held = true;
   ptt.dictating = true;   // the Knot says nothing while the mic is open for a dictation (send, above)
   dict.n++;
@@ -6291,6 +6614,10 @@ async function routeUtterance(text, source, heard, uttId, assignmentAlreadyCheck
   // With a Hands card up, a clear yes or no answers it, and only it. The Knot's own line heard back is nobody's ask.
   if (agent && agent.asking() && handsConsent.bareAnswer(text) && cardTakes(text, source, heardAt)) return;
   if (source !== 'typed' && heardBack(text)) { routeLog('heard back, nothing: "' + String(text).slice(0, 40) + '"'); restoreKnotState(); return; }
+  // The coach gate (src/growth/prefs.js), before route.log of anything a person said, the left-off
+  // tracker, Tell Pranav, the diary, memory, the quick-command service and every model. A sentence it
+  // takes stops here. (The line above logs only the Knot's own ready-made line, whole.)
+  if (await coachTakes(text, source)) return;
   // Anything else is a new ask, and a new ask closes the card as a no.
   cardTakes(text, source, heardAt);
   // A "Did you mean" card is up: its number ("two", "the first", "yes") picks that choice. Anything
@@ -6581,10 +6908,12 @@ function fireReminder(item, tries) {
   // notification (never during Do not disturb, which Windows enforces itself).
   // A click brings the Knot back.
   if (!win || win.isDestroyed() || !win.isVisible()) reminderToast(item, text);
+  if (coachHost) { try { coachHost.displaced(); } catch (_) { /* the reminder comes first */ } }
   send('guide:bubble', { text, anchor: 'knot', task: 'ask', kicker: item.kind === 'timer' ? 'timer' : 'reminder', actions: [{ id: 'dismiss', label: 'OK' }], sessionId: null });
   if (companionVoiceEnabled && !ptt.held) {
     speakMuteUntil = Date.now() + 900 + line.length * 70;
     if (listener) listener.reset();
+    if (typeof coachSpeaking === 'function') coachSpeaking(900 + line.length * 70);
     send('guide:say', { text: line, first: true, sessionId: null });
   }
 }
@@ -7023,7 +7352,7 @@ async function selectAtCursor() {
   send('guide:state', { state: 'reading', task: 'ask' });
   const [hit, cap] = await Promise.all([
     controlUnderCursor(),
-    captureDisplay(store.getSettings().knotDisplayId, { maxSide: GUIDE_CAPTURE_MAXSIDE }).catch((e) => { console.log('[select] capture failed:', e.message); return null; }),
+    captureDisplay(store.getSettings().knotDisplayId, { maxSide: GUIDE_CAPTURE_MAXSIDE }).then(coachMaskOut).catch((e) => { console.log('[select] capture failed:', e.message); return null; }),
   ]);
   if (!win || win.isDestroyed() || selectionRequest !== selectionGeneration) return;
   const name = hit && hit.name ? String(hit.name) : '';
@@ -7294,6 +7623,9 @@ function initCompanion(providedHooks = {}) {
   hooks = providedHooks;
   routeLog(store.statusLine());
   STANDALONE = hooks.standalone === true;
+  // The speaking coach: a session a crash left open is closed first, before anything else of the
+  // coach's runs, and sound files a killed run left behind are removed.
+  try { coachSweepVoiceTmp(); getCoach().boot(); } catch (e) { console.log('[coach] start failed: ' + ((e && e.code) || 'error')); }
   // Whether this install "had Nus before" is decided here, at start-up, before
   // the tour and before anything counts as use: a new install is never told
   // about an update it did not take (src/retention.js whatsNewLook).
@@ -7435,6 +7767,7 @@ function initCompanion(providedHooks = {}) {
     ask: (text) => { forceShow(); routeUtterance(String(text || '').slice(0, 500), 'typed').catch((e) => console.log('[companion] ask failed: ' + e.message)); return companionStatus(); },
     unregisterShortcuts: () => globalShortcut.unregisterAll(),
     channelTick,
+    coachQuietTick,
     channelProgress,
     // The key pasted after the paywall took over (main-companion.js settingsPatch).
     ownKeyTookOver: () => flash(OWN_KEY_NOW, 4500),
@@ -7476,6 +7809,9 @@ function initCompanion(providedHooks = {}) {
     greetSoon,
     // A morning routine was switched on from the dashboard: it first runs at the next start of day.
     routineSet: () => { try { getRetention().routineSet(); } catch (_) { /* it runs a little early at worst */ } return true; },
+    // My growth (0.1.43): the dashboard's calls (INTERFACES section 7), and what the host tells the coach:
+    // sleep or lock (interrupted), and the maker's off-only switch changing (switched).
+    coach: () => getCoach(),
   };
 }
 // My Nus for the dashboard (companion/src/my-nus.js): worked out here, sent nowhere.

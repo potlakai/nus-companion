@@ -1,0 +1,119 @@
+/* Speaking practice on the Knot (coach.js). The card wears the Knot's own line,
+   white with its ink edge, like the guide bubble and the keep chip; the buttons
+   are the guide bubble's pills. Orchid is the listening colour, worn while the
+   practice mic is open. Hidden until a coach message draws it. */
+#coach-card {
+  position: fixed; z-index: 6; box-sizing: border-box;
+  width: max-content; min-width: 232px; max-width: 300px; padding: 10px 13px 9px;
+  border: 2px solid #fff; border-radius: 12px;
+  box-shadow: 0 0 0 2.8px rgb(13,15,25), 0 18px 42px rgba(0,0,0,.5);
+  color: var(--tx-1); font-family: var(--font); font-size: 13.5px; line-height: 1.42;
+  pointer-events: auto;
+  animation: coach-in 160ms cubic-bezier(.2,.8,.2,1);
+}
+#coach-card[hidden] { display: none; }
+@keyframes coach-in { from { opacity: 0; transform: translateY(6px) scale(.98); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { #coach-card { animation: none; } }
+
+#coach-card .cc-kicker { margin-bottom: 5px; color: #C58AFF; font: 700 8.5px/1 var(--font); letter-spacing: .16em; text-transform: uppercase; }
+#coach-card .cc-text { -webkit-user-select: text; user-select: text; }
+#coach-card .cc-prompt { font-weight: 600; }
+#coach-card .cc-meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 10px; margin-top: 6px; color: rgba(243,240,232,.6); font-size: 11.5px; }
+#coach-card .cc-left { color: #fff; font-weight: 600; }
+#coach-card .cc-status { margin-top: 5px; color: rgba(243,240,232,.6); font-size: 11.5px; }
+#coach-card .cc-lines { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; font-size: 12.5px; line-height: 1.38; }
+#coach-card .cc-lines li { padding-left: 12px; position: relative; }
+#coach-card .cc-lines li::before { content: ""; position: absolute; left: 2px; top: .55em; width: 5px; height: 5px; border-radius: 50%; background: rgba(255,255,255,.55); }
+#coach-card .cc-trade { margin-top: 6px; color: rgba(243,240,232,.72); font-size: 11.5px; line-height: 1.38; }
+
+/* The length row: 1 / 3 / 5 / 10, the usual one picked. */
+#coach-card .cc-lengths { display: flex; align-items: center; gap: 4px; margin-top: 8px; overflow: hidden; white-space: nowrap; }
+#coach-card .cc-len { flex: none; min-width: 34px; padding: 4px 0; border: 1px solid rgba(242,239,230,.18); border-radius: 999px; background: rgba(255,255,255,.04); color: var(--tx-2); font: 600 12px var(--font); cursor: pointer; }
+#coach-card .cc-len:hover { background: rgba(255,255,255,.12); color: #fff; }
+#coach-card .cc-len.on { background: #fff; border-color: #fff; color: #0B1020; cursor: default; }
+#coach-card .cc-len-unit { margin-left: 3px; color: rgba(243,240,232,.5); font-size: 11px; }
+
+#coach-card .cc-actions, #coach-card .cc-chips, #coach-card .cc-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+#coach-card .cc-actions:empty, #coach-card .cc-chips:empty { display: none; }
+#coach-card .cc-ask-q { margin-right: 2px; color: var(--tx-2); font-size: 12px; }
+#coach-card .cc-btn {
+  border: 1px solid rgba(242,239,230,.14); border-radius: 999px;
+  padding: 5px 11px; background: rgba(255,255,255,.06); color: var(--tx-2);
+  font: 600 11.5px var(--font); cursor: pointer;
+}
+#coach-card .cc-btn.primary { background: #fff; border-color: transparent; color: #0B1020; }
+#coach-card .cc-btn:hover { background: rgba(255,255,255,.12); color: #fff; }
+#coach-card .cc-btn.primary:hover { filter: brightness(.92); color: #0B1020; }
+#coach-card .cc-btn:disabled { opacity: .45; cursor: default; }
+#coach-card .cc-thanks { margin-top: 6px; color: rgba(243,240,232,.6); font-size: 11.5px; }
+
+/* The quiet links: "What can I change?", "What can I ask you?", "Tell the maker". */
+#coach-card .cc-foot { display: flex; justify-content: space-between; gap: 10px; margin-top: 8px; }
+#coach-card .cc-link { padding: 0; border: 0; background: none; color: rgba(243,240,232,.55); font: 500 11px var(--font); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+#coach-card .cc-link:hover { color: #fff; }
+
+#coach-card .cc-tip { margin-top: 8px; padding-top: 7px; border-top: 1px solid rgba(255,255,255,.1); font-size: 12px; color: var(--tx-2); }
+#coach-card .cc-tip[hidden] { display: none; }
+#coach-card .cc-tip-examples, #coach-card .cc-rows li { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+#coach-card .cc-quote { padding: 2px 7px; border-radius: 999px; background: rgba(255,255,255,.07); color: rgba(243,240,232,.8); font-size: 11px; }
+#coach-card .cc-quote::before { content: '"'; }
+#coach-card .cc-quote::after { content: '"'; }
+#coach-card .cc-tip .cc-link { margin-top: 5px; }
+#coach-card .cc-rows { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; max-height: 50vh; overflow-y: auto; }
+#coach-card .cc-row-title { width: 100%; font-size: 12.5px; }
+
+/* Set-up: the goal in the person's words, the defaults, the data text. */
+#coach-card .cc-goal { box-sizing: border-box; width: 100%; margin-top: 8px; padding: 6px 9px; border: 1px solid rgba(255,255,255,.2); border-radius: 8px; background: rgba(255,255,255,.06); color: #fff; font: 13px var(--font); outline: none; }
+#coach-card .cc-goal:focus { border-color: #C58AFF; }
+#coach-card .cc-defaults { margin: 8px 0 0; padding-left: 16px; color: var(--tx-2); font-size: 12px; }
+#coach-card .cc-data { margin: 7px 0 0; color: rgba(243,240,232,.55); font-size: 10.5px; line-height: 1.4; }
+
+/* Round 2: every state has its word and its own look, a dot with a colour and a
+   motion: setting the scene (blue, slow), your turn (orchid, still), hearing you
+   (orchid, pulsing with the meter), writing it down (amber, turning), thinking
+   (white, quick), Nūs speaking (green, wave), feedback (white), a problem (coral). */
+#coach-card .cc-state { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
+#coach-card .cc-phase { display: inline-flex; align-items: center; gap: 6px; color: #fff; font: 700 12.5px/1.2 var(--font); }
+#coach-card .cc-phase::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: #fff; }
+#coach-card .cc-phase[data-phase='intro']::before { background: #7FB2FF; animation: cc-breathe 2.4s ease-in-out infinite; }
+#coach-card .cc-phase[data-phase='listening']::before { background: #C58AFF; }
+#coach-card .cc-phase[data-phase='listening'][data-hearing='true'] { color: #E3C8FF; }
+#coach-card .cc-phase[data-phase='listening'][data-hearing='true']::before { animation: cc-breathe .6s ease-in-out infinite; }
+#coach-card .cc-phase[data-phase='processing']::before { width: 6px; height: 6px; border: 2px solid #FFC76A; border-top-color: transparent; background: none; animation: cc-turn .8s linear infinite; }
+#coach-card .cc-phase[data-phase='thinking']::before { background: #fff; animation: cc-breathe .45s ease-in-out infinite; }
+#coach-card .cc-phase[data-phase='replying']::before { background: #6EE7A8; animation: cc-breathe 1s ease-in-out infinite; }
+#coach-card .cc-phase[data-phase='error'] { color: #FF8A7A; }
+#coach-card .cc-phase[data-phase='error']::before { background: #FF8A7A; }
+@keyframes cc-breathe { 0%, 100% { transform: scale(.75); opacity: .7; } 50% { transform: scale(1.15); opacity: 1; } }
+@keyframes cc-turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { #coach-card .cc-phase::before { animation: none !important; } }
+#coach-card[data-kind='session'][data-phase='listening'] { box-shadow: 0 0 0 2.8px rgb(13,15,25), 0 0 0 4.5px rgba(197,138,255,.45), 0 18px 42px rgba(0,0,0,.5); }
+#coach-card[data-kind='session'][data-phase='error'] { box-shadow: 0 0 0 2.8px rgb(13,15,25), 0 0 0 4.5px rgba(255,138,122,.5), 0 18px 42px rgba(0,0,0,.5); }
+
+/* The level meter, for as long as the practice mic is on. */
+#coach-card .cc-meter { flex: 1; min-width: 60px; height: 6px; border-radius: 999px; background: rgba(255,255,255,.1); overflow: hidden; }
+#coach-card .cc-meter-fill { display: block; height: 100%; width: 0; border-radius: inherit; background: #C58AFF; transition: width 80ms linear; }
+
+#coach-card .cc-setting { margin-top: 5px; color: rgba(243,240,232,.72); font-size: 12px; }
+#coach-card .cc-says { margin-top: 6px; font-weight: 600; }
+#coach-card .cc-heard { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; font-size: 11.5px; color: rgba(243,240,232,.6); }
+#coach-card .cc-tail { color: rgba(243,240,232,.85); font-style: italic; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 274px; }
+#coach-card .cc-tail::before { content: '... '; }
+#coach-card .cc-hint, #coach-card .cc-noai { margin-top: 6px; color: #FFC76A; font-size: 11.5px; }
+#coach-card .cc-error { margin-top: 6px; color: #FFB4A8; font-size: 12.5px; }
+#coach-card .cc-turn { color: rgba(243,240,232,.6); }
+
+/* Objectives: the offer's line with Switch, the pick card's chips, the set-up kinds. */
+#coach-card .cc-objective { display: flex; align-items: baseline; gap: 8px; margin-top: 5px; color: rgba(243,240,232,.72); font-size: 12px; }
+#coach-card .cc-obj, #coach-card .cc-kind { border: 1px solid rgba(242,239,230,.18); border-radius: 999px; padding: 4px 10px; background: rgba(255,255,255,.04); color: var(--tx-2); font: 600 11.5px var(--font); cursor: pointer; }
+#coach-card .cc-obj:hover, #coach-card .cc-kind:hover { background: rgba(255,255,255,.12); color: #fff; }
+#coach-card .cc-obj.on, #coach-card .cc-kind.on { background: #fff; border-color: #fff; color: #0B1020; }
+#coach-card .cc-kind.main { box-shadow: 0 0 0 2px #C58AFF; }
+#coach-card .cc-kind.soon, #coach-card .cc-kind.soon:hover { border-style: dashed; background: none; color: rgba(243,240,232,.5); cursor: default; }
+#coach-card .cc-main, #coach-card .cc-why { margin-top: 5px; color: rgba(243,240,232,.6); font-size: 11.5px; }
+
+/* The Knot practising: listening's orchid under its own state name. */
+#toolbar[data-knot-state='practising'] #orb { --knot-accent: #C58AFF; }
+
+/* The hover panel's line while a session runs. */
+.tp-note { margin: 2px 12px 8px; color: #C58AFF; font: 600 12px/16px var(--font); }

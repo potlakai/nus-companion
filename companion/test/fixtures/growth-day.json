@@ -1,0 +1,124 @@
+{
+  "2026-12-03": {
+    "day": "2026-12-03",
+    "sessions": [
+      {
+        "id": "s3",
+        "at": "2026-12-03T10:12:00",
+        "minutes": 3,
+        "plan": 3,
+        "start": "work",
+        "exercise": "Explain it in one minute",
+        "objective": "Say your main point in the first sentence.",
+        "credit": "full",
+        "end": "done",
+        "feedback": {
+          "source": "ai",
+          "well": "You opened with your main point.",
+          "evidence": "we help small shops price faster",
+          "try": "Stop after one example."
+        },
+        "measures": {
+          "speakSec": 100,
+          "words": 231,
+          "quality": "ok"
+        },
+        "useful": "yes",
+        "objectiveLabel": "Pitching",
+        "scenario": "an investor who has heard ten pitches today",
+        "turns": 3
+      },
+      {
+        "id": "s4",
+        "at": "2026-12-03T15:40:00",
+        "minutes": 2,
+        "plan": 3,
+        "start": "manual",
+        "exercise": "Your pitch, said shorter",
+        "objective": "Say your main point in the first sentence.",
+        "credit": "partial",
+        "end": "early",
+        "feedback": {
+          "source": "local",
+          "well": null,
+          "evidence": null,
+          "try": null
+        },
+        "measures": {
+          "speakSec": 45,
+          "words": 98,
+          "quality": "noisy"
+        },
+        "useful": null,
+        "objectiveLabel": "Pitching",
+        "scenario": "a customer who does not see the need",
+        "turns": 2
+      }
+    ],
+    "changes": [
+      {
+        "id": "c2",
+        "day": "2026-12-03",
+        "kind": "minutes",
+        "text": "Sessions from 3 to 5 minutes",
+        "temp": false,
+        "until": null,
+        "active": true,
+        "major": false
+      }
+    ],
+    "upcoming": []
+  },
+  "2026-12-19": {
+    "day": "2026-12-19",
+    "sessions": [],
+    "changes": [],
+    "upcoming": [
+      {
+        "kind": "reassess_due",
+        "text": "Your check-in: the same explain-it prompt as your first session"
+      }
+    ]
+  },
+  "2026-12-10": {
+    "day": "2026-12-10",
+    "sessions": [],
+    "changes": [],
+    "upcoming": [],
+    "paused": true
+  },
+  "2026-12-05": {
+    "day": "2026-12-05",
+    "sessions": [
+      {
+        "id": "s5",
+        "at": "2026-12-05T11:02:00",
+        "minutes": 0,
+        "plan": 3,
+        "start": "manual",
+        "exercise": "Explain it in one minute",
+        "objective": "Say your main point in the first sentence.",
+        "credit": "none",
+        "end": "cancel",
+        "fail": "none",
+        "feedback": {
+          "source": "none",
+          "well": null,
+          "evidence": null,
+          "try": null
+        },
+        "measures": {
+          "speakSec": 12,
+          "words": 20,
+          "quality": "ok"
+        },
+        "useful": null,
+        "objectiveLabel": null,
+        "scenario": null,
+        "turns": 0
+      }
+    ],
+    "changes": [],
+    "upcoming": []
+  }
+}

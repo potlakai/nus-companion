@@ -238,6 +238,9 @@
   let tourIslandWant = null, tourHomeHold = null;
   // The "circle it" ring and the rect it goes around (declared early: endGuide reads them).
   let circleEl = null, circleTimer = null, lastTargetRect = null;
+  // Speaking practice (coach.js, mounted near the Knot menu below; declared early:
+  // the Knot's state ladder and the mic read them). coachMicOn: coach:mic is on.
+  let coach = null, coachMicOn = false;
 
   function syncKnotUi() {
     const toolbar = $('#toolbar');
@@ -253,7 +256,9 @@
     // A local acknowledgement holds "working" for the beat between an ask and
     // main's first state, so the Knot never sits silent after Enter.
     const acking = Date.now() < ackUntil;
-    const state = guideState ? (guideState === 'winding' && tourCard ? 'ready' : GUIDE_KNOT[guideState] || 'ready') : (busy || acking) ? 'thinking' : listening ? 'listening' : (panelOpen || quickOpen || tourCard) ? 'ready' : 'idle';
+    // Practising: listening's body under its own name, exactly while coach:mic is on.
+    const practising = !!(coach && coach.practising());
+    const state = guideState ? (guideState === 'winding' && tourCard ? 'ready' : GUIDE_KNOT[guideState] || 'ready') : (busy || acking) ? 'thinking' : listening ? 'listening' : practising ? 'practising' : (panelOpen || quickOpen || tourCard) ? 'ready' : 'idle';
     const copy = (guideState && {
       listening: ['Nūs listening', 'Release to send'],
       transcribing: ['Nūs working', 'Got it, one moment'],
@@ -268,6 +273,7 @@
       idle: ['Nūs idle', 'Quietly available'],
       listening: ['Nūs listening', 'Screen + voice active'],
       thinking: ['Nūs thinking', 'Working through context'],
+      practising: ['Nūs practising', (coach && coach.subtitle()) || 'Speak when you are ready'],
       ready: ['Nūs ready', 'Command layer open']
     }[state];
 
@@ -286,12 +292,16 @@
       // At rest the accent barely shows; while the guard is on the Knot wears
       // the ready body so its coral (or green) is actually visible.
       if (body === 'idle' && guardGlow) body = 'ready';
+      // Practising wears the body of the practice's state (coach.js knotBody): listening for
+      // your turn, working, thinking, speaking, error. Never a body of its own (knot-spec).
+      if (body === 'practising') body = (coach && coach.knotBody()) || 'listening';
       knot3d.setState(body);
     }
     syncIsland(state);
     // Play never runs under a task: a guide step, an answer on its way or the mic
     // open ends the game on the spot.
     if (play && play.active && (guideState || busy || acking || listening)) stopPlay('task');
+    if (play && play.active && practising) stopPlay('task');
     if (state !== 'idle') noteActivity();
   }
 
@@ -308,7 +318,7 @@
   }
   function maybeSleep() {
     if (!knot3d || !knot3d.sleep) return;
-    const quiet = !guideState && !busy && !quickOpen && !pttHeld && !captureOn() && !modalOpen() && !speakingNow && !dragging && !(play && play.active)
+    const quiet = !guideState && !busy && !quickOpen && !pttHeld && !captureOn() && !modalOpen() && !speakingNow && !dragging && !(play && play.active) && !(coach && coach.busy())
       && !isShown(panel, 'collapsed') && !isShown(bubble) && !isShown(knotHint) && !isShown(keepChip) && !isShown($('#tour'))
       && !(strand && strand.isOut()) && !(knot3d.isTravelling && knot3d.isTravelling());
     if (!quiet) { armSleep(); return; }
@@ -556,6 +566,90 @@
     if (own) item.promise = nus.voiceSay(line).then((a) => { item.audio = a; return a; });
     sayQueue.push(item);
     sayNext();
+  }
+
+  // The system voice for a line of speaking practice: one that runs on this computer, or none.
+  // A practice line can repeat what the person just said, and a voice that is not local would
+  // send that text off the computer to be made into sound. picked: the app's usual choice, used
+  // when it is local. -> a voice, or null (the line then stays on the card, not spoken).
+  function coachLocalVoice(voices, picked) {
+    const here = (v) => !!v && v.localService === true && /^en/i.test(String(v.lang || ''));
+    if (here(picked)) return picked;
+    return (Array.isArray(voices) ? voices : []).find(here) || null;
+  }
+
+  // Speaking practice's voice (coach:say, coach.js): the Knot's own voice, else the
+  // Windows one, with no log line and no trace of the words (say() above logs the head
+  // of each line, so it is not used), never the guide's queue, never the bubble. Main's
+  // companion:voice:say logs no text and keeps no file of a line that is not a fixed one.
+  // done(result) once: ok, or off, talk_key, empty, failed, cut (stopped by the talk
+  // key, a hush or a guide line). A new line stops whatever is sounding.
+  // A long coach line is said whole: cut at sentence ends into pieces the voice takes (400
+  // characters each), one after another. Anything but 'ok' on a piece ends the line there.
+  function coachSayParts(text) {
+    const parts = [];
+    let cur = '';
+    for (const piece of (String(text || '').match(/[^.!?]+[.!?]*\s*/g) || [])) {
+      let p = piece;
+      while ((cur + p).length > 400) {
+        if (cur.trim()) { parts.push(cur.trim()); cur = ''; continue; }
+        const at = p.lastIndexOf(' ', 400) > 0 ? p.lastIndexOf(' ', 400) : 400;
+        parts.push(p.slice(0, at).trim()); p = p.slice(at);
+      }
+      cur += p;
+    }
+    if (cur.trim()) parts.push(cur.trim());
+    return parts.slice(0, 4);
+  }
+  function coachSpeak(text, done) {
+    const parts = coachSayParts(plainify(String(text || '')));
+    if (!parts.length) return coachSpeakOne('', done);
+    let i = 0;
+    const next = (r) => { if (r !== 'ok' || ++i >= parts.length) return done(r); coachSpeakOne(parts[i], next); };
+    coachSpeakOne(parts[0], next);
+  }
+  function coachSpeakOne(text, done) {
+    let over = false;
+    const end = (r) => { if (!over) { over = true; done(r); } };
+    if (!companionVoiceEnabled) return end('off');
+    if (pttHeld) return end('talk_key');
+    const line = String(text || '').slice(0, 400);
+    if (!line.trim()) return end('empty');
+    stopSpeaking();
+    const gen = voiceGen;
+    const system = () => {
+      try {
+        // Only a voice that runs on this computer. With none the line is not spoken: it is on
+        // the card already, and the answer says why.
+        const local = coachLocalVoice(speechSynthesis.getVoices(), voice);
+        if (!local) return end('no_voice');
+        const u = trackSpeech(new SpeechSynthesisUtterance(line), line.length);
+        u.voice = local;
+        u.rate = 1.05;
+        const onEnd = u.onend, onError = u.onerror;
+        u.onend = () => { onEnd(); end(gen === voiceGen ? 'ok' : 'cut'); };
+        u.onerror = () => { onError(); end(gen === voiceGen ? 'failed' : 'cut'); };
+        speechSynthesis.speak(u);
+      } catch (_) { end('failed'); }
+    };
+    if (!(nus.voiceSay && ownVoice && (ownVoice.ready || ownVoice.installed))) return system();
+    nus.voiceSay(line).then((audio) => {
+      if (gen !== voiceGen) return end('cut');
+      const i16 = audio && audio.pcm ? new Int16Array(audio.pcm) : null;
+      if (!i16 || !i16.length) return system();
+      if (!voiceCtx || voiceCtx.state === 'closed') voiceCtx = new AudioContext();
+      const buf = voiceCtx.createBuffer(1, i16.length, audio.sampleRate || 24000);
+      const ch = buf.getChannelData(0);
+      for (let i = 0; i < i16.length; i++) ch[i] = i16[i] / 32768;
+      const src = voiceCtx.createBufferSource();
+      src.buffer = buf; src.connect(voiceCtx.destination);
+      voiceSource = src;
+      setSpeaking(true);
+      speakWatch = setTimeout(() => setSpeaking(false), buf.duration * 1000 + 400);
+      src.onended = () => { if (voiceSource === src) voiceSource = null; setSpeaking(false); end(gen === voiceGen ? 'ok' : 'cut'); };
+      if (voiceCtx.state === 'suspended') voiceCtx.resume().catch(() => {});
+      src.start();
+    }).catch(() => { if (gen !== voiceGen) end('cut'); else system(); });
   }
 
   // ---- actions -----------------------------------------------------------
@@ -830,13 +924,28 @@
       return stream;
     }
   }
-  async function startMic() {
+  // One opening at a time. A second caller (the talk key let go, the practice mic back on) waits
+  // for the opening under way instead of finding a mic with no processor yet. A stop during an
+  // opening cancels it quietly (micGen), and whoever still wants the mic opens it again. The one
+  // who waited opens it again only while someone does want it (the talk key, Listen, a practice,
+  // the set-up's mic check): otherwise a mic nobody asked for would stay open with no idle timer.
+  let micOpening = null, micGen = 0;
+  function startMic() {
+    if (micOpening) return micOpening.then(() => { if (!micStream && (pttHeld || captureOn() || coachMicOn || tourMic)) return startMic(); });
+    const p = openMic().finally(() => { if (micOpening === p) micOpening = null; });
+    micOpening = p;
+    return p;
+  }
+  async function openMic() {
     if (micDead()) { nus.log('mic: previous stream is dead, reopening'); stopMic(); }
     if (micStream) return;
+    const gen = ++micGen;
     try {
       micLastError = '';
-      micStream = await openMicStream();
-      micStream.getAudioTracks().forEach((t) => { t.onended = () => { nus.log('mic: track ended (' + (t.label || 'device') + ')'); if (!pttHeld) stopMic(); }; });
+      const stream = await openMicStream();
+      if (gen !== micGen) { stream.getTracks().forEach((t) => t.stop()); return; }
+      micStream = stream;
+      micStream.getAudioTracks().forEach((t) => { t.onended = () => { nus.log('mic: track ended (' + (t.label || 'device') + ')'); if (coachMicOn && coach) coach.micFailed('ended'); if (!pttHeld) stopMic(); }; });
       // The chord was released before the mic came up: it stays warm for the
       // next press (the idle timer in ptt:state closes it), audio dropped.
       // Do NOT force sampleRate here: some Windows drivers reject the context
@@ -845,6 +954,7 @@
       audioCtx = new AudioContext();
       if (audioCtx.state === 'suspended') await audioCtx.resume();
       await audioCtx.audioWorklet.addModule('./pcm-processor.js');
+      if (gen !== micGen) return;
       micNode = audioCtx.createMediaStreamSource(micStream);
       micProc = new AudioWorkletNode(audioCtx, 'pcm-processor', { processorOptions: { targetRate: 16000 } });
       // One mic, two sinks: push-to-talk while the chord is held, the
@@ -852,6 +962,9 @@
       // One mic, two sinks, and a third case: between presses the mic stays
       // warm for a while (see ptt:state) and its audio goes nowhere.
       micProc.port.onmessage = (e) => {
+        // Speaking practice: the coach's own sink and nothing else, unless the talk key holds this press.
+        // Its level also drives the card's meter and "Hearing you" (coach.level: the page only, never sent or kept).
+        if (!pttHeld && coachMicOn) { if (nus.coachPcm) nus.coachPcm(e.data.buffer); const lv = Math.min(1, (e.data.level || 0) * 7); if (knot3d && knot3d.setLevel) knot3d.setLevel(lv); if (coach) coach.level(lv); return; }
         if (pttHeld) nus.pttPcm(e.data.buffer);
         else if (captureOn()) nus.micPcm(e.data.buffer);
         else if (tourMic) { tourLevel(e.data.level); return; }
@@ -867,8 +980,10 @@
       // Names show only once the mic may be used: read the list again now.
       micFound().then((f) => { micFoundList = f; if (tourCard && tourCard.kind === 'mic') renderTourMics(); });
     } catch (err) {
+      // Stopped while it was opening: the stop closed everything, and that is not a failure.
+      if (gen !== micGen) return;
       micLastError = (err && err.name) || 'Error';
-      micOpenId = null;
+      stopMic();   // nothing half-open is left behind for the next press to mistake for a live mic
       const message = (err && err.name === 'NotAllowedError')
         ? (/Mac/.test(navigator.platform || '') ? 'Microphone blocked. Allow it in System Settings > Privacy & Security > Microphone, then click Listen again.' : 'Microphone blocked. Allow it in Windows Settings > Privacy > Microphone, then click Listen again.')
         : (err && err.name === 'NotFoundError')
@@ -881,6 +996,7 @@
   }
 
   function stopMic() {
+    micGen++;
     micOpenId = null;
     if (micProc) { micProc.port.onmessage = null; micProc.disconnect(); micProc = null; }
     if (micNode) { micNode.disconnect(); micNode = null; }
@@ -985,6 +1101,7 @@
   // stays open for MIC_WARM_MS after a release, its audio dropped, so the
   // next press hears from the first frame; after that it closes.
   const MIC_WARM_MS = 45000;
+  const COACH_MIC_GRACE_MS = 700;
   let micIdleTimer = null;
   nus.on('ptt:state', ({ held }) => {
     pttHeld = !!held;
@@ -997,7 +1114,7 @@
     if (pttHeld) { stopSpeaking(); startMic(); }
     else {
       if (knot3d && knot3d.setLevel) knot3d.setLevel(0);
-      if (!captureOn()) micIdleTimer = setTimeout(() => { if (!pttHeld && !captureOn()) stopMic(); }, MIC_WARM_MS);
+      if (!captureOn() && !coachMicOn) micIdleTimer = setTimeout(() => { if (!pttHeld && !captureOn() && !coachMicOn) stopMic(); }, MIC_WARM_MS);
       ack({ silent: true });
       cues.play('release');
     }
@@ -1014,8 +1131,26 @@
   nus.on('capture:state', ({ active }) => {
     syncCaptureUi(active);
     if (active) { setMicError(''); startWave(); startMic(); startSystemAudio(); }
-    else { stopWave(); stopMic(); stopSystemAudio(); }
+    else { stopWave(); if (!coachMicOn) stopMic(); stopSystemAudio(); }
   });
+  // Speaking practice's mic (coach:mic): open while on, frames to the coach's
+  // sink only (micProc above); off, it closes at once unless a press or a
+  // capture still holds it. No 45 second warm tail for a session.
+  function setCoachMic(on) {
+    coachMicOn = !!on;
+    if (coachMicOn) {
+      clearTimeout(micIdleTimer); micIdleTimer = null;
+      if (cues.quiet) cues.quiet();
+      Promise.resolve(startMic()).then(() => { if (coachMicOn && !micProc && coach) coach.micFailed(micLastError || 'Error'); });
+    } else {
+      if (knot3d && knot3d.setLevel && !pttHeld) knot3d.setLevel(0);
+      // Closed after a moment, not at once: the talk key's press lands just after the practice mic
+      // goes off for it, and a mic closed here would be opened again under that press.
+      clearTimeout(micIdleTimer);
+      micIdleTimer = setTimeout(() => { micIdleTimer = null; if (!pttHeld && !captureOn() && !tourMic && !coachMicOn) stopMic(); }, COACH_MIC_GRACE_MS);
+    }
+    syncKnotUi();
+  }
   nus.on('llm:start', ({ userBubble, small }) => {
     ensureAck();
     clearAck();
@@ -1307,6 +1442,7 @@
     if (e.key === 'Escape' && knotMenu && knotMenu.open) { knotMenu.close(); return; }
     if (e.key === 'Escape' && knotPanel && knotPanelBack()) return;
     if (e.key === 'Escape' && taskPanel && taskPanel.back()) return;
+    if (e.key === 'Escape' && coach && coach.esc()) return;   // a running practice: cancel
     if (e.key === 'Escape' && guideActive()) { dismissGuide('esc'); return; }
     if (e.key === 'Escape' && quickOpen) { closeQuickAsk(); return; }
     if (isCmdOrCtrl(e)) {
@@ -1332,7 +1468,7 @@
     // The game on: the whole screen is the court (play.js).
     if (play && play.active) return true;
     const el = document.elementFromPoint(cssX, cssY);
-    return !!(el && el.closest && el.closest('#knot-shell, #island .tp, #panel-wrap, #settings-scrim, #onboard-scrim, #daily-line, #guide-bubble, #keep-chip, #quick-ask, #knot-hint, #tour, #tour-tuck') || overPillAt(cssX, cssY));
+    return !!(el && el.closest && el.closest('#knot-shell, #island .tp, #panel-wrap, #settings-scrim, #onboard-scrim, #daily-line, #guide-bubble, #keep-chip, #quick-ask, #knot-hint, #tour, #tour-tuck, #coach-card') || overPillAt(cssX, cssY));
   }
   // Main says when a finger is in use: the overlay then stays click-through, so a
   // tap off the controls reaches the app, and taps on them come by the touch pad.
@@ -1385,7 +1521,7 @@
   // A finger has no hover, so on a touchscreen an invisible window catches taps on
   // these controls and they arrive here (companion/src/touch-pad.js). The same list
   // as overUIAt and overPillAt. Nothing runs without a touchscreen.
-  const TOUCH_CONTROLS = '#play-hud, #knot-shell, #island .tp, #panel-wrap, #settings-scrim, #onboard-scrim, #daily-line, #guide-bubble, #keep-chip, #quick-ask, #knot-hint, #tour, #tour-tuck, #island.live, #knot-panel, #knot-menu';
+  const TOUCH_CONTROLS = '#play-hud, #knot-shell, #island .tp, #panel-wrap, #settings-scrim, #onboard-scrim, #daily-line, #guide-bubble, #keep-chip, #quick-ask, #knot-hint, #tour, #tour-tuck, #island.live, #knot-panel, #knot-menu, #coach-card';
   if (navigator.maxTouchPoints > 0 && nus.touchPadRects && window.NusTouchForward) {
     const padZoom = () => Math.pow(1.2, (nus.getZoomLevel && nus.getZoomLevel()) || 0);
     const padForward = window.NusTouchForward.create({ doc: document, view: window, zoom: padZoom });
@@ -1748,7 +1884,7 @@
         const label = micLabel(), el = trMid.querySelector('.tr-device'); if (label && el && tourCard && tourCard.kind === 'mic') el.textContent = 'Microphone: ' + label;
       }).catch(tourMicFailed);
       tourBarsRaf = requestAnimationFrame(paintTourBars);
-    } else { if (tourBarsRaf) cancelAnimationFrame(tourBarsRaf); tourBarsRaf = 0; if (!pttHeld && !captureOn()) stopMic(); }
+    } else { if (tourBarsRaf) cancelAnimationFrame(tourBarsRaf); tourBarsRaf = 0; if (!pttHeld && !captureOn() && !coachMicOn) stopMic(); }
   }
   function tourMicFailed() {
     if (!tourMic || !tourCard || tourCard.kind !== 'mic') return;
@@ -1859,6 +1995,7 @@
   function followKnot() {
     if (strand) strand.relayout(strand.surfaceOut() ? slotPoint() : null);
     positionBubble(); placeByKnot(keepChip); placeQuickAsk(); placeByKnot($('#knot-hint')); if (tourIslandWant === null) placeByKnot($('#tour'));
+    if (coach) coach.relayout();
   }
   // Place the stack so the orb's centre lands on (x, y): pick the quadrant,
   // set the padding on the far sides, then measure and correct once so the
@@ -3034,6 +3171,7 @@
     lastIslandState = state;
     let word = '', tone = 'idle';
     if (pttHeld || guideState === 'listening' || state === 'listening') { word = ISLAND_WORDS.listening; tone = 'listening'; }
+    else if (state === 'practising' && coach) { word = coach.statusWords(); tone = 'listening'; }
     else if (handsState.active) { word = handsState.waiting ? 'Hands is waiting for you' : 'Hands is working'; tone = 'hands'; }
     else if (speakingNow) { word = 'Speaking'; tone = 'speaking'; }
     else if (guideState && ISLAND_WORDS[guideState]) { word = ISLAND_WORDS[guideState]; tone = ISLAND_TONES[guideState]; }
@@ -3153,7 +3291,7 @@
     host: knotPanelEl,
     emptyOk: true,
     send: (p) => nus.guideAsk(p),
-    onLayout: () => placeKnotPanel(),
+    onLayout: () => { placeKnotPanel(); if (coach) coach.tuck(knotPanel.open); },
   }) : null;
   function placeKnotPanel() {
     let rect = null;
@@ -3168,7 +3306,7 @@
   // Something else by the Knot: a hover stays a hover. Nothing listed still opens,
   // with the empty state.
   function knotPanelMayOpen() {
-    return !islandOn && knotPanel.available() && !(taskPanel && taskPanel.open) && !quickOpen && !(knotMenu && knotMenu.open) && !isShown(bubble) && !isShown(tourEl) && !modalOpen() && !dragging && !fileDragActive && !pttHeld;
+    return !islandOn && knotPanel.available() && !(taskPanel && taskPanel.open) && !quickOpen && !(knotMenu && knotMenu.open) && !isShown(bubble) && !isShown(tourEl) && !modalOpen() && !dragging && !fileDragActive && !pttHeld && !(coach && coach.blocksPanel());
   }
   const knotHover = knotPanel && window.NusTaskPanel.presence({
     dwellMs: window.NusTaskPanel.HOVER_OPEN_MS,
@@ -3285,9 +3423,11 @@
     options: window.NusQuickOptions,
     read: () => (nus.settingsGet ? nus.settingsGet() : null),
     write: (patch) => nus.settingsSet(patch),
-    action: (id) => { if (id === 'play') { startPlay(); return; } nus.guideAsk({ action: id }); },
+    action: (id) => { if (id === 'play') { startPlay(); return; } if (coach && coach.menuAction(id)) return; nus.guideAsk({ action: id }); },
     // Reduce motion on: the row stays, and picking it says why there is no game.
     canPlay: () => { const why = playBlocker(); return why === '' || why === 'reduced-motion'; },
+    // "What can I ask you?" and "Speaking practice" (coach.js); answered on coach:act, never guide:*.
+    extras: () => (coach ? coach.menuRows() : []),
     place: placeMenu,
     onChange: (open) => {
       nus.guideAsk({ action: 'task-panel', menu: true, open: open || !!(taskPanel && taskPanel.open) });
@@ -3299,6 +3439,31 @@
     },
   }) : null;
   if (knotMenu) document.body.appendChild(knotMenu.el);
+  // Speaking practice (coach.js): its own card in the Knot's slot, drawn only from
+  // coach:* messages; presses go back on coach:act. Masked out of screen reads
+  // like the hint and the hover panel, because it can quote the person's words.
+  function reportCoachRect(el, shown) {
+    if (!nus.assignmentPainted) return;
+    const z = zoomFactor();
+    nus.assignmentPainted({ coach: shown ? { x: Math.floor(el.offsetLeft * z) - 4, y: Math.floor(el.offsetTop * z) - 4, w: Math.ceil(el.offsetWidth * z) + 8, h: Math.ceil(el.offsetHeight * z) + 8 } : null });
+  }
+  coach = window.NusCoach ? window.NusCoach.mount({
+    doc: document,
+    host: document.body,
+    send: (p) => { if (nus.coachAct) nus.coachAct(p); },
+    place: (el) => placeSlot(el),
+    onVisible: reportCoachRect,
+    onState: () => { syncKnotUi(); if (knotPanel) knotPanel.setNote(coach.panelNote()); },
+    onMic: setCoachMic,
+    speak: coachSpeak,
+    hush: () => stopSpeaking(),
+    // The open mic's name (the tour's micLabel), for the nothing-heard hint when main names none.
+    micLabel,
+    releaseKeys,
+  }) : null;
+  if (coach) for (const ch of ['coach:offer', 'coach:session', 'coach:card', 'coach:mic', 'coach:clear', 'coach:say']) nus.on(ch, (m) => coach.receive(ch, m));
+  // The cue gate above, plus the practice mic: no cue may reach a practice round.
+  if (coach) cues.setGate(() => pttHeld || captureOn() || speakingNow || coachMicOn);
   nus.on('settings:changed', (s) => { if (knotMenu) knotMenu.setSettings(s); });
   window.addEventListener('blur', () => { if (knotMenu) knotMenu.close(); });
   // On the pill: a click on the state word unfolds the list; a right click or a

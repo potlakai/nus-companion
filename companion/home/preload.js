@@ -32,5 +32,16 @@ contextBridge.exposeInMainWorld('home', {
   listDone: id => invoke('list:done', id), listMove: (id, due) => invoke('list:move', id, due),
   listForgetTask: id => invoke('list:forget-task', id), listForgetSource: id => invoke('list:forget-source', id),
   listSource: (id, on) => invoke('list:source', id, on), listSet: on => invoke('list:set', on), morningSetup: () => invoke('morning:setup'),
-  on: (channel, cb) => { if (!['home:state','home:indexing','home:save-state','home:view','home:voice','home:speech','home:recall','home:tour','home:settings','home:tasks','home:knot','home:account','home:contact','home:update','home:reminders'].includes(channel)) return; const listener=(_e,value)=>cb(value); ipcRenderer.on(channel,listener); return () => ipcRenderer.removeListener(channel,listener); }
+  // My growth (0.1.43): the speaking coach's page. The page only asks; main writes.
+  growthView: q => invoke('growth:view', q), growthDay: day => invoke('growth:day', day), growthSetup: p => invoke('growth:setup', p),
+  growthPrefsSet: patch => invoke('growth:prefs:set', patch), growthSay: text => invoke('growth:say', text), growthStart: p => invoke('growth:start', p),
+  growthNoteWrong: id => invoke('growth:note:wrong', id), growthNoteDelete: id => invoke('growth:note:delete', id), growthSessionDelete: id => invoke('growth:session:delete', id),
+  growthChangeBack: id => invoke('growth:change:back', id), growthExport: () => invoke('growth:export'), growthReset: () => invoke('growth:reset'),
+  growthDeleteAll: () => invoke('growth:delete-all'), growthSet: on => invoke('growth:set', on), growthAskList: () => invoke('growth:ask-list'),
+  growthTips: on => invoke('growth:tips', on), growthUseful: (id, answer, chip) => invoke('growth:useful', id, answer, chip),
+  // Objectives (0.1.43 v2): every one goes to main, which writes and answers with nothing the page keeps.
+  growthObjectiveAdd: p => invoke('growth:objective:add', p), growthObjectiveEdit: p => invoke('growth:objective:edit', p), growthObjectivePrimary: id => invoke('growth:objective:primary', id),
+  growthObjectivePause: p => invoke('growth:objective:pause', p), growthObjectiveResume: id => invoke('growth:objective:resume', id), growthObjectiveRemove: id => invoke('growth:objective:remove', id),
+  growthRecommend: () => invoke('growth:recommend'),
+  on: (channel, cb) => { if (!['home:state','home:indexing','home:save-state','home:view','home:voice','home:speech','home:recall','home:tour','home:settings','home:tasks','home:knot','home:account','home:contact','home:update','home:growth','home:reminders'].includes(channel)) return; const listener=(_e,value)=>cb(value); ipcRenderer.on(channel,listener); return () => ipcRenderer.removeListener(channel,listener); }
 });

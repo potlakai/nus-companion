@@ -25,6 +25,10 @@ contextBridge.exposeInMainWorld('nus', {
   micPcm: (arrayBuffer) => ipcRenderer.send('companion:mic:pcm', arrayBuffer),
   pttPcm: (arrayBuffer) => ipcRenderer.send('companion:ptt:pcm', arrayBuffer),
   systemPcm: (arrayBuffer) => ipcRenderer.send('companion:system:pcm', arrayBuffer),
+  // Speaking practice (0.1.43): what was pressed on the coach card, and the practice mic's frames
+  // (the same form as the talk key's), to the coach's own sink in main.
+  coachAct: (p) => ipcRenderer.send('companion:coach:act', p),
+  coachPcm: (arrayBuffer) => ipcRenderer.send('companion:coach:pcm', arrayBuffer),
   setIgnoreMouse: (v, why) => ipcRenderer.send('companion:mouse:ignore', v, why === 'pill' ? 'pill' : undefined),
   // The overlay took the mouse far from the Knot, or the Knot was dragged: for route.log.
   noteMouse: (note) => ipcRenderer.send('companion:mouse:note', note),
@@ -60,7 +64,8 @@ contextBridge.exposeInMainWorld('nus', {
   assignmentBench: (payload) => ipcRenderer.invoke('companion:assignment:bench', payload),
   on: (channel, cb) => {
     const allowed = ['mouse:forced', 'capture:state', 'llm:start', 'llm:token', 'llm:done', 'llm:error', 'llm:busy', 'status', 'transcript', 'spar:state', 'cursor:probe', 'touchpad:event', 'knot:set', 'tour:start', 'daily:line', 'capture:limit', 'cursor:away',
-      'assignment:takeover', 'assignment:paint', 'assignment:voice', 'guide:state', 'guide:target', 'guide:update', 'guide:retract', 'guide:bubble', 'guide:done', 'guide:hint', 'guide:say', 'guide:circle', 'guide:marks', 'guide:marks:clear', 'voice:state', 'voice:hush', 'knot:corner', 'knot:pos', 'knot:move', 'knot:size', 'knot:island', 'hands:state', 'tasks:event', 'tasks:windows', 'tour:card', 'tour:update', 'tour:end', 'knot:backdrop', 'power:state', 'ptt:state', 'settings:changed', 'capture:policy', 'focus:guard', 'play:start', 'quick:open'];
+      'assignment:takeover', 'assignment:paint', 'assignment:voice', 'guide:state', 'guide:target', 'guide:update', 'guide:retract', 'guide:bubble', 'guide:done', 'guide:hint', 'guide:say', 'guide:circle', 'guide:marks', 'guide:marks:clear', 'voice:state', 'voice:hush', 'knot:corner', 'knot:pos', 'knot:move', 'knot:size', 'knot:island', 'hands:state', 'tasks:event', 'tasks:windows', 'tour:card', 'tour:update', 'tour:end', 'knot:backdrop', 'power:state', 'ptt:state', 'settings:changed', 'capture:policy', 'focus:guard', 'play:start',
+      'coach:offer', 'coach:session', 'coach:card', 'coach:mic', 'coach:clear', 'coach:say', 'quick:open'];
     if (!allowed.includes(channel)) return;
     ipcRenderer.on(channel, (_e, data) => cb(data));
   }

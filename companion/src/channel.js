@@ -120,6 +120,19 @@ function safeInstaller(raw, version, cfg) {
 
 // Everything the file may say, field by field. Throws only when the file as a
 // whole makes no sense; one bad message is dropped and the rest stand.
+// The off-only switch (0.1.43). The signed file may carry "off": a list of names. Only the names
+// in this fixed list mean anything, and all one can do is switch its thing OFF on every install
+// that reads the file: nothing can be switched on from here, and nothing else can be named. A
+// file without the name gives the person's own setting back.
+//   coach_offers  the coach never speaks first (no offer, no invite, no morning line).
+//   coach         the speaking coach is off: a running practice ends and gives the feeds back.
+//                 What it saved stays readable, exportable and deletable.
+const OFF_NAMES = Object.freeze(['coach_offers', 'coach']);
+function safeOff(value) {
+  const list = Array.isArray(value) ? value.slice(0, 16) : [];
+  return OFF_NAMES.filter(name => list.includes(name));
+}
+
 function parseManifest(body, cfg) {
   if (!body || typeof body !== 'object' || Array.isArray(body) || body.schema !== 1) throw new Error('not a channel file');
   const issuedAt = Date.parse(String(body.issued_at || ''));
@@ -133,6 +146,7 @@ function parseManifest(body, cfg) {
     releaseUrl: safeLink(body.release_url),
     installer: safeInstaller(body.installer, latest, cfg),
     messages: raw.map(safeMessage).filter(Boolean),
+    off: safeOff(body.off),
   };
 }
 
@@ -234,7 +248,17 @@ function createChannel({ current, store, cfg, fetchImpl = global.fetch, now = ()
     write(patch);
   }
 
-  return { check, update, next, said, manifest };
+  // What the newest signed file read on this computer switches off: { coach_offers, coach }, each
+  // true only while its name is in that file. No file, or a file that cannot be read: nothing is off.
+  function off() {
+    const m = manifest();
+    const list = m && Array.isArray(m.off) ? m.off : [];
+    const out = {};
+    for (const name of OFF_NAMES) out[name] = list.includes(name);
+    return out;
+  }
+
+  return { check, update, next, said, manifest, off };
 }
 
-module.exports = { createChannel, channelConfig, parseManifest, openEnvelope, signEnvelope, safeLink, safeText, inRange, CHANNEL_URL, PUBLIC_KEYS, INSTALLER_BASE, ID_RE, MAX_FILE_BYTES };
+module.exports = { createChannel, channelConfig, parseManifest, OFF_NAMES, openEnvelope, signEnvelope, safeLink, safeText, inRange, CHANNEL_URL, PUBLIC_KEYS, INSTALLER_BASE, ID_RE, MAX_FILE_BYTES };

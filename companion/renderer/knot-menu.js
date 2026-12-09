@@ -12,7 +12,9 @@
 
   // canPlay (optional): true when the Knot is free to play right now. The
   // "Shoot hoops" row (renderer/play.js) shows only then, never mid-task.
-  function create({ doc, options, read, write, action, place, onChange, setTimer, clearTimer, canPlay }) {
+  // extras (optional): () => [{ id, label }], plain rows the host answers by id
+  // (speaking practice, coach.js); none without it.
+  function create({ doc, options, read, write, action, place, onChange, setTimer, clearTimer, canPlay, extras }) {
     const later = setTimer || ((fn, ms) => setTimeout(fn, ms));
     const cancel = clearTimer || ((t) => clearTimeout(t));
     const state = { open: false, source: 'knot', settings: null, leave: null };
@@ -60,6 +62,14 @@
         row.dataset.action = 'play';
         row.setAttribute('role', 'menuitem');
         row.addEventListener('click', () => { close(); action('play'); });
+        el.appendChild(row);
+      }
+      for (const x of (extras && extras()) || []) {
+        const row = make('button', 'm-row', x.label);
+        row.type = 'button';
+        row.dataset.action = x.id;
+        row.setAttribute('role', 'menuitem');
+        row.addEventListener('click', () => { close(); action(x.id); });
         el.appendChild(row);
       }
       el.appendChild(make('div', 'm-sep'));

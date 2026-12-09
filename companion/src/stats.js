@@ -32,7 +32,9 @@ const EVENTS = new Set(['install', 'app_open', 'source_answer', 'first_ask', 'as
   // ended, an ask heard again, the one-tap reaction, and publik's paywall. See ASK_ENDS below.
   'ask_end', 'ask_repeat', 'reaction', 'wall_shown', 'wall_topup', 'wall_closed',
   // 0.1.42 (phase 2 D): a bad hearing is never silent. See HEAR_PROMPTS.
-  'hear_prompt']);
+  'hear_prompt',
+  // 0.1.43 (twelfth edition on the server): the speaking coach. See COACH below.
+  'coach_setup', 'coach_offer', 'coach_session']);
 const PROP_KEYS = new Set(['acq_action_id', 'utm_source', 'utm_medium', 'utm_campaign', 'source', 'mode', 'provider', 'minutes', 'method', 'unit', 'reason', 'os_version', 'locale', 'dev',
   'feature', 'seconds', 'outcome', 'step', 'from', 'surface', 'notice', 'via',
   'hook', 'path', 'struggle', 'nudge_group', 'cohort', 'screen',
@@ -42,7 +44,12 @@ const PROP_KEYS = new Set(['acq_action_id', 'utm_source', 'utm_medium', 'utm_cam
   // (reaction), how (wall_closed), since, asks and last (app_exit), daypart (engaged), autostart (app_open).
   'end', 'want', 'repeat', 'pick', 'how', 'since', 'asks', 'last', 'daypart', 'autostart',
   // on hear_prompt only
-  'prompt']);
+  'prompt',
+  // 0.1.43, on the three coach rows only (with `from` and `end` above, which they share by name).
+  'state', 'cue', 'answer', 'mins', 'phase', 'start', 'plan', 'spoke', 'fail', 'fb', 'useful', 'nth', 'cost', 'credit', 'why',
+  // 0.1.43 round 2, on coach_session only: what was practised (one of nine fixed kinds, never the
+  // person's words for it), a conversation or a solo exercise, and how many turns (a band).
+  'kind', 'shape', 'turns']);
 // Eleventh edition. Fixed lists; anything else is dropped before the send. Nothing here carries
 // words: the ask's words are read on this computer (src/leftoff.js) and only a label leaves.
 // end: how an ask ended (acted, pointed, answered, refused, error, none; src/leftoff.js says when).
@@ -81,9 +88,54 @@ function localeOf(tag) {
   const two = s.startsWith('fil') ? 'tl' : s.slice(0, 2);
   return /^[a-z]{2}$/.test(two) && LOCALES.includes(two) ? two : 'other';
 }
+// 0.1.43, the speaking coach.
+// Three rows, every value from a fixed list; anything else is dropped before the send, and a row
+// missing a required label is not sent at all. Nothing here can carry a word the person said or
+// typed: no goal, no topic, no prompt, no note, nothing the coach said back.
+//   coach_setup {from, state}      where coaching was switched (My Nūs, the Knot, Settings, by voice, a
+//                                  card) and to what: on, off, reset, deleted, paused, offers_off, and
+//                                  (round 2) objective_added, objective_removed.
+//   coach_offer {cue, answer, mins} an offer that was really shown and how it ended. mins (the length
+//                                  picked) only with answer start. displaced: something else took its place.
+//   coach_session {phase, ...}     sent at the start (phase start: start, cue, plan, nth), at the end
+//                                  (phase end: start, cue, plan, spoke, end, fail, fb, nth, cost, credit; round 2
+//                                  adds kind and shape to both, and turns to the end) and
+//                                  once more if "Was that useful?" was answered (phase useful: useful, why).
+//                                  A start with no end is an abandon; a session a crash left open is
+//                                  closed at the next launch and sent as end crash.
+const COACH = {
+  coach_setup: { from: ['mynus', 'knot', 'settings', 'voice', 'card'], state: ['on', 'off', 'reset', 'deleted', 'paused', 'offers_off', 'objective_added', 'objective_removed'] },
+  coach_offer: { cue: ['work', 'drift', 'morning'], answer: ['start', 'later', 'not_today', 'ignored', 'displaced'], mins: ['1', '3', '5', '10'] },
+  coach_session: {
+    phase: ['start', 'end', 'useful'], start: ['manual', 'nudge'], cue: ['work', 'drift', 'morning'], plan: ['1', '3', '5', '10'],
+    spoke: ['none', 'under30', '30to90', '90to180', 'over180'], end: ['done', 'early', 'cancel', 'interrupted', 'fail', 'crash'],
+    fail: ['mic', 'speech', 'none'], fb: ['ai', 'local', 'none'], useful: ['yes', 'no', 'blank'], nth: ['1', '2to4', '5to9', '10plus'],
+    cost: ['none', 'low', 'mid', 'high'], credit: ['full', 'partial', 'none'], why: ['generic', 'timing', 'relevance', 'misheard', 'technical', 'other'],
+    // Round 2 (INTERFACES-V2 section 9). The server's lists get these before the public release.
+    kind: ['pitching', 'storytelling', 'public_speaking', 'interviews', 'conversation', 'ideas', 'professional', 'on_your_feet', 'custom'],
+    shape: ['conversation', 'solo'], turns: ['0', '1', '2to4', '5plus'],
+  },
+};
+const COACH_REQUIRED = { coach_setup: ['from', 'state'], coach_offer: ['cue', 'answer'], coach_session: ['phase'] };
+// Round 2's additions, by name: what a server from before them does not list yet.
+const COACH_NEW_KEYS = ['kind', 'shape', 'turns'];
+const COACH_NEW_STATES = ['objective_added', 'objective_removed'];
+const COACH_ROWS = new Set(Object.keys(COACH));
+// -> the props with only listed values, or null when a required label is missing.
+function coachProps(name, props) {
+  const lists = COACH[name];
+  if (!lists) return null;
+  const out = {};
+  for (const [k, list] of Object.entries(lists)) { const v = props && props[k]; if (typeof v === 'string' && list.includes(v)) out[k] = v; }
+  return COACH_REQUIRED[name].every((k) => k in out) ? out : null;
+}
 // At most this many of each per install per UTC day (the first ones), so a busy day stays well
 // under the server's 200 rows.
-const DAY_CAPS = { ask_end: 40, ask_repeat: 20, reaction: 10, hear_prompt: 30, wall_shown: 12, wall_topup: 12, wall_closed: 12 };
+const DAY_CAPS = { ask_end: 40, ask_repeat: 20, reaction: 10, hear_prompt: 30, wall_shown: 12, wall_topup: 12, wall_closed: 12,
+  coach_setup: 12, coach_offer: 12, coach_session: 30 };
+// coach_session's 30 a day, by phase, so a session whose start went out always has room for its
+// end (a start with no end reads as someone walking away).
+const COACH_PHASE_CAPS = { start: 10, end: 12, useful: 8 };
 function sinceOf(ms) {
   if (ms == null || !Number.isFinite(ms) || ms < 0) return 'none';
   const m = ms / 60000;
@@ -151,7 +203,9 @@ const HOOKS = ['checkin', 'morning_line', 'continue_project', 'reminder_toast', 
   'dictation_news',
   // 0.1.42 (eleventh edition on the server): the one offer of Hands shown, and how an install that
   // had it off got it: the offer's button, the dashboard's switch, or the words.
-  'hands_offer', 'hands_settings', 'hands_voice'];
+  'hands_offer', 'hands_settings', 'hands_voice',
+  // 0.1.43: the one invite to set speaking practice up, shown (hook_shown) and taken (hook_used).
+  'coach_invite'];
 // 0.1.38: how a run of Nūs ended. Half of the people who chose start with Windows
 // are not seen the next day (read of 2026-11-23) and nothing said why. One row
 // {reason} as the app goes: quit (the person chose Quit Nūs), shutdown (Windows
@@ -174,6 +228,7 @@ const AI_SOURCES = ['publik', 'own_key'];
 // is where the app quits, and where the network is most often missing. A short
 // list in stats-state.json, oldest first, tried again at the next launch.
 const QUEUE_MAX = 30;
+const COACH_QUEUE_MAX = 10;
 const QUEUE_MAX_AGE_MS = 14 * 24 * 3600 * 1000;
 const QUEUE_MAX_TRIES = 8;
 // struggle: the one tap on the first card ("What wastes your time?").
@@ -351,11 +406,17 @@ function createStats(o) {
     remember({ queue: trimQueue(queued().concat(item)) });
     return flush();
   }
-  // Oldest first out, but the rows that come one per ask go before any other (QUEUE_LOW).
+  // Oldest first out, but the rows that come one per ask go before any other (QUEUE_LOW). The
+  // speaking coach's rows go before all of those, and at most COACH_QUEUE_MAX of them wait: a server
+  // that does not know their names yet refuses each one, and they must never push another row out.
   function trimQueue(q) {
     const out = q.slice();
+    const isCoach = x => x && COACH_ROWS.has(x.name);
+    let waiting = out.filter(isCoach).length;
+    while (waiting > COACH_QUEUE_MAX) { out.splice(out.findIndex(isCoach), 1); waiting--; }
     while (out.length > QUEUE_MAX) {
-      const i = out.findIndex(x => x && QUEUE_LOW.has(x.name));
+      let i = out.findIndex(isCoach);
+      if (i < 0) i = out.findIndex(x => x && QUEUE_LOW.has(x.name));
       out.splice(i >= 0 ? i : 0, 1);
     }
     return out;
@@ -365,6 +426,12 @@ function createStats(o) {
     const p = { ...(props || {}) };
     let had = false;
     for (const k of NEW_KEYS) if (k in p) { delete p[k]; had = true; }
+    return had ? p : null;
+  }
+  function withoutCoachNew(props) {
+    const p = { ...(props || {}) };
+    let had = false;
+    for (const k of COACH_NEW_KEYS) if (k in p) { delete p[k]; had = true; }
     return had ? p : null;
   }
   // ---- new keys on old rows (eleventh edition) ----
@@ -384,11 +451,11 @@ function createStats(o) {
     });
   }
   // The first DAY_CAPS[kind] of each UTC day, counted only when a row would really go.
-  function underCap(kind) {
+  function underCap(kind, limit = DAY_CAPS[kind]) {
     const day = utcDay(now());
     const c = st().caps && st().caps.day === day ? st().caps : { day, n: {} };
     const n = Number(c.n[kind]) || 0;
-    if (n >= DAY_CAPS[kind]) return false;
+    if (!(n < limit)) return false;
     remember({ caps: { day, n: { ...c.n, [kind]: n + 1 } } });
     return true;
   }
@@ -402,7 +469,9 @@ function createStats(o) {
         // The rows the server already knows go first (the sign-in door, the exit), then the
         // eleventh edition's: a backlog the server still refuses must never hold an exit row up
         // (the uninstaller's run has 4 seconds).
-        const item = live.find(i => !refused.has(i.k) && !ELEVENTH.has(i.name)) || live.find(i => !refused.has(i.k));
+        // The coach's rows (0.1.43) go last of all: a server that does not know them yet refuses each
+        // once per run and the loop moves on, so one of them never holds an ordinary row back.
+        const item = live.find(i => !refused.has(i.k) && !ELEVENTH.has(i.name) && !COACH_ROWS.has(i.name)) || live.find(i => !refused.has(i.k) && !COACH_ROWS.has(i.name)) || live.find(i => !refused.has(i.k));
         if (!item || !enabled()) break;
         let r = await track(item.name, item.props);
         // A known row refused with the new keys on it (a server without them after all): the keys
@@ -412,6 +481,14 @@ function createStats(o) {
           extrasRefused = true;
           remember({ keysTaken: false, queue: queued().map(i => (i.k === item.k ? { ...i, props: stripped } : i)) });
           r = await track(item.name, stripped);
+        }
+        // The coach's round 2 labels (kind, shape, turns) on a server that lists coach_session but
+        // not them yet: it refuses the whole row, so they come off this row and it goes again at
+        // once. A session's start and end are never lost to the three new labels.
+        const lean = r.status === 400 && item.name === 'coach_session' ? withoutCoachNew(item.props) : null;
+        if (lean) {
+          remember({ queue: queued().map(i => (i.k === item.k ? { ...i, props: lean } : i)) });
+          r = await track(item.name, lean);
         }
         last = r;
         if (r.status >= 200 && r.status < 300) remember({ queue: queued().filter(i => i.k !== item.k), ...(ELEVENTH.has(item.name) && st().keysTaken !== true ? { keysTaken: true } : {}) });
@@ -714,7 +791,18 @@ function createStats(o) {
   }
   // A retention loop put in front of the person, or taken up. Counts only.
   // The contact card's rows and the Hands rows can be new to the server's list, so they wait in the queue.
-  function hook(name, h) { return !HOOKS.includes(h) ? none() : h.startsWith('contact_') || h.startsWith('hands_') ? durable(name, { hook: h }) : track(name, { hook: h }); }
+  function hook(name, h) { return !HOOKS.includes(h) ? none() : h.startsWith('contact_') || h.startsWith('hands_') || h.startsWith('coach_') ? durable(name, { hook: h }) : track(name, { hook: h }); }
+  // ---- the speaking coach (0.1.43) ----
+  // kind: setup, offer or session. Every row goes through the durable queue, so the stats switch is
+  // obeyed (durable() stops at enabled()) and a row made before the server knows the name waits here.
+  function coach(kind, props) {
+    const name = 'coach_' + String(kind || '');
+    const clean = coachProps(name, props);
+    if (!clean || !enabled()) return none();
+    if (name === 'coach_session' && !underCap('coach_session_' + clean.phase, COACH_PHASE_CAPS[clean.phase])) return none();
+    if (!underCap(name)) return none();
+    return durable(name, clean);
+  }
   const hookShown = h => hook('hook_shown', h);
   const hookUsed = h => hook('hook_used', h);
   // A long-running mode started: the stopper sends feature_session with the
@@ -844,10 +932,11 @@ function createStats(o) {
     keyConnected, sourceAnswer, setEnabled, status, stop, exit, installId: id, enabled, dev: () => dev, updateOffered, noticeShown, noticeClicked, noteOneClick,
     win, engaged, aiReady, hookShown, hookUsed, nudgeGroup,
     gateScreen, gatePress, gatePassed, gateClosed, aiSource, cohort, flush, queued: () => queued().slice(),
+    coach,
     askEnd, askRepeat, reaction, hearPrompt, wallShown, wallTopup, wallClosed, wallOpen: () => wallOpen, surfaceFrom, surfaceNow };
 }
 
 module.exports = { createStats, TRACK_URL, EVENTS, PROP_KEYS, SOURCES, MODES, FEATURES, OUTCOMES, STEPS, EXIT_REASONS, SPEEDS, GAPS, ASK_SPEED_PER_DAY, speedOf, gapOf, SURFACES, NOTICE_ID, NOTICE, IDLE_LIMIT_S, DEV_FILE, utcDay,
   HOOKS, AI_PATHS, STRUGGLES, VIAS, NUDGE_HOLDOUT, COHORTS, GATE_SCREENS, AI_SOURCES, QUEUE_MAX, QUEUE_MAX_AGE_MS, QUEUE_MAX_TRIES,
   ASK_ENDS, WANTS, REPEATS, REACTIONS, HEAR_PROMPTS, WALL_CLOSES, SINCE_BANDS, ASK_BANDS, LAST_SURFACES, DAYPARTS, AUTOSTARTS, DAY_CAPS, ELEVENTH,
-  LOCALES, sinceOf, asksBand, daypartOf, localeOf };
+  LOCALES, sinceOf, asksBand, daypartOf, localeOf, COACH, COACH_REQUIRED, COACH_ROWS, COACH_PHASE_CAPS, COACH_QUEUE_MAX, COACH_NEW_KEYS, COACH_NEW_STATES, coachProps };

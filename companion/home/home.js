@@ -9,6 +9,8 @@
   // boxes only hold the words and dates); listNow is the list as last painted.
   let listCands = [], listNow = null;
   const titles = { start: 'Dashboard', mynus: 'My Nūs', map: 'Map', saved: 'Saved', folders: 'Folders', settings: 'Settings', feedback: 'Feedback' };
+  // My growth (0.1.43, growth.js): reached from its card on My Nūs, not the rail.
+  titles.growth = 'My growth';
   // Apple review fix 7: a plain "Saved" is a toast that fades after 3 s; an
   // error stays, next to the control that caused it when there is one.
   let toastTimer = null;
@@ -181,9 +183,10 @@
     view = next;
     $$('.view').forEach(el => el.classList.toggle('active',el.id==='view-'+next));
     $$('nav button').forEach(el => { el.classList.toggle('active',el.dataset.view===next); if(el.dataset.view===next)el.setAttribute('aria-current','page'); else el.removeAttribute('aria-current'); });
+    if(next==='growth')$('#nav-mynus').classList.add('active');
     $('#view-title').textContent=titles[next];
     document.body.classList.toggle('home-view',next==='start');
-    document.body.classList.toggle('mynus-view',next==='mynus');
+    document.body.classList.toggle('mynus-view',next==='mynus'||next==='growth');
     clearNotice(); toast('');
     // The stats line and "Where did you hear" are one quiet line at the foot of
     // the home view
@@ -195,6 +198,7 @@
     else if(next==='folders')await renderFolders();
     else if(next==='feedback')await renderFeedback();
     else if(next==='mynus')await renderMyNus();
+    else if(next==='growth')await growthPage.render();
     else await renderMap();
   }
   // My Nus (plan 2026-11-06): numbers about the person, worked out on this
@@ -217,6 +221,8 @@
     $('#n-unlocks').innerHTML=s.unlocks.map(u=>'<li><span>'+(u.unlocked&&open[u.key]?open[u.key]:esc(u.label))+'</span><span>'+(u.unlocked?'unlocked':u.daysLeft+' more day'+(u.daysLeft===1?'':'s'))+'</span></li>').join('');
     const k=s.kept||{};
     $('#n-kept').innerHTML=[['Things I remember about you',k.memories],['Projects',k.projects],['Walkthroughs I can replay',k.walkthroughs],['Reminders waiting',k.reminders]].map(([l,n])=>'<li><span>'+l+'</span><span>'+(n||0)+'</span></li>').join('');
+    // The speaking practice card: a failed read leaves My Nūs as it was.
+    growthPage.paintEntry().catch(()=>{$('#g-entry').hidden=true;});
     $('#n-share').onclick=()=>run(async()=>{
       if(document.fonts&&document.fonts.ready)await document.fonts.ready;
       const c=window.NusShare.draw(s,name);
@@ -519,7 +525,7 @@
   $('#tour-start').onclick=e=>run(async()=>{paintTour(await api.tourStart());},e.currentTarget);
   $('#tour-skip').onclick=e=>run(async()=>{paintTour(await api.tourSkip());await setView('start');},e.currentTarget);
   api.on('home:tour',st=>{paintTour(st);});
-  api.on('home:view',p=>run(async()=>{await setView(p&&(p.view==='settings'||p.view==='feedback'||p.view==='mynus')?p.view:view);if(p&&p.view==='feedback')$('#feedback-message').focus();const target=p&&p.section==='keys'?$('#keys-card'):null;if(target)target.scrollIntoView({block:'start',behavior:'smooth'});}));
+  api.on('home:view',p=>run(async()=>{await setView(p&&(p.view==='settings'||p.view==='feedback'||p.view==='mynus'||p.view==='growth')?p.view:view);if(p&&p.view==='feedback')$('#feedback-message').focus();const target=p&&p.section==='keys'?$('#keys-card'):null;if(target)target.scrollIntoView({block:'start',behavior:'smooth'});}));
   // Feedback page: a kind, the person's words, an optional reply address.
   // Sent now, or kept on this computer and sent when Nūs can reach the server.
   let feedbackKind='other';
@@ -741,6 +747,9 @@
     // Settings to lay out: scrolled at once it did nothing and left the person on Keys, the top card (a tester, 2026-11-15).
     openSettings:section=>run(async()=>{await setView('settings');if(section==='voice'){await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const box=$('#own-voice');if(box){box.closest('.card').scrollIntoView({block:'start'});box.focus({preventScroll:true});notice('Fable needs one download first. Turn on the Knot voice switch here.');}}}),
     onError:e=>notice(e.message||String(e),true)});
+  // My growth (growth.js): the page, its card on My Nūs, and one push that repaints whichever is up.
+  const growthPage=window.NusGrowth.create({doc:document,api,run,notice,confirm:t=>confirm(t),now:()=>Date.now(),shown:()=>view,openGrowth:()=>setView('growth'),openMyNus:()=>setView('mynus')});
+  api.on('home:growth',()=>growthPage.onGrowth());
   // A switch flipped anywhere: the home row and the Settings page both follow.
   function mirrorSettings(s){homeView.onSettings(s);if(view!=='settings')return;for(const [id,on] of [['open-mic',!!s.openMic],['sounds',s.sounds!==false],['draw-on-screen',s.drawOnScreen!==false],['channel-messages',s.channelMessages!==false],['start-with-windows',s.startWithWindows===true],['morning-greeting',s.morningGreeting!==false],['greeting-spoken',s.greetingSpoken!==false],['hands',s.hands===true],['tasks',s.tasks===true],['knot-island',s.knotIsland===true],['hide-from-capture',s.hideFromCapture!==false],['speak-replies-home',!!s.speakReplies]]){const box=$('#'+id);if(box&&box!==document.activeElement)box.checked=on;}}
   api.on('home:settings',mirrorSettings);
@@ -748,11 +757,11 @@
   api.on('home:tasks',p=>homeView.onTask(p));
   api.on('home:knot',w=>homeView.onKnot(w));
   api.on('home:voice',v=>homeView.onVoice(v));
-  window.addEventListener('focus',()=>run(async()=>{paintStatus(await api.status());paintAccount(await api.accountStatus());paintContact(await api.contactStatus());if(view==='saved')await renderSaved();if(view==='settings')await settings();if(view==='start'){await renderStart();await homeView.refresh();}}));
+  window.addEventListener('focus',()=>run(async()=>{paintStatus(await api.status());paintAccount(await api.accountStatus());paintContact(await api.contactStatus());if(view==='saved')await renderSaved();if(view==='settings')await settings();if(view==='growth')await growthPage.render();if(view==='start'){await renderStart();await homeView.refresh();}}));
   // The mark in the rail is the Knot itself: the overlay's engine, body only, at
   // rest. The canvas is 116 px because that is the frame the engine draws. It
   // stops drawing while this window is hidden or in the background.
   const mark=window.NusKnotEngine&&window.NusKnotEngine.mount({body:$('#brand-knot'),thread:null,light:{treatment:'none'},pauseWhenHidden:true});
   if(mark){window.addEventListener('blur',()=>mark.knot.pause());window.addEventListener('focus',()=>mark.knot.resume());}
-  run(async()=>{paintStatus(await api.status());paintAccount(await api.accountStatus());paintContact(await api.contactStatus());const st=await api.tourState();paintTour(st);await setView('start');});
+  run(async()=>{paintStatus(await api.status());paintAccount(await api.accountStatus());paintContact(await api.contactStatus());const st=await api.tourState();paintTour(st);await setView(view);});// `view`, not 'start': a page asked for while this was loading (My growth from the Knot) stays.
 })();

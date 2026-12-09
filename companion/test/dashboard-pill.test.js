@@ -451,7 +451,10 @@ test('the page: the live view first, the rail kept, and nothing calls itself Hom
   // Night (0.1.16): the rail carries the site's NŪS wordmark.
   assert.match(html, /<h1>NŪS<\/h1>/);
   assert.match(html, /<link rel="stylesheet" href="now\.css" \/>/);
-  assert.match(home, /await setView\('start'\);\}\);/, 'every window opens on it');
+  // `view` starts as 'start', so every window opens on it; a page asked for while the window was
+  // still loading (My growth from the Knot) is the one thing that may take its place.
+  assert.match(home, /let view = 'start',/);
+  assert.match(home, /paintTour\(st\);await setView\(view\);\}\);/, 'every window opens on it');
   assert.match(home, /\$\('#tour-card'\)\.hidden=!\(st&&\(st\.show\|\|st\.running\)\)/, 'the tour is one line until it is done');
 });
 

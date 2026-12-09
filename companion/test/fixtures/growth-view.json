@@ -1,0 +1,724 @@
+{
+  "on": true,
+  "status": "ok",
+  "goal": "Explain my startup clearly in investor meetings",
+  "focus": "shorter",
+  "topic": "my actual business",
+  "prefs": {
+    "minutes": 5,
+    "cues": {
+      "work": true,
+      "drift": false,
+      "morning": true
+    },
+    "maxPerDay": 2,
+    "moreThanOne": false,
+    "window": null,
+    "pauseUntil": null,
+    "tone": "gentle"
+  },
+  "totals": {
+    "minutes": 34,
+    "sessions": 9,
+    "days": 8
+  },
+  "month": {
+    "label": "December 2026",
+    "days": [
+      {
+        "day": "2026-11-30",
+        "inMonth": false,
+        "practice": 0,
+        "change": false,
+        "minorChange": false,
+        "paused": false,
+        "upcoming": false,
+        "today": false,
+        "byObjective": {}
+      },
+      {
+        "day": "2026-12-01",
+        "inMonth": true,
+        "practice": 1,
+        "change": true,
+        "minorChange": false,
+        "paused": false,
+        "upcoming": false,
+        "today": false,
+        "byObjective": {
+          "o1": 1
+        }
+      },
+      {
+        "day": "2026-12-02",
+        "inMonth": true,
+        "practice": 1,
+        "change": false,
+        "minorChange": false,
+        "paused": false,
+        "upcoming": false,
+        "today": false,
+        "byObjective": {
+          "o1": 1
+        }
+      },
+      {
+        "day": "2026-12-03",
+        "inMonth": true,
+        "practice": 2,
+        "change": false,
+        "minorChange": true,
+        "paused": false,
+        "upcoming": false,
+        "today": false,
+        "byObjective": {
+          "o1": 2
+        }
+      },
+      {
+        "day": "2026-12-04",
+        "inMonth": true,
+        "practice": 1,
+        "change": false,
+        "minorChange": false,
+        "paused": false,
+        "upcoming": false,
+        "today": false,
+        "byObjective": {
+          "o1": 1
+        }
+      },
+      {
+        "day": "2026-12-05",
+        "inMonth": true,
+        "practice": 0,
+        "change": false,
+        "minorChange": false,
+        "paused": false,
+        "upcoming": false,
+        "today": false,
+        "byObjective": {}
+      },
+      {
+        "day": "2026-12-06",
+        "inMonth": true,
+        "practice": 0,
+        "change": false,
+        "minorChange": false,
+        "paused": false,
+        "upcoming": false,
+        "today": false,
+        "byObjective": {}
+      },
+      {
+        "day": "2026-12-07",
+        "inMonth": true,
+        "practice": 1,
+        "change": true,
+        "minorChange": false,
+        "paused": false,
+        "upcoming": false,
+        "today": false,
+        "byObjective": {
+          "o1": 1
+        }
+      },
+      {
+        "day": "2026-12-08",
+        "inMonth": true,
+        "practice": 0,
+        "change": true,
+        "minorChange": false,
+        "paused": true,
+        "upcoming": false,
+        "today": false,
+        "byObjective": {}
+      },
+      {
+        "day": "2026-12-09",
+        "inMonth": true,
+        "practice": 0,
+        "change": false,
+        "minorChange": false,
+        "paused": true,
+        "upcoming": false,
+        "today": false,
+        "byObjective": {}
+      },
+      {
+        "day": "2026-12-10",
+        "inMonth": true,
+        "practice": 0,
+        "change": false,
+        "minorChange": false,
+        "paused": true,
+        "upcoming": false,
+        "today": false,
+        "byObjective": {}
+      },
+      {
+        "day": "2026-12-11",
+        "inMonth": true,
+        "practice": 0,
+        "change": false,
+        "minorChange": false,
+        "paused": true,
+        "upcoming": false,
+        "today": false,
+        "byObjective": {}
+      },
+      {
+        "day": "2026-12-12",
+        "inMonth": true,
+        "practice": 0,
+        "change": true,
+        "minorChange": false,
+        "paused": false,
+        "upcoming": false,
+        "today": false,
+        "byObjective": {}
+      },
+      {
+        "day": "2026-12-13",
+        "inMonth": true,
+        "practice": 0,
+        "change": false,
+        "minorChange": false,
+        "paused": false,
+        "upcoming": false,
+        "today": false,
+        "byObjective": {}
+      },
+      {
+        "day": "2026-12-14",
+        "inMonth": true,
+        "practice": 1,
+        "change": false,
+        "minorChange": true,
+        "paused": false,
+        "upcoming": false,
+        "today": false,
+        "byObjective": {
+          "o2": 1
+        }
+      },
+      {
+        "day": "2026-12-15",
+        "inMonth": true,
+        "practice": 1,
+        "change": true,
+        "minorChange": false,
+        "paused": false,
+        "upcoming": false,
+        "today": false,
+        "byObjective": {
+          "o1": 1
+        }
+      },
+      {
+        "day": "2026-12-16",
+        "inMonth": true,
+        "practice": 1,
+        "change": false,
+        "minorChange": false,
+        "paused": false,
+        "upcoming": false,
+        "today": true,
+        "byObjective": {
+          "o2": 1
+        }
+      },
+      {
+        "day": "2026-12-17",
+        "inMonth": true,
+        "practice": 0,
+        "change": false,
+        "minorChange": false,
+        "paused": false,
+        "upcoming": false,
+        "today": false,
+        "byObjective": {}
+      },
+      {
+        "day": "2026-12-18",
+        "inMonth": true,
+        "practice": 0,
+        "change": false,
+        "minorChange": false,
+        "paused": false,
+        "upcoming": false,
+        "today": false,
+        "byObjective": {}
+      },
+      {
+        "day": "2026-12-19",
+        "inMonth": true,
+        "practice": 0,
+        "change": false,
+        "minorChange": false,
+        "paused": false,
+        "upcoming": true,
+        "today": false,
+        "byObjective": {}
+      },
+      {
+        "day": "2026-12-20",
+        "inMonth": true,
+        "practice": 0,
+        "change": false,
+        "minorChange": false,
+        "paused": false,
+        "upcoming": false,
+        "today": false,
+        "byObjective": {}
+      },
+      {
+        "day": "2026-12-21",
+        "inMonth": true,
+        "practice": 0,
+        "change": false,
+        "minorChange": false,
+        "paused": false,
+        "upcoming": false,
+        "today": false,
+        "byObjective": {}
+      },
+      {
+        "day": "2026-12-22",
+        "inMonth": true,
+        "practice": 0,
+        "change": false,
+        "minorChange": false,
+        "paused": false,
+        "upcoming": false,
+        "today": false,
+        "byObjective": {}
+      },
+      {
+        "day": "2026-12-23",
+        "inMonth": true,
+        "practice": 0,
+        "change": false,
+        "minorChange": false,
+        "paused": false,
+        "upcoming": false,
+        "today": false,
+        "byObjective": {}
+      },
+      {
+        "day": "2026-12-24",
+        "inMonth": true,
+        "practice": 0,
+        "change": false,
+        "minorChange": false,
+        "paused": false,
+        "upcoming": false,
+        "today": false,
+        "byObjective": {}
+      },
+      {
+        "day": "2026-12-25",
+        "inMonth": true,
+        "practice": 0,
+        "change": false,
+        "minorChange": false,
+        "paused": false,
+        "upcoming": false,
+        "today": false,
+        "byObjective": {}
+      },
+      {
+        "day": "2026-12-26",
+        "inMonth": true,
+        "practice": 0,
+        "change": false,
+        "minorChange": false,
+        "paused": false,
+        "upcoming": false,
+        "today": false,
+        "byObjective": {}
+      },
+      {
+        "day": "2026-12-27",
+        "inMonth": true,
+        "practice": 0,
+        "change": false,
+        "minorChange": false,
+        "paused": false,
+        "upcoming": false,
+        "today": false,
+        "byObjective": {}
+      },
+      {
+        "day": "2026-12-28",
+        "inMonth": true,
+        "practice": 0,
+        "change": false,
+        "minorChange": false,
+        "paused": false,
+        "upcoming": false,
+        "today": false,
+        "byObjective": {}
+      },
+      {
+        "day": "2026-12-29",
+        "inMonth": true,
+        "practice": 0,
+        "change": false,
+        "minorChange": false,
+        "paused": false,
+        "upcoming": false,
+        "today": false,
+        "byObjective": {}
+      },
+      {
+        "day": "2026-12-30",
+        "inMonth": true,
+        "practice": 0,
+        "change": false,
+        "minorChange": false,
+        "paused": false,
+        "upcoming": false,
+        "today": false,
+        "byObjective": {}
+      },
+      {
+        "day": "2026-12-31",
+        "inMonth": true,
+        "practice": 0,
+        "change": false,
+        "minorChange": false,
+        "paused": false,
+        "upcoming": false,
+        "today": false,
+        "byObjective": {}
+      },
+      {
+        "day": "2027-01-01",
+        "inMonth": false,
+        "practice": 0,
+        "change": false,
+        "minorChange": false,
+        "paused": false,
+        "upcoming": false,
+        "today": false,
+        "byObjective": {}
+      },
+      {
+        "day": "2027-01-02",
+        "inMonth": false,
+        "practice": 0,
+        "change": false,
+        "minorChange": false,
+        "paused": false,
+        "upcoming": false,
+        "today": false,
+        "byObjective": {}
+      },
+      {
+        "day": "2027-01-03",
+        "inMonth": false,
+        "practice": 0,
+        "change": false,
+        "minorChange": false,
+        "paused": false,
+        "upcoming": false,
+        "today": false,
+        "byObjective": {}
+      }
+    ]
+  },
+  "objective": {
+    "text": "Say your main point in one sentence, then give one example.",
+    "level": 2,
+    "focus": "shorter"
+  },
+  "noticed": [
+    {
+      "id": "n1",
+      "text": "You often add a second point before finishing the first.",
+      "source": "nus",
+      "evidence": 3,
+      "status": "active",
+      "recurring": true
+    },
+    {
+      "id": "n2",
+      "text": "You want exercises about your actual business.",
+      "source": "you",
+      "evidence": 0,
+      "status": "active",
+      "recurring": false
+    },
+    {
+      "id": "n3",
+      "text": "Your longest pause got shorter across your last three explain-it rounds.",
+      "source": "measured",
+      "evidence": 3,
+      "status": "active",
+      "recurring": false
+    }
+  ],
+  "milestones": [
+    {
+      "text": "First session",
+      "day": "2026-12-01"
+    },
+    {
+      "text": "Fifth session",
+      "day": "2026-12-04"
+    }
+  ],
+  "baseline": {
+    "first": {
+      "day": "2026-12-01",
+      "words": 142,
+      "lines": [
+        "You named your main point in the first sentence.",
+        "Try stopping after the main point and one example."
+      ]
+    },
+    "latest": {
+      "day": "2026-12-15",
+      "words": 118,
+      "lines": [
+        "You kept to one point and gave one example.",
+        "Try a shorter first sentence."
+      ]
+    }
+  },
+  "trend": {
+    "show": true,
+    "why": null,
+    "metric": "pauses",
+    "points": [
+      {
+        "day": "2026-12-01",
+        "value": 6.2
+      },
+      {
+        "day": "2026-12-07",
+        "value": 5.1
+      },
+      {
+        "day": "2026-12-15",
+        "value": 4.4
+      }
+    ],
+    "caption": "Pauses per minute in your explain-it rounds. A rough guide, not a score."
+  },
+  "changes": [
+    {
+      "id": "c1",
+      "day": "2026-12-01",
+      "kind": "coach_on",
+      "text": "Speaking practice switched on",
+      "temp": false,
+      "until": null,
+      "active": true,
+      "major": true
+    },
+    {
+      "id": "c2",
+      "day": "2026-12-03",
+      "kind": "minutes",
+      "text": "Sessions from 3 to 5 minutes",
+      "temp": false,
+      "until": null,
+      "active": true,
+      "major": false
+    },
+    {
+      "id": "c3",
+      "day": "2026-12-07",
+      "kind": "focus",
+      "text": "Focus from getting to the point to saying it shorter",
+      "temp": false,
+      "until": null,
+      "active": true,
+      "major": true
+    },
+    {
+      "id": "c4",
+      "day": "2026-12-08",
+      "kind": "pause",
+      "text": "Offers paused until Saturday, December 12",
+      "temp": true,
+      "until": "2026-12-12",
+      "active": false,
+      "major": true
+    },
+    {
+      "id": "c5",
+      "day": "2026-12-12",
+      "kind": "resume",
+      "text": "Offers back after the pause",
+      "temp": false,
+      "until": null,
+      "active": true,
+      "major": true
+    },
+    {
+      "id": "c6",
+      "day": "2026-12-14",
+      "kind": "tone",
+      "text": "Feedback tone from plain to gentle",
+      "temp": false,
+      "until": null,
+      "active": true,
+      "major": false
+    },
+    {
+      "id": "c7",
+      "day": "2026-12-12",
+      "kind": "objective_added",
+      "text": "Added Storytelling",
+      "temp": false,
+      "until": null,
+      "active": true,
+      "major": true
+    },
+    {
+      "id": "c8",
+      "day": "2026-12-15",
+      "kind": "objective_paused",
+      "text": "Interviews paused until Monday, December 21",
+      "temp": true,
+      "until": "2026-12-21",
+      "active": true,
+      "major": true
+    }
+  ],
+  "discovery": {
+    "tipsOff": false
+  },
+  "canAsk": [
+    {
+      "id": "coach.length",
+      "title": "How long a session is",
+      "examples": [
+        "Make sessions 3 minutes"
+      ]
+    },
+    {
+      "id": "coach.pause",
+      "title": "Pause practice",
+      "examples": [
+        "No practice until Friday",
+        "Pause coaching this week"
+      ]
+    },
+    {
+      "id": "coach.window",
+      "title": "When offers come",
+      "examples": [
+        "Only offer after 4 pm",
+        "Not in the mornings"
+      ]
+    },
+    {
+      "id": "coach.frequency",
+      "title": "How often",
+      "examples": [
+        "Less often",
+        "Only when I ask"
+      ]
+    },
+    {
+      "id": "coach.tone",
+      "title": "Feedback tone",
+      "examples": [
+        "Be gentler",
+        "Be more direct"
+      ]
+    },
+    {
+      "id": "coach.focus",
+      "title": "What to work on",
+      "examples": [
+        "Work on telling it as a story"
+      ]
+    }
+  ],
+  "objectives": [
+    {
+      "id": "o1",
+      "kind": "pitching",
+      "label": "Pitching",
+      "text": "Explain my startup clearly in investor meetings",
+      "status": "active",
+      "pausedUntil": null,
+      "primary": true,
+      "focusLabel": "Saying it shorter",
+      "level": 2,
+      "sessions": 7,
+      "minutes": 26,
+      "lastDay": "2026-12-15",
+      "lastTry": "Stop after one example.",
+      "next": "A customer who does not see the need"
+    },
+    {
+      "id": "o2",
+      "kind": "storytelling",
+      "label": "Storytelling",
+      "text": "Storytelling",
+      "status": "active",
+      "pausedUntil": null,
+      "primary": false,
+      "focusLabel": "Telling it as a story",
+      "level": 1,
+      "sessions": 2,
+      "minutes": 8,
+      "lastDay": "2026-12-16",
+      "lastTry": "Build to one point at the end.",
+      "next": "Make a dull story land"
+    },
+    {
+      "id": "o3",
+      "kind": "interviews",
+      "label": "Interviews",
+      "text": "Interviews",
+      "status": "paused",
+      "pausedUntil": "2026-12-21",
+      "primary": false,
+      "focusLabel": "Getting to the point",
+      "level": 1,
+      "sessions": 0,
+      "minutes": 0,
+      "lastDay": null,
+      "lastTry": null,
+      "next": "A behavioural question"
+    },
+    {
+      "id": "o4",
+      "kind": "custom",
+      "label": "Speak up in class",
+      "text": "Speak up in class",
+      "status": "removed",
+      "pausedUntil": null,
+      "primary": false,
+      "focusLabel": "Getting to the point",
+      "level": 1,
+      "sessions": 0,
+      "minutes": 0,
+      "lastDay": null,
+      "lastTry": null,
+      "next": "Ask one question out loud"
+    }
+  ],
+  "recommend": {
+    "objective": "o1",
+    "label": "Pitching",
+    "line": "Pitching, with an investor who has heard ten pitches today",
+    "why": "Pitching is your main objective and you have not practised it today. Last time the thing to try was: stop after one example."
+  },
+  "last": {
+    "day": "2026-12-16",
+    "audioSec": 73,
+    "pieces": 10,
+    "turns": 4,
+    "fb": "ai",
+    "fbMs": 2000,
+    "fail": null
+  }
+}

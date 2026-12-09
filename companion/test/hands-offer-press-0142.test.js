@@ -30,6 +30,7 @@ function rig({ settings = {}, had = false, wins = 1, focus = false, at = '2026-1
   const env = {
     IS_MAC: false, // the public send() has a Mac-only line; this runs it as Windows
     rtShowing: null, handsOfferUp: false, tour: null, selection: null, harness: { active: false, step: 0 }, fileContext: null, dymPending: null, agent: null, activeNudge: null,
+    coachHost: null, // 0.1.43: rtFree asks whether a speaking practice is running; none is here
     win: { isDestroyed: () => false, isVisible: () => true, webContents: { send: (c, d) => sent.push([c, d]) } }, speakMuteUntil: 0, companionVoiceEnabled: true, listener: null, ptt: {}, hooks: {},
     focusGuard: { active: () => focus }, setupActive: () => false, probeReady: () => true, knotBusyWithSomething: () => false, disarmEsc: () => {}, routeLog: () => {}, flash: () => {},
     WHATS_NEW_MS: 1, RT_IGNORE_MS: 1, setTimeout: (f) => ({ f }), clearTimeout: () => {},

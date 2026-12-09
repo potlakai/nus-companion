@@ -180,7 +180,7 @@
   function create({ doc, host, send, onLayout, now, emptyOk = false }) {
     const clock = typeof now === 'function' ? now : () => Date.now();
     const tasks = new Map();
-    const state = { enabled: false, open: false, detail: null, expanded: false, name: '', key: 'Control+Alt', draft: '' };
+    const state = { enabled: false, open: false, detail: null, expanded: false, name: '', key: 'Control+Alt', draft: '', note: '' };
     const el = doc.createElement('div');
     el.className = 'tp';
     el.hidden = true;
@@ -235,6 +235,7 @@
       head.appendChild(make('div', 'tp-greeting', greeting(new Date(clock()).getHours(), state.name)));
       head.appendChild(make('div', 'tp-count', v.count));
       frag.appendChild(head);
+      if (state.note) frag.appendChild(make('div', 'tp-note', state.note));
       const cards = make('div', 'tp-cards');
       for (const t of v.cards) cards.appendChild(cardNode(t));
       frag.appendChild(cards);
@@ -349,6 +350,8 @@
       available() { return state.open || emptyOk || hasListed(); },
       hasListed,
       setKey(k) { if (k) { state.key = String(k); render(); } },
+      // One line under the count, from the host (speaking practice's time left); '' for none.
+      setNote(text) { const t = text ? String(text).slice(0, 120) : ''; if (t !== state.note) { state.note = t; render(); } },
       // The person is partway through something here: a follow-up, or a card only this list is showing.
       typing() { return !!state.draft || !!(doc.activeElement && doc.activeElement.classList && doc.activeElement.classList.contains('tp-follow')); },
       waiting() { return all().some((t) => t.state === 'needs_input'); },

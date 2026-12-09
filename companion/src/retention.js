@@ -27,7 +27,12 @@ const AUTOSTART_MAX_OFFERS = 2;
 // themselves: outside the budget and the holdout.
 const EXEMPT = new Set(['autostart_offer', 'reminder_toast', 'quiet_mode', 'milestone', 'morning_routine', 'watch_found', 'morning_ask',
   // Taking an update is something the person just did, and this says what it gave them.
-  'whats_new']);
+  'whats_new',
+  // 0.1.43: a speaking-practice offer. The person switched coaching on, and the growth engine holds
+  // its own budget (two a day, its gaps, its quiet rule), so it is not counted twice here. It still
+  // goes through the same gate (rtFree in index.js), one pop-up at a time. The one invite to set
+  // coaching up (coach_invite) is NOT here: it counts like any other pop-up.
+  'coach_offer']);
 // What is new is shown at most this many times, at least this far apart, and
 // never again once a button on it was pressed.
 const WHATS_NEW_MAX = 2;

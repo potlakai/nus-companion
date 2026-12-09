@@ -203,6 +203,9 @@ function createListener({ userData, onPartial, onFinal, onCommand, log, transcri
     } finally { clearTimeout(timer); }
   }
 
+  // What was heard is never printed: a sentence may be for the speaking coach, or simply private.
+  // The log lines carry its length and the timing, which is what they are read for.
+  const chars = (t) => String(t || '').length + ' chars';
   function resetSegment() { seg = []; segMs = 0; speechMs = 0; quietMs = 0; lastPartialAtMs = 0; speechEndedAt = 0; gen++; }
   // External resets cancel queued and in-flight finals, not just partials.
   // A reset is also the start of a press: the resident whisper comes back if it
@@ -228,14 +231,14 @@ function createListener({ userData, onPartial, onFinal, onCommand, log, transcri
       // A pause may already have queued the final. A complete local command
       // still wins immediately, and cancels that queued transcription.
       if (text && onCommand && onCommand(text, { seg: mine, heardAt: Date.now() }) === true) {
-        say('[listen] early command ' + (Date.now() - t0) + 'ms "' + text + '"');
+        say('[listen] early command ' + (Date.now() - t0) + 'ms ' + chars(text));
         reset(); return;
       }
       // The segment may have ended while whisper ran; its final supersedes this.
       // Recorded even when the segment has since ended: if it heard all the
       // speech there was, the final reuses it instead of running whisper again.
       if (text) lastPartial = { gen: mine, speechMs: spoke, text };
-      if (mine === gen && text && onPartial) { say('[listen] partial ' + (Date.now() - t0) + 'ms "' + text + '"'); onPartial(text, { seg: mine }); }
+      if (mine === gen && text && onPartial) { say('[listen] partial ' + (Date.now() - t0) + 'ms ' + chars(text)); onPartial(text, { seg: mine }); }
     } finally { busy = false; if (inFlight === flight) inFlight = null; }
   }
 
@@ -274,7 +277,7 @@ function createListener({ userData, onPartial, onFinal, onCommand, log, transcri
     // Nothing was said after the last partial was cut: it already is the final.
     const whole = lastPartial.gen === mine && lastPartial.speechMs === spoke ? lastPartial.text : '';
     const reused = (note, spent) => {
-      say('[listen] final ' + spent + 'ms (' + reason + ', reused partial,' + levels + ', whisper' + note + ') "' + whole + '"');
+      say('[listen] final ' + spent + 'ms (' + reason + ', reused partial,' + levels + ', whisper' + note + ') ' + chars(whole));
       // reason: 'pause' or 'max' means the person may still be mid-sentence;
       // 'flush' means the key came up and this is the end of what they said.
       if (onFinal) onFinal(whole, { heardAt, seg: mine, reason });
@@ -287,7 +290,7 @@ function createListener({ userData, onPartial, onFinal, onCommand, log, transcri
       const better = up ? await betterFinal(pcm, ms) : null;
       if (session !== epoch) return;
       if (better && better.text) {
-        say('[listen] final ' + (Date.now() - t0) + 'ms (' + reason + ', ' + Math.round(ms) + 'ms audio,' + levels + ', ' + finalEngine.name + ') "' + better.text + '"');
+        say('[listen] final ' + (Date.now() - t0) + 'ms (' + reason + ', ' + Math.round(ms) + 'ms audio,' + levels + ', ' + finalEngine.name + ') ' + chars(better.text));
         if (onFinal) onFinal(better.text, { heardAt, seg: mine, reason });
         return;
       }
@@ -295,7 +298,7 @@ function createListener({ userData, onPartial, onFinal, onCommand, log, transcri
       if (whole) { reused(note, better ? Date.now() - t0 : 0); return; }
       const text = await stt(pcm, ms);
       if (session !== epoch) return;
-      say('[listen] final ' + (Date.now() - t0) + 'ms (' + reason + ', ' + Math.round(ms) + 'ms audio,' + levels + ', whisper' + note + ') "' + text + '"');
+      say('[listen] final ' + (Date.now() - t0) + 'ms (' + reason + ', ' + Math.round(ms) + 'ms audio,' + levels + ', whisper' + note + ') ' + chars(text));
       if (text && onFinal) onFinal(text, { heardAt, seg: mine, reason });
     } finally { busy = false; }
   }
@@ -354,7 +357,7 @@ function createListener({ userData, onPartial, onFinal, onCommand, log, transcri
         const overBudget = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('over budget')), budgetMs); });
         const text = clean(await Promise.race([finalEngine.transcribe(pcm), overBudget]), ms);
         if (session !== epoch) return '';
-        if (text) { say('[listen] whole press ' + (Date.now() - t0) + 'ms (' + Math.round(ms) + 'ms audio, ' + finalEngine.name + ') "' + text + '"'); return text; }
+        if (text) { say('[listen] whole press ' + (Date.now() - t0) + 'ms (' + Math.round(ms) + 'ms audio, ' + finalEngine.name + ') ' + chars(text)); return text; }
         say('[listen] whole press: ' + finalEngine.name + ' heard nothing, whisper tries');
       } catch (e) { say('[listen] whole press: ' + finalEngine.name + ' ' + String((e && e.message) || e).slice(0, 60) + ', whisper tries'); }
       finally { clearTimeout(timer); }
@@ -370,7 +373,7 @@ function createListener({ userData, onPartial, onFinal, onCommand, log, transcri
       if (words == null || session !== epoch) return '';
       const text = clean(words, ms);
       if (echoesPrompt(text, prompt)) { say('[listen] whole press: the hint list came back, not kept'); return ''; }
-      say('[listen] whole press ' + (Date.now() - t0) + 'ms (' + Math.round(ms) + 'ms audio) "' + text + '"');
+      say('[listen] whole press ' + (Date.now() - t0) + 'ms (' + Math.round(ms) + 'ms audio) ' + chars(text));
       return text;
     } catch (e) { say('[listen] whole press failed: ' + (e && e.message)); return ''; }
     finally { busy = false; }

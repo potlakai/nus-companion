@@ -78,6 +78,10 @@ const DEFAULTS = {
   // growth-os/TELEMETRY-CONTRACT.md). Default on; the Settings switch turns it
   // off, which sends one stats_off and then nothing. Never coursework or text.
   sendStats: true,
+  // The speaking coach (0.1.43, companion/src/coach): true once the one invite to set speaking
+  // practice up has been shown, so it is never shown twice. The coach's own settings (on, minutes,
+  // focus, tone, hours) are not here: they live with what it saved, in companion/growth.json.
+  coachInvited: false,
   // The diary (companion/src/diary.js, 2026-11-27): what the person asked and
   // what the Knot did for them, kept on this computer only, so it can pick up
   // where they left off and notice a routine. Off, nothing is written; what is

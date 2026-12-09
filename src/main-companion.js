@@ -218,13 +218,40 @@ function updateState() {
   const same = !!(signed && u.available && signed.version === u.available.version);
   return { ...u, oneClick: same && oc.available(), progress: oc.state().phase === 'idle' ? null : oc.state() };
 }
+// The maker's off-only switch for the speaking coach (0.1.43, companion/src/channel.js OFF_NAMES):
+// the newest signed file read on this computer may switch the coach, or only its offers, OFF. It can
+// switch nothing on. Read at most once a minute; a file that cannot be read switches nothing off.
+let coachOff = { coach: false, coach_offers: false }, coachOffAt = 0;
+function coachSwitches(fresh) {
+  if (fresh || Date.now() - coachOffAt > 60000) {
+    coachOffAt = Date.now();
+    try { const off = getChannel().off(); coachOff = { coach: off.coach === true, coach_offers: off.coach_offers === true }; } catch (_) { /* keep what was read last */ }
+  }
+  return { coach: !coachOff.coach, coach_offers: !coachOff.coach_offers };
+}
+// After a channel check: a switch that changed takes hold at once (a running practice ends cleanly
+// and gives the feeds back; an offer comes down).
+function coachSwitchCheck() {
+  const was = JSON.stringify(coachOff);
+  coachSwitches(true);
+  if (was !== JSON.stringify(coachOff) && companion && typeof companion.coach === 'function') { try { companion.coach().switched(); } catch (e) { console.log('[coach] switch ' + (e && e.code ? e.code : 'failed')); } }
+}
 // The daily fetch. When the signed file answers, GitHub is not asked; when it
 // cannot be reached, or has never been published, the old check still fills the card.
 async function channelCheck() {
   const r = await getChannel().check().catch(() => ({ ok: false }));
   if (r.ok && r.fetched) { const u = getChannel().update(); getUpdateCheck().adopt(u ? { version: u.version, url: u.url } : { version: null }); }
   else if (!r.ok) await getUpdateCheck().check();
+  coachSwitchCheck();
   send('home:update', updateState());
+}
+// The whole signed file (updates, notices, the one-click update) is for Windows: every installer it
+// names is a Windows one. Anywhere else (a Mac) the file is still read, once a day, for the coach's
+// off-only switch alone: no update or notice from it is ever offered there.
+const CHANNEL_FULL = process.platform === 'win32';
+async function coachOffCheck() {
+  await getChannel().check().catch(() => ({ ok: false }));
+  coachSwitchCheck();
 }
 function lifestyleSnapshot() {
   const keeps = companion ? companion.keeps() : [];
@@ -592,6 +619,42 @@ function registerHomeIpc() {
   handle('home:intents', () => INTENTS);
   handle('home:ptt:set', value => { const r = companion.setPttShortcut(value); scheduleSync(); return r; });
   handle('home:open-external', url => { if (!ALLOWED_EXTERNAL.has(url) && !/^https:\/\/github\.com\/potlakai\/nus-desktop\/releases(\/|$)/.test(String(url))) throw new Error('Link is not allowed.'); return shell.openExternal(url); });
+  // My growth (0.1.43): the speaking coach's page. The page only asks; the coach host
+  // (companion/src/coach/host.js) checks every argument, writes, and pushes home:growth after each
+  // change. A refusal is a plain sentence. Nothing here logs what was typed.
+  const growth = () => companion.coach().page;
+  // Round 2: view and start take objects ({ month, objective }, { minutes, objective }); a bare value still works.
+  handle('home:growth:view', q => growth().view(q));
+  handle('home:growth:day', day => growth().day(day));
+  handle('home:growth:setup', p => growth().setup(p));
+  handle('home:growth:prefs:set', patch => growth().prefsSet(patch));
+  handle('home:growth:say', text => growth().say(text));
+  handle('home:growth:start', p => growth().start(p));
+  // Several objectives (INTERFACES-V2 section 8): the page's cards. Each is checked by the host.
+  handle('home:growth:objective:add', p => growth().objectiveAdd(p));
+  handle('home:growth:objective:edit', p => growth().objectiveEdit(p));
+  handle('home:growth:objective:primary', id => growth().objectivePrimary(id));
+  handle('home:growth:objective:pause', p => growth().objectivePause(p));
+  handle('home:growth:objective:resume', id => growth().objectiveResume(id));
+  handle('home:growth:objective:remove', id => growth().objectiveRemove(id));
+  handle('home:growth:recommend', () => growth().recommend());
+  handle('home:growth:note:wrong', id => growth().noteWrong(id));
+  handle('home:growth:note:delete', id => growth().noteDelete(id));
+  handle('home:growth:session:delete', id => growth().sessionDelete(id));
+  handle('home:growth:change:back', id => growth().changeBack(id));
+  // The person's own copy of everything the coach saved, written where they choose.
+  handle('home:growth:export', async () => {
+    const picked = await dialog.showSaveDialog(home, { title: 'Save what the coach has kept', defaultPath: path.join(app.getPath('documents'), 'nus-my-growth.json'), filters: [{ name: 'JSON', extensions: ['json'] }] });
+    if (picked.canceled || !picked.filePath) return { canceled: true };
+    try { fs.writeFileSync(picked.filePath, JSON.stringify(growth().exportAll(), null, 2) + '\n'); } catch (_) { throw new Error('That file could not be saved. Try another folder.'); }
+    return { ok: true, path: picked.filePath };
+  });
+  handle('home:growth:reset', () => growth().reset());
+  handle('home:growth:delete-all', () => growth().deleteAll());
+  handle('home:growth:set', on => growth().setOn(on));
+  handle('home:growth:ask-list', () => growth().askList());
+  handle('home:growth:tips', on => growth().tips(on));
+  handle('home:growth:useful', (id, answer, chip) => growth().useful(id, answer, chip));
   // The newer-version card: check now, or hide it for this version.
   handle('home:update:check', () => (WINDOWS ? getUpdateCheck().check(true) : getUpdateCheck().state()));
   handle('home:update:dismiss', () => getUpdateCheck().dismiss());
@@ -750,6 +813,12 @@ app.whenReady().then(async () => {
     onAskRepeat: kind => stats.askRepeat(kind),
     onReaction: pick => stats.reaction(pick),
     onHearPrompt: kind => stats.hearPrompt(kind),
+    // 0.1.43, the speaking coach: its three stats rows (fixed labels only, through the durable queue,
+    // so the stats switch is obeyed), its page, and the maker's off-only switch.
+    onCoach: (kind, props) => stats.coach(kind, props),
+    showGrowth: () => { const w = openHome(); const go = () => send('home:view', { view: 'growth' }); if (w.webContents.isLoading()) w.webContents.once('did-finish-load', go); else go(); },
+    onGrowthChanged: () => send('home:growth', {}),
+    coachSwitches: () => coachSwitches(false),
     onWall: (kind, how) => (kind === 'shown' ? stats.wallShown() : kind === 'topup' ? stats.wallTopup() : stats.wallClosed(how)),
     installId: () => stats.installId(),
     onAiReady: p => stats.aiReady(p),
@@ -816,7 +885,7 @@ app.whenReady().then(async () => {
     feedback,
     // The Knot's half of the channel: what to say, and what its fixed buttons do.
     channel: {
-      next: enabled => (tourMod.shouldShow(api.getPreferences()) ? null : getChannel().next(enabled)),
+      next: enabled => (!CHANNEL_FULL || tourMod.shouldShow(api.getPreferences()) ? null : getChannel().next(enabled)),
       said: item => { getChannel().said(item); if (item.kind === 'update') stats.updateOffered('bubble', item.version); else stats.noticeShown(item.id); },
       canUpdate: () => getOneClick().available(),
       update: () => getOneClick().run(),
@@ -843,6 +912,20 @@ app.whenReady().then(async () => {
     const greet = why => { try { companion.greetSoon(why); } catch (e) { console.log('[greet] ' + e.message); } };
     greet('start');
     try { powerMonitor.on('resume', () => greet('wake')); powerMonitor.on('unlock-screen', () => greet('unlock')); } catch (_) { /* the quiet tick still greets */ }
+  }
+  // 0.1.43, the speaking coach, on every platform: kept apart from the block above, which a Mac
+  // build leaves out. Sleep or lock ends a practice cleanly (the mic closes, the feeds come back,
+  // what was done so far is kept as interrupted), and the maker's off-only switch is read.
+  if (!SMOKE) {
+    const coachCut = why => { try { companion.coach().interrupted(why); } catch (e) { console.log('[coach] ' + why + ' ' + (e && e.code ? e.code : 'failed')); } };
+    try { powerMonitor.on('suspend', () => coachCut('sleep')); powerMonitor.on('lock-screen', () => coachCut('lock')); } catch (_) { /* the planned stop still ends it */ }
+    // The coach's own quiet moment, every five minutes (companion/index.js coachQuietTick). It stands
+    // down wherever the Knot's quiet tick above runs, so it only speaks where a build leaves that out.
+    setTimeout(() => { const tick = () => companion.coachQuietTick().catch(() => {}); tick(); setInterval(tick, 5 * 60000).unref(); }, 150000).unref();
+    if (!CHANNEL_FULL) {
+      setTimeout(() => coachOffCheck().catch(() => {}), 15000);
+      setInterval(() => coachOffCheck().catch(() => {}), 6 * 3600000).unref();
+    }
   }
   setSaveStateListener(s => send('home:save-state', s));
   // The first launch opens Home, and so does every launch until Get started is
