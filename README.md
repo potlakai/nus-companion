@@ -34,9 +34,12 @@ Windows 10 and 11, x64.
    (about 500 MB). Not the Portable, `.yml` or `.blockmap` files.
 2. Open it. The installer is not code-signed yet, so Windows SmartScreen may
    say "Windows protected your PC": click **More info**, then **Run anyway**.
-3. It installs in a few seconds without asking anything, for your user only,
-   and starts. Later, find it in the Start menu as **Nus Companion**.
-4. Sign in with publik in the window that opens (free, no AI key needed).
+3. It installs without asking anything, for your user only, and starts by
+   itself. Later, find it in the Start menu or on the desktop as
+   **Nus Companion**.
+4. Sign in with publik in the window that opens (free, no AI key needed). You
+   do not need to buy publik's plan. Back in Nūs, click **Connect your plan**:
+   it is free and starts Nūs.
 
 No **Run anyway** button? Smart App Control or S mode blocks apps that are not
 signed yet; we do not ask you to turn those off. More fixes are in
