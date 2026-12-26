@@ -45,7 +45,7 @@ const WORDS = {
   removeStep: 'Remove step',
   listWhere: 'I can put your list in the fresh Notepad document. Use that?',
   useNotepad: 'Use Notepad',
-  listInNus: 'Show list in Nūs',
+  listInNus: 'Show list in Just Click',
   removeList: 'Remove list',
   padFirst: 'Notepad has to open before the writing.',
   noLine: 'There is no line to change.',

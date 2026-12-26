@@ -187,7 +187,7 @@ test('storyboard 17: the first try\'s exact sentence is four rows and one questi
 test('storyboard 18: a list "there" in Notion asks about the fresh Notepad document', () => {
   const p = keep(told('open notion and write my todo there and also notepad i guess'));
   assert.deepEqual(labels(p), ['Open Notion', 'Show my list', 'Open Notepad']);
-  assert.deepEqual(nextQuestion(p), { rowId: 'r2', text: 'I can put your list in the fresh Notepad document. Use that?', actions: [{ id: 'notepad', label: 'Use Notepad' }, { id: 'nus', label: 'Show list in Nūs' }, { id: 'remove', label: 'Remove list' }] });
+  assert.deepEqual(nextQuestion(p), { rowId: 'r2', text: 'I can put your list in the fresh Notepad document. Use that?', actions: [{ id: 'notepad', label: 'Use Notepad' }, { id: 'nus', label: 'Show list in Just Click' }, { id: 'remove', label: 'Remove list' }] });
   const pad = keep(answer(p, 'r2', 'notepad', opts));
   assert.deepEqual(pad.rows.map((r) => r.id), ['r1', 'r3', 'r2']);
   assert.equal(pad.rows[2].where, 'notepad');
@@ -412,7 +412,7 @@ test('answer: a typed or spoken no is the question\'s remove button', () => {
   const notes = told('open my notes');
   assert.deepEqual(answer(notes, 'r1', 'no', opts).rows, []);
   const list = told('open notion and write my todo there and also notepad i guess');
-  assert.deepEqual(answer(list, 'r2', 'no', opts), answer(list, 'r2', 'nus', opts), 'no to Notepad still shows the list, in Nus');
+  assert.deepEqual(answer(list, 'r2', 'no', opts), answer(list, 'r2', 'nus', opts), 'no to Notepad still shows the list, in Just Click');
   assert.deepEqual(answer(list, 'r2', 'skip it', opts), answer(list, 'r2', 'remove', opts));
   // Any other words are still the new line, or the name of what to open.
   assert.equal(answer(his, 'r3', 'Good morning, me', opts).rows[2].text, 'Good morning, me');

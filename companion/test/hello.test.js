@@ -45,10 +45,10 @@ function desk(o = {}) {
   };
 }
 
-test('the words: GPT\'s version by default, Pranav\'s own as the other, and the corner where the Knot is', () => {
+test('the words: GPT\'s version by default, Pranav\'s own as the other, and the corner where Pip is', () => {
   assert.equal(H.STUNT_PICK, 'A');
-  assert.equal(H.text('A', { fx: 0.9, fy: 0.9 }), "You didn't open this.\nI did.\n\nI'm Nūs!\n\nLook at the bottom-right corner of your screen.");
-  assert.equal(H.text('B', { fx: 0.9, fy: 0.9 }), 'Welcome to Nūs. Please look at the Knot at the bottom right corner to begin');
+  assert.equal(H.text('A', { fx: 0.9, fy: 0.9 }), "You didn't open this.\nI did.\n\nI'm Pip!\n\nLook at the bottom-right corner of your screen.");
+  assert.equal(H.text('B', { fx: 0.9, fy: 0.9 }), 'Welcome to Just Click. Please look at Pip at the bottom right corner to begin');
   assert.match(H.text('A', { fx: 0.1, fy: 0.1 }), /top-left corner/);
   assert.match(H.text('A', { fx: 0.1, fy: 0.8 }), /bottom-left corner/);
   assert.match(H.text('A', { island: true }), /Look at the top of your screen\.$/);
@@ -113,7 +113,7 @@ test('focus moves away just before the first character: Notepad is brought back 
   assert.equal(r.outcome, 'skipped'); assert.equal(r.typed, 0);
 });
 
-test('Notepad never comes to the front, or does not start: nothing typed, the Knot goes on', async () => {
+test('Notepad never comes to the front, or does not start: nothing typed, Pip goes on', async () => {
   const never = desk({ upAfter: 1e9 });
   const r = await H.run(never.deps);
   assert.equal(r.outcome, 'skipped'); assert.equal(never.calls.slow.length, 0);
@@ -140,13 +140,13 @@ test('the person clicks away or presses a key mid-note: it stops at once and typ
 test('the hello card: shown and spoken, the obvious button starts the tour, Not now leaves it owed', () => {
   const c = T.card(T.STEP.hello, { caps: { helloTyped: true } });
   assert.equal(T.STEP.hello, 0);
-  assert.equal(c.kind, 'hello'); assert.equal(c.title, "Hey, I'm Nūs."); assert.equal(c.body, 'That was me. Wanna see what else I can do?');
-  assert.equal(c.spoken, "Hey, I'm Nūs. That was me. Wanna see what else I can do?");
+  assert.equal(c.kind, 'hello'); assert.equal(c.title, "Hey, I'm Pip."); assert.equal(c.body, 'That was me. Wanna see what else I can do?');
+  assert.equal(c.spoken, "Hey, I'm Pip. That was me. Wanna see what else I can do?");
   assert.deepEqual(c.actions.map((a) => [a.id, a.label, !!a.primary]), [['tour-next', 'Show me', true], ['tour-later', 'Not now', false]]);
   assert.equal(c.skip, false);
   const none = T.card(T.STEP.hello, { caps: { helloTyped: false } });
   assert.doesNotMatch(none.body + none.spoken, /That was me/, 'never claims a note it did not type');
-  assert.ok(T.cachedLines().includes(T.HELLO_LINE), 'the line is made ahead in the Knot\'s voice');
+  assert.ok(T.cachedLines().includes(T.HELLO_LINE), 'the line is made ahead in Pip\'s voice');
 });
 
 test('wiring: the helper checks before every character, and the run needs no key, no model, no Hands switch', () => {
@@ -169,30 +169,35 @@ test('wiring: the helper checks before every character, and the run needs no key
   assert.match(ps, /Sort-Object \{ \[string\]::IsNullOrEmpty\(\[string\]\$_\.MainWindowTitle\) \} \| Select-Object -First 1/);
 });
 
-test('Fable ships with Nūs: bundled first, loaded during the sign-in, one shared engine, no first-run download', () => {
+test('the voice ships with Just Click: bundled first, loaded before the first window, one shared engine, no first-run download', () => {
   const fs = require('fs'), os = require('os'), path = require('path');
-  const { createVoice } = require('../src/voice');
+  const { createVoice, MODELS, VOICES, DEFAULT_VOICE } = require('../src/voice');
+  const model = MODELS[VOICES[DEFAULT_VOICE].model];
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nus-voice-'));
-  const bundle = path.join(tmp, 'bundle'), folder = path.join(bundle, 'kokoro-multi-lang-v1_0');
+  const bundle = path.join(tmp, 'bundle'), folder = path.join(bundle, model.folder);
   fs.mkdirSync(folder, { recursive: true });
   const v0 = createVoice({ userData: path.join(tmp, 'user'), settings: { get: () => ({}) }, bundled: [bundle] });
   assert.equal(v0.status().installed, false); assert.equal(v0.status().voice, 'system', 'no model anywhere: the Windows voice');
-  fs.writeFileSync(path.join(folder, 'voices.bin'), 'x'); fs.writeFileSync(path.join(folder, 'model.onnx'), 'x');
+  for (const f of model.files) fs.writeFileSync(path.join(folder, f), 'x');
   const v = createVoice({ userData: path.join(tmp, 'user'), settings: { get: () => ({}) }, bundled: [bundle] });
-  assert.equal(v.status().installed, true); assert.equal(v.status().voice, 'fable', 'bundled: Fable from the first word, no choice needed');
+  assert.equal(v.status().installed, true); assert.equal(v.status().voice, DEFAULT_VOICE, 'bundled: our voice from the first word, no choice needed');
   assert.equal(v.modelDir(), folder);
   const chose = createVoice({ userData: path.join(tmp, 'user'), settings: { get: () => ({ voice: 'system' }) }, bundled: [bundle] });
   assert.equal(chose.status().voice, 'system', 'a Windows voice chosen in Settings is kept');
   const main = read('src/main-companion.js');
   const at = main.indexOf('global.__nusVoice = createVoice(');
-  assert.ok(at > 0 && at < main.indexOf('publik.module.ensureSignedIn('), 'made before the sign-in window');
+  assert.ok(at > 0 && at < main.indexOf('openHome()', at), 'made before the first window');
   assert.match(main, /if \(st\.installed && st\.voice !== 'system'\) \{ const t0 = Date\.now\(\); global\.__nusVoice\.warm\(\)/, 'and loaded while the person signs in');
   const idx = read('companion/index.js');
   assert.match(idx, /voice = global\.__nusVoice \|\| createVoice\(/, 'the companion uses the same engine');
   assert.match(idx, /voice\.setOnState\(onState\);/);
   assert.doesNotMatch(idx + main, /voiceAutoEquip|voice_auto|__nusVoiceEarly/, 'no first-run download path left');
-  const cfg = read('electron-builder.companion.config.js');
-  assert.match(cfg, /from: 'vendor\/voice\/kokoro-multi-lang-v1_0', to: 'voice\/kokoro-multi-lang-v1_0'/, 'the installer carries it');
-  assert.match(read('THIRD-PARTY.md'), /espeak-ng-data[\s\S]*GNU General Public License v3\.0/, 'the licences are noted');
+  const cfg = require('../../electron-builder.companion.config.js');
+  const carried = (os) => cfg[os].extraResources.find((r) => r.to === 'voice/' + model.folder);
+  assert.ok(carried('win') && model.files.every((f) => carried('win').filter.includes(f)), 'the Windows installer carries it');
+  assert.equal(carried('mac'), undefined, 'the Mac app asks first (voice-choice.test.js)');
+  assert.ok(cfg.files.includes('licenses/**'));
+  assert.match(read('THIRD-PARTY.md'), /Supertonic 3[\s\S]*Open RAIL-M[\s\S]*Attachment A/, 'the licence and its use rules are noted');
+  assert.match(read('licenses/supertonic-3-OpenRAIL-M.txt'), /Attachment A/);
   assert.doesNotMatch(read('companion/home/index.html'), /One download of about 350 MB/);
 });

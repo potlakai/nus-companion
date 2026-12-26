@@ -1,0 +1,14 @@
+Just Click fixed voice lines (the numbered .wav files in this folder)
+
+These recordings are AI-generated speech. They were made with ElevenLabs
+(voice "Hale" from the Voice Library, model Eleven v4) on 2026-12-25, on a
+paid ElevenLabs plan.
+
+They are NOT covered by this project's Apache License 2.0. They are included
+only for playback inside Just Click. Use of them is subject to the ElevenLabs
+Terms of Service and Prohibited Use Policy:
+  https://elevenlabs.io/terms-of-use
+  https://elevenlabs.io/use-policy
+
+Do not reuse them outside the app, and do not use them to train, fine-tune or
+build an AI model or a voice clone.

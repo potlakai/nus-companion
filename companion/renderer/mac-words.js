@@ -3,25 +3,25 @@
 // phrases into what the Mac build actually does, in three places from this one list:
 //   - the dashboard and the Knot's overlay (as text appears: a <script> in each page), which also
 //     hides the Settings rows a Mac cannot use (Start with Windows, the task list, the focus
-//     guard), and shows the Mac's note under Hands (it needs Accessibility there);
+//     guard with its feed titles), and shows the Mac's note under Hands (it needs Accessibility there);
 //   - the main process (require), for the bubbles, hints, tour cards and spoken lines it sends
 //     (companion/index.js send), and the app guide the model reads.
 // On Windows it does nothing at all.
 //
 // The keys on a Mac (companion/index.js registerShortcuts and PTT_FALLBACKS): show or hide, hide
-// now, and select-and-ask are Control+Shift (Space, X, T); the talk key is Control+Option+Space;
+// now, and select-and-ask are Control+Shift (P, X, T); the talk key is Control+Shift+Space;
 // CommandOrControl is Command. The tray is the Nūs icon in the menu bar.
 (function (root) {
   const SWAPS = [
-    [/Ctrl\+Alt held together is the default\. Typed chords also work: Ctrl\+Alt\+Space, Ctrl\+Shift\+M, Alt\+Shift\+Space, Ctrl\+Alt\+M\./g, 'On a Mac the default is Control+Option+Space: hold it to talk, let go to send. Typed chords also work: Control+Option+K, Command+Shift+M.'],
     [/\bCtrl\+Alt\+Space\b/g, 'Control+Option+Space'],
-    [/\bCtrl\+Shift\+(Space|X|T)\b/g, 'Control+Shift+$1'],
+    [/\bCtrl\+Shift\+Space\b/g, 'Control+Shift+P'],
+    [/\bCtrl\+Shift\+(X|T)\b/g, 'Control+Shift+$1'],
     [/\bCtrl\+Alt\b/g, 'Control+Option'],
     [/Windows Settings > Privacy > Microphone/g, 'System Settings > Privacy & Security > Microphone'],
     [/Windows Settings, Privacy, Microphone/g, 'System Settings, Privacy & Security, Microphone'],
     [/Windows Settings, System, Sound, Input/g, 'System Settings, Sound, Input'],
     [/Windows is blocking/g, 'macOS is blocking'],
-    [/Check Windows capture permissions and try again\./g, 'Allow Screen Recording for Nus Companion in System Settings, Privacy & Security, then try again.'],
+    [/Check Windows capture permissions and try again\./g, 'Allow Screen Recording for Just Click in System Settings, Privacy & Security, then try again.'],
     [/the Windows voice/g, 'the Mac voice'],
     [/The Windows voice/g, 'The Mac voice'],
     [/The Windows default/g, 'The Mac default'],
@@ -32,10 +32,10 @@
     [/asks Windows/g, 'asks macOS'],
     [/your PC/g, 'your Mac'],
     [/this PC/g, 'this Mac'],
-    [/\bthe tray icon\b/g, 'the Nūs icon in the menu bar'],
-    [/\bThe tray icon\b/g, 'The Nūs icon in the menu bar'],
-    [/\bthe tray\b/g, 'the Nūs icon in the menu bar'],
-    [/\bThe tray\b/g, 'The Nūs icon in the menu bar'],
+    [/\bthe tray icon\b/g, 'the Just Click icon in the menu bar'],
+    [/\bThe tray icon\b/g, 'The Just Click icon in the menu bar'],
+    [/\bthe tray\b/g, 'the Just Click icon in the menu bar'],
+    [/\bThe tray\b/g, 'The Just Click icon in the menu bar'],
     [/\btray icon\b/g, 'menu bar icon'],
     // Hands on a Mac (2026-11-17): its plain text editor is TextEdit.
     [/\bNotepad\b/g, 'TextEdit'],
@@ -89,8 +89,10 @@
     document.documentElement.classList.add('mac');
     fixTree(document.body);
     for (const id of ['start-with-windows', 'tasks', 'focus-guard']) hideRow(id);
+    // The feed titles belong to the focus guard: the field, and the line under it.
+    const feeds = document.getElementById('focus-feeds'), feedsRow = feeds && feeds.closest('label');
+    if (feedsRow) for (const el of [feedsRow, feedsRow.nextElementSibling]) if (el) { el.hidden = true; el.style.display = 'none'; }
     const handsNote = document.getElementById('hands-mac-note'); if (handsNote) { handsNote.hidden = false; handsNote.style.display = ''; }
-    const ptt = document.getElementById('ptt-input'); if (ptt) ptt.placeholder = 'Control+Option+Space';
     new MutationObserver((list) => {
       for (const m of list) {
         if (m.type === 'characterData') fixNode(m.target);

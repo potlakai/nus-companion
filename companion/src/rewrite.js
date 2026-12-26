@@ -39,7 +39,7 @@ const RULES = [
 
 function buildRewrite({ style, words, text }) {
   const how = STYLES[style] || STYLES.rewrite;
-  const system = 'You are Nūs, rewriting text the person selected on their screen.\n' + how + '\n' + RULES;
+  const system = 'You are Pip, rewriting text the person selected on their screen.\n' + how + '\n' + RULES;
   const user = 'The person asked: "' + String(words || '').slice(0, 200) + '"\n\nText to rewrite, between the markers:\n<<<TEXT\n' + String(text) + '\nTEXT>>>';
   return { system, user };
 }
@@ -69,19 +69,22 @@ function cleanRewrite(raw, original) {
 //   complete({system, user}) -> raw model text
 //   still(sel)          -> true when the same text is still selected (optional)
 //   paste(text, sel)    -> { ok, refused? }
+//   stopped()           -> true once the person said stop: nothing is asked or pasted after it (optional)
 //   landed(sel, text)   -> false when the old selection is plainly still there (optional)
 // Returns { outcome, text?, sel? }; outcome is one of
 //   none (nothing selected: answer the ask as usual), password, too-long,
-//   same, replaced, shown (could not paste; the text goes in a bubble), error.
-async function rewriteInPlace({ ask, read, complete, still, paste, landed, maxChars = MAX_CHARS }) {
+//   stopped, same, replaced, shown (could not paste; the text goes in a bubble), error.
+async function rewriteInPlace({ ask, read, complete, still, paste, landed, stopped = () => false, maxChars = MAX_CHARS }) {
   let sel = null;
   try { sel = await read(); } catch (_) { sel = null; }
+  if (stopped()) return { outcome: 'stopped' };
   if (sel && sel.refused === 'password') return { outcome: 'password' };
   if (!sel || !sel.text || !String(sel.text).trim()) return { outcome: 'none' };
   if (String(sel.text).length > maxChars) return { outcome: 'too-long', sel };
   let raw;
   try { raw = await complete(buildRewrite({ style: ask.style, words: ask.words, text: sel.text })); }
   catch (e) { return { outcome: 'error', error: String(e && e.message || e), sel }; }
+  if (stopped()) return { outcome: 'stopped', sel };
   const out = cleanRewrite(raw, sel.text);
   if (!out.trim()) return { outcome: 'error', error: 'no text came back', sel };
   if (out === sel.text) return { outcome: 'same', text: out, sel };
@@ -89,6 +92,7 @@ async function rewriteInPlace({ ask, read, complete, still, paste, landed, maxCh
   if (still) {
     let ok = false;
     try { ok = await still(sel); } catch (_) { ok = false; }
+    if (stopped()) return { outcome: 'stopped', sel };
     if (!ok) return { outcome: 'shown', text: out, why: 'moved', sel };
   }
   let r = null;

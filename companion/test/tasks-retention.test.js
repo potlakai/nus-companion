@@ -361,6 +361,11 @@ test('18. the words say what the code does, and nothing claims a wipe that does 
   for (const s of [copy, line]) assert.ok(!s.includes('—'), 'no em dash');
   assert.ok(!/data wipe/i.test(main), 'the comment by handsLog no longer promises one');
   assert.match(main.slice(main.indexOf('// What Hands did, step by step'), main.indexOf('function handsLog')), /Delete all tasks and projects/);
+});
+
+// The tasks design note is an upstream document and is not part of this repo.
+const tasksDoc = path.join(root, 'docs', 'tasks-core.md');
+test('the tasks design note does not claim there is no delete for task data', { skip: fs.existsSync(tasksDoc) ? false : 'docs/tasks-core.md is not in this repo' }, () => {
   const doc = read('docs/tasks-core.md');
   assert.ok(!doc.includes('No delete for task data'));
 });

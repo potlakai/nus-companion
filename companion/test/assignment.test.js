@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { Assignment, classifyAsk, friendlyError, MIN_GAP_MS } = require('../src/guide/assignment');
+const { plainAskError } = require('../src/ask-error');
+const { Assignment, classifyAsk, MIN_GAP_MS } = require('../src/guide/assignment');
 
 const N = 48 * 27;
 const cells = (v, patch) => { const c = new Uint8Array(N).fill(v); if (patch) c.fill(patch.v, 0, patch.n); return c; };
@@ -91,7 +92,7 @@ test('a low-confidence answer says so', async () => {
   assert.match(w.last().hint, /not fully sure/);
 });
 
-test('the Knot\'s own bubble, and a screen still moving, never trigger a look', async () => {
+test('Pip\'s own bubble, and a screen still moving, never trigger a look', async () => {
   const { a, w } = rig();
   await a.start('typed');
   w.now += MIN_GAP_MS + 1;
@@ -147,13 +148,13 @@ test('when the model says it is the same problem, the walkthrough stays as it wa
   assert.equal(a.status().problem, 'Question 3: block on an incline');
 });
 
-test('the watcher waits while the guide owns the Knot, and looks are at least a gap apart', async () => {
+test('the watcher waits while the guide owns Pip, and looks are at least a gap apart', async () => {
   const { a, w } = rig();
   await a.start('typed');
   await w.settle(cells(240));
   w.idle = false;
   await w.settle(cells(120), P2);
-  assert.equal(w.solves.length, 1, 'a guide session owns the Knot');
+  assert.equal(w.solves.length, 1, 'a guide session owns Pip');
   assert.equal(w.ocrs, 1, 'not even a look');
   w.idle = true;
   w.frame = cells(120);
@@ -259,13 +260,13 @@ test('a slow look that a question overtook is dropped', async () => {
 });
 
 test('failures read like something a person can act on', async () => {
-  assert.match(friendlyError(new Error('cli_not_logged_in: Please run /login')), /signed out[\s\S]*free Gemini key[\s\S]*Settings, Keys/);
-  assert.match(friendlyError(new Error('cli_failed: Failed to authenticate: OAuth session expired and could not be refreshed')), /signed out/);
-  assert.match(friendlyError(new Error('429 quota')), /out of quota/);
+  assert.match(plainAskError(new Error('cli_not_logged_in: Please run /login')), /signed out[\s\S]*your plan/);
+  assert.match(plainAskError(new Error('cli_failed: Failed to authenticate: OAuth session expired and could not be refreshed')), /signed out/);
+  assert.match(plainAskError(new Error('429 quota')), /too many asks right now/);
   const { a, w } = rig();
   w.reply = new Error('cli_not_logged_in');
   await a.start('typed');
-  assert.match(w.last().text, /Claude Code is signed out/);
+  assert.match(w.last().text, /is signed out/);
   w.reply = JSON.stringify({ found: false, problem: 'a video', steps: [] });
   await a.ask('solve this', 'typed');
   assert.match(w.last().text, /do not see a problem/);

@@ -80,7 +80,7 @@ test('the silent check: nothing before 5 s or once heard; dead at near zero, qui
   for (const t of [M.helpLine('dead', 'x', true), M.helpLine('quiet', 'x', false), M.failLine(''), M.failLine('NotAllowedError')]) assert.doesNotMatch(t, /—/);
 });
 
-test('wiring: the Knot opens the picked device, follows plug events and pick changes', () => {
+test('wiring: Pip opens the picked device, follows plug events and pick changes', () => {
   const r = read('companion/renderer/renderer.js');
   assert.match(r, /getUserMedia\(NM\.constraints\(want\.id\)\)/);
   assert.doesNotMatch(r, /getUserMedia\(\{ audio: \{ echoCancellation/, 'no microphone opened without the pick');

@@ -53,14 +53,14 @@ test('first transcribe returns null at once and starts the server on localhost w
 test('a ready server answers with the words and sends the clip-sized context and prompt', async () => {
   const { s, calls } = harness();
   await s.warm();
-  const text = await s.transcribe(Buffer.from('RIFFwav'), { audioCtx: 448, prompt: 'Nūs, the Knot.' });
+  const text = await s.transcribe(Buffer.from('RIFFwav'), { audioCtx: 448, prompt: 'Just Click, Pip.' });
   assert.equal(text, ' hello there\n');
   const post = calls.requests.find((r) => r.method === 'POST');
   const args = calls.spawns[0].args;
   assert.equal(post.path, args[args.indexOf('--request-path') + 1] + args[args.indexOf('--inference-path') + 1], 'inference goes to prefix + route');
   const body = post.body.toString('utf8');
   assert.match(body, /name="audio_ctx"\r\n\r\n448\r\n/);
-  assert.match(body, /name="prompt"\r\n\r\nNūs, the Knot\.\r\n/);
+  assert.match(body, /name="prompt"\r\n\r\nJust Click, Pip\.\r\n/);
   assert.match(body, /name="temperature_inc"\r\n\r\n0\r\n/);
   assert.match(body, /RIFFwav/);
   s.close();
@@ -236,13 +236,13 @@ test('the request really hangs up when the signal fires', async () => {
 test('a careful decode keeps the whole context and searches; the fast one is unchanged', async () => {
   const { s, calls } = harness();
   await s.warm();
-  await s.transcribe(Buffer.from('RIFFwav'), { careful: true, prompt: 'Nūs Companion.', timeoutMs: 3500 });
-  await s.transcribe(Buffer.from('RIFFwav'), { audioCtx: 448, prompt: 'Nūs Companion.' });
+  await s.transcribe(Buffer.from('RIFFwav'), { careful: true, prompt: 'Just Click.', timeoutMs: 3500 });
+  await s.transcribe(Buffer.from('RIFFwav'), { audioCtx: 448, prompt: 'Just Click.' });
   const [careful, fast] = calls.requests.filter((r) => r.method === 'POST').map((r) => r.body.toString('utf8'));
   assert.deepEqual(CAREFUL_FIELDS, { beam_size: '5', temperature_inc: '0' });
   assert.match(careful, /name="beam_size"\r\n\r\n5\r\n/);
   assert.match(careful, /name="temperature_inc"\r\n\r\n0\r\n/);
-  assert.match(careful, /name="prompt"\r\n\r\nNūs Companion\.\r\n/);
+  assert.match(careful, /name="prompt"\r\n\r\nJust Click\.\r\n/);
   assert.doesNotMatch(careful, /name="audio_ctx"/, 'no context cut: the encoder keeps its 30 s');
   assert.doesNotMatch(careful, /name="best_of"/);
   assert.match(fast, /name="audio_ctx"\r\n\r\n448\r\n/);

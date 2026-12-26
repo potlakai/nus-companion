@@ -21,7 +21,7 @@
 // miss routes on as an ordinary ask, a wrong yes puts a remark on the list.
 // The apostrophe, straight or curly (speech engines write the curly one).
 const AP = '[\'' + String.fromCharCode(8217) + ']';
-const LEAD = '^\\s*(?:(?:hey|ok|okay|so|um|uh|please|nus|can you|could you|would you|will you|just|now|and|then)[\\s,]+)*';
+const LEAD = '^\\s*(?:(?:hey|ok|okay|so|um|uh|please|nus|pip|just click|can you|could you|would you|will you|just|now|and|then)[\\s,]+)*';
 const END = '(?:[\\s,]+(?:please|thanks|thank\\s+you|now|for\\s+me))*\\s*[.!?]*\\s*$';
 // The list by name. Never "my tasks" or "my task list": Tasks is the name of
 // another feature ("open my tasks", "turn on my tasks"), and those words have
@@ -71,7 +71,7 @@ const NOT_A_TASK = /^(?:(?:an?|another|the|this|that|these|those|it|them|my|your
 // heard as "I'd send the report ..." and the reflex layer kept each one as a
 // note). The sound-alikes count only in the plainest shape: the sound-alike,
 // two or more words, then "to my list" and nothing after it.
-const SOFT_LEAD = '^\\s*(?:(?:hey|ok|okay|so|um|uh|please|nus|can you|could you|would you|will you|just|now)[\\s,]+)*';
+const SOFT_LEAD = '^\\s*(?:(?:hey|ok|okay|so|um|uh|please|nus|pip|just click|can you|could you|would you|will you|just|now)[\\s,]+)*';
 const ADD_HEARD = new RegExp(SOFT_LEAD + '(?:i' + AP + 'd|at|and|had|ad)\\s+(\\S+(?:\\s+\\S+)+?)\\s+to\\s+' + ADD_LIST + END, 'i');
 // Not a thing to add: a question about the list, or something to do with it.
 const NOT_ADD = /^(?:what|which|who|when|where|why|how|did|do|does|is|are|was|were|can|could|should|would|show|read|open|tell|give|list|go|get|look|listen|anything|something|nothing|i\s+(?:want|need|would like)\s+to\s+(?:see|hear|look|listen|go|get)|take me|back)\b/i;

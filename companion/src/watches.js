@@ -33,7 +33,7 @@ const MAX_FOUND = 40;
 const HIT_CHARS = 220;
 const MAX_HITS = 5;
 
-const LEAD = '^\\s*(?:(?:hey|ok|okay|so|um|uh|please|nus|can you|could you|would you|will you|just|now|and)[\\s,]+)*';
+const LEAD = '^\\s*(?:(?:hey|ok|okay|so|um|uh|please|nus|pip|just click|can you|could you|would you|will you|just|now|and)[\\s,]+)*';
 const END = '\\s*[.!?]*\\s*$';
 // No "track": "track my calories for today" and "track my package" are logs,
 // not pages. And never "watch out": "watch out for cars" is a warning.
@@ -180,7 +180,7 @@ function parseWatchAsk(text) {
   // video for the answer" are not watches.
   if (m && !NOT_WORDS.test(tidy(m[2])) && !NOT_A_PAGE.test(m[1])) {
     // "check X for Y" once is a look, not a watch; the other verbs keep watching.
-    if (/^\s*(?:(?:hey|ok|okay|so|please|nus|can you|could you|would you|just|now)[\s,]+)*(?:check|scan)\b/i.test(t) && !/\b(?:every|always|keep|from now on|each)\b/i.test(t)) return null;
+    if (/^\s*(?:(?:hey|ok|okay|so|please|nus|pip|just click|can you|could you|would you|just|now)[\s,]+)*(?:check|scan)\b/i.test(t) && !/\b(?:every|always|keep|from now on|each)\b/i.test(t)) return null;
     const { words } = parseWords(m[2]);
     // "check canvas every day for grades": the place is "canvas", not "canvas every day".
     const place = m[1].replace(/\b(?:(?:every|each)\s+(?:day|morning|week|time|hour)|always|from\s+now\s+on)\b/gi, ' ');

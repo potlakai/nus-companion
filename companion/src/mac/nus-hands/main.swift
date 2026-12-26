@@ -16,6 +16,9 @@
 //   {"id":6,"op":"keys.text","text":"hello","enter":false,"pid":456,"selfPid":123}
 //   {"id":7,"op":"keys.press","keys":[91,78],"pid":456,"selfPid":123}   Windows key numbers (VK)
 //   {"id":8,"op":"ax.focused"} / {"op":"ax.frompoint","x":..,"y":..}   name, role and frame only
+//   {"id":8,"op":"ax.list","pid":456,"max":150,"budgetMs":900}   the controls in the app's front window
+//   {"id":8,"op":"ax.words","pid":456,"budgetMs":700}   the words showing in the app's front window, what is selected, where they type
+//   {"id":8,"op":"mouse.count"}   how many clicks so far, so a guided step knows when it was clicked
 //   {"id":9,"op":"keys.media","key":"volume_up","times":3}   volume_up | volume_down | mute | play
 //   {"id":10,"op":"win.snap","side":"left","selfPid":123}    left | right | max: the front window
 //
@@ -27,13 +30,15 @@
 //   - a click on a password field and typing into one are refused (the field's subrole, and
 //     macOS secure input, which is on whenever a password field has focus);
 //   - nothing is posted without the Accessibility permission (macOS would drop it silently);
-//   - it reads names, roles and frames of controls, never the text inside a text field.
+//   - of controls it reads names, roles and frames, never the text inside a text field. Only ax.words
+//     reads text: what the window shows at that moment, which is in the picture of the screen too.
+//     What has been scrolled away, one-line fields and passwords are left out.
 import Foundation
 import AppKit
 import ApplicationServices
 import Carbon
 
-let HELPER_VERSION = 3
+let HELPER_VERSION = 5
 let LONG_TEXT = 300
 let helperPid = Int(getpid())
 let systemWide = AXUIElementCreateSystemWide()
@@ -261,6 +266,13 @@ func key(_ code: CGKeyCode, down: Bool, flags: CGEventFlags) {
   e.flags = flags
   e.post(tap: .cghidEventTap)
 }
+// A key posted with a modifier flag leaves macOS believing that modifier is held, for the person's
+// next click too, until something lets it go (seen on a real Mac, 2026-12-25).
+func letGo(_ codes: [CGKeyCode]) {
+  sleepMs(8)
+  for c in codes { key(c, down: false, flags: CGEventFlags()) }
+  sleepMs(8)
+}
 func chord(_ vks: [Int]) {
   var flags = CGEventFlags()
   for v in vks { if let f = MOD_FLAGS[v] { flags.insert(f) } }
@@ -276,6 +288,7 @@ func chord(_ vks: [Int]) {
     sleepMs(8)
     key(k, down: false, flags: flags)
   }
+  letGo(vks.compactMap { MOD_KEYS[$0] })
 }
 // One character (all its UTF-16 units, up to 20) as a key down and up carrying that text.
 func typeCharacter(_ ch: Character) {
@@ -308,6 +321,7 @@ func paste(_ text: String) -> Bool {
   key(0x09, down: true, flags: .maskCommand)
   sleepMs(8)
   key(0x09, down: false, flags: .maskCommand)
+  letGo([0x37])
   // The app reads the clipboard a moment after the key (a browser later than an editor).
   pump(450)
   pb.clearContents()
@@ -334,7 +348,7 @@ func ensureTarget(_ req: [String: Any]) -> (ok: Bool, out: [String: Any]) {
       return (false, ["ok": false, "error": "\(appName(want).isEmpty ? "the app" : appName(want)) is not in front (\(appName(front).isEmpty ? "another app" : appName(front)) is), so nothing was typed", "window": windowTitle(front)])
     }
   }
-  if selfPid > 0 && front == selfPid { return (false, ["ok": false, "error": "the keys would have gone to Nus itself", "window": windowTitle(front)]) }
+  if selfPid > 0 && front == selfPid { return (false, ["ok": false, "error": "the keys would have gone to Just Click itself", "window": windowTitle(front)]) }
   var out: [String: Any] = ["window": windowTitle(front), "refocused": refocused, "frontPid": front]
   if let f = focusedElement() {
     let d = describe(f)
@@ -514,8 +528,230 @@ func opFocused() -> [String: Any] {
   return ["ok": true, "element": describe(f), "secureInput": secureInputOn()]
 }
 func opFromPoint(_ req: [String: Any]) -> [String: Any] {
-  guard let x = num(req["x"]), let y = num(req["y"]), let el = elementAt(x, y) else { return ["ok": true, "element": NSNull()] }
+  guard let x = num(req["x"]), let y = num(req["y"]), var el = elementAt(x, y) else { return ["ok": true, "element": NSNull()] }
+  // Pip's own overlay lies over everything: under it, ask the app in front itself.
+  var owner: pid_t = 0
+  if let mine = int(req["ignorePid"]), mine > 0, AXUIElementGetPid(el, &owner) == .success, Int(owner) == mine {
+    let front = frontPid()
+    var below: AXUIElement?
+    guard front > 0, front != mine, AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(pid_t(front)), Float(x), Float(y), &below) == .success, let b = below else { return ["ok": true, "element": NSNull()] }
+    el = b
+  }
   return ["ok": true, "element": describe(el)]
+}
+// How many clicks there have been, never where or on what: macOS keeps this count for everyone.
+func opClicks() -> [String: Any] {
+  let n = CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseUp)
+  return ["ok": true, "count": Int(n)]
+}
+
+// -------- the controls in the front window --------
+// What a person could press, type in or choose there, with its name, kind and frame: the Mac's
+// answer to the Windows control list. Read breadth first, so the toolbar and the tabs are in before
+// anything deep, and only until `budgetMs`. The same rule as above: names, roles, frames and
+// "on, off, selected, greyed out", never the text inside a text field. The cells of a table are left
+// out (a spreadsheet has thousands): the app reads those another way.
+let CONTROL_ROLES: Set<String> = [
+  "AXButton", "AXMenuButton", "AXPopUpButton", "AXDisclosureTriangle", "AXTextField", "AXTextArea", "AXSearchField",
+  "AXSecureTextField", "AXComboBox", "AXCheckBox", "AXRadioButton", "AXTab", "AXMenuItem", "AXMenuBarItem", "AXLink",
+  "AXSlider", "AXIncrementor", "AXColorWell",
+]
+let GRID_ROLES: Set<String> = ["AXTable", "AXOutline", "AXGrid", "AXBrowser"]
+let AREA_ROLES: Set<String> = ["AXToolbar", "AXTabGroup", "AXSheet", "AXPopover", "AXSplitGroup", "AXScrollArea", "AXWebArea"]
+let CLIP_ROLES: Set<String> = ["AXScrollArea", "AXWebArea", "AXWindow", "AXSheet"]
+let LIST_ATTRS = ["AXRole", "AXSubrole", "AXTitle", "AXDescription", "AXPosition", "AXSize", "AXChildren", "AXEnabled", "AXSelected", "AXIdentifier", "AXHelp"]
+let LIST_KIDS = 400
+
+struct Seen {
+  var role = "", subrole = "", title = "", desc = "", ident = "", help = ""
+  var rect: CGRect? = nil
+  var kids: [AXUIElement] = []
+  var enabled = true, selected = false
+}
+// Every attribute in one question: one by one, a big window takes seconds.
+func look(_ el: AXUIElement) -> Seen? {
+  var ref: CFArray?
+  guard AXUIElementCopyMultipleAttributeValues(el, LIST_ATTRS as CFArray, AXCopyMultipleAttributeOptions(), &ref) == .success,
+        let vals = ref as? [AnyObject], vals.count == LIST_ATTRS.count else { return nil }
+  func text(_ i: Int) -> String { return (vals[i] as? String) ?? "" }
+  func flag(_ i: Int, _ otherwise: Bool) -> Bool { return CFGetTypeID(vals[i]) == CFBooleanGetTypeID() ? CFBooleanGetValue((vals[i] as! CFBoolean)) : otherwise }
+  var s = Seen()
+  s.role = text(0); s.subrole = text(1); s.title = text(2); s.desc = text(3); s.ident = text(9); s.help = text(10)
+  // An attribute the element does not have comes back as an error value, which both reads below refuse.
+  var p = CGPoint.zero, z = CGSize.zero
+  if CFGetTypeID(vals[4]) == AXValueGetTypeID(), AXValueGetValue(vals[4] as! AXValue, .cgPoint, &p),
+     CFGetTypeID(vals[5]) == AXValueGetTypeID(), AXValueGetValue(vals[5] as! AXValue, .cgSize, &z) { s.rect = CGRect(origin: p, size: z) }
+  if let kids = vals[6] as? [AXUIElement] { s.kids = Array(kids.prefix(LIST_KIDS)) }
+  s.enabled = flag(7, true); s.selected = flag(8, false)
+  return s
+}
+func opList(_ req: [String: Any]) -> [String: Any] {
+  guard trusted() else { return notTrusted() }
+  let t0 = Date()
+  let budget = Double(max(100, min(2500, int(req["budgetMs"]) ?? 900))) / 1000.0
+  let cap = max(1, min(400, int(req["max"]) ?? 150))
+  let selfPid = int(req["selfPid"]) ?? -1
+  let pid = int(req["pid"]) ?? frontPid()
+  if pid <= 0 || pid == selfPid || pid == helperPid { return ["ok": false, "error": "no app in front to read"] }
+  let app = AXUIElementCreateApplication(pid_t(pid))
+  _ = AXUIElementSetMessagingTimeout(app, 0.3)
+  struct Step { let el: AXUIElement; let clip: CGRect?; let depth: Int }
+  var queue: [Step] = []
+  // An open menu first: when one is up, it is what the next click is about.
+  if let bar = axElement(axAttr(app, "AXMenuBar")) { queue.append(Step(el: bar, clip: nil, depth: 0)) }
+  if let w = axElement(axAttr(app, "AXFocusedWindow")) ?? axElement(axAttr(app, "AXMainWindow")) { queue.append(Step(el: w, clip: nil, depth: 0)) }
+  var out: [[String: Any]] = [], areas: [[String: Any]] = []
+  var visited = 0, at = 0, truncated = false
+  while at < queue.count {
+    if out.count >= cap || Date().timeIntervalSince(t0) > budget { truncated = true; break }
+    let step = queue[at]
+    at += 1
+    guard let s = look(step.el) else { continue }
+    visited += 1
+    let secure = s.subrole == "AXSecureTextField" || s.role == "AXSecureTextField"
+    // Scrolled away, or cut off by the window: not on the screen, so not something to point at.
+    var shown = s.rect
+    if let r = s.rect, let c = step.clip { let i = r.intersection(c); shown = i.isNull || i.width < 3 || i.height < 3 ? nil : i }
+    if let r = shown, r.width >= 3, r.height >= 3 {
+      if CONTROL_ROLES.contains(s.role) {
+        var name = s.title.isEmpty ? s.desc : s.title
+        if name.isEmpty && (s.role == "AXButton" || s.role == "AXRadioButton") { name = axString(step.el, "AXValue") }
+        if name.isEmpty { name = s.help }
+        if name.isEmpty, let label = axElement(axAttr(step.el, "AXTitleUIElement")) { name = axString(label, "AXValue") }
+        var one: [String: Any] = ["id": out.count + 1, "role": s.role, "subrole": s.subrole, "name": String(name.prefix(120)), "automationId": String(s.ident.prefix(80)), "isPassword": secure, "rect": rectDict(r)]
+        var state = ""
+        if !s.enabled { state = "greyed out" }
+        else if s.selected { state = "selected" }
+        else if s.role == "AXCheckBox" || s.role == "AXRadioButton" { if let v = axAttr(step.el, "AXValue") as? NSNumber { state = v.intValue != 0 ? "on" : "off" } }
+        if !state.isEmpty { one["state"] = state }
+        // A nameless picture button still says where it is, but a nameless link or cell says nothing.
+        if !name.isEmpty || s.role == "AXTextField" || s.role == "AXTextArea" || s.role == "AXComboBox" { out.append(one) }
+      } else if AREA_ROLES.contains(s.role), areas.count < 40 {
+        areas.append(["role": s.role, "name": String((s.title.isEmpty ? s.desc : s.title).prefix(80)), "rect": rectDict(r)])
+      }
+    }
+    if step.depth >= 24 || secure || GRID_ROLES.contains(s.role) { continue }
+    // The menus of the menu bar: only the open one has anything on the screen.
+    if s.role == "AXMenuBarItem" && !s.selected { continue }
+    if step.clip != nil && shown == nil && s.rect != nil && s.role != "AXGroup" { continue }
+    // A menu or a popover hangs outside the window it belongs to, so nothing cuts it off.
+    let free = s.role == "AXMenu" || s.role == "AXPopover"
+    let clip = free ? nil : CLIP_ROLES.contains(s.role) ? (shown ?? step.clip) : step.clip
+    for k in s.kids { queue.append(Step(el: k, clip: clip, depth: step.depth + 1)) }
+  }
+  return ["ok": true, "elements": out, "containers": areas, "visited": visited, "truncated": truncated, "ms": Int(Date().timeIntervalSince(t0) * 1000), "pid": pid]
+}
+
+// -------- the words in the front window --------
+// The page's or document's own words, so "3x + 5 = 32" does not have to be read off a picture. Top to
+// bottom as the app lists them, each piece with its frame, only the part that shows, and only until `budgetMs`.
+// Read only. An app that keeps its words to itself gives none, and the picture does the work.
+let WORDS_KIDS = 1500, WORDS_CHARS = 12000
+func axRange(_ el: AXUIElement, _ name: String) -> CFRange? {
+  guard let v = axAttr(el, name), CFGetTypeID(v) == AXValueGetTypeID() else { return nil }
+  var r = CFRange(location: 0, length: 0)
+  return AXValueGetValue(v as! AXValue, .cfRange, &r) && r.location >= 0 && r.length >= 0 ? r : nil
+}
+func axAsk(_ el: AXUIElement, _ name: String, _ param: CFTypeRef) -> CFTypeRef? {
+  var out: CFTypeRef?
+  return AXUIElementCopyParameterizedAttributeValue(el, name as CFString, param, &out) == .success ? out : nil
+}
+func axBounds(_ el: AXUIElement, _ range: CFRange) -> CGRect? {
+  var r = range, box = CGRect.zero
+  guard let p = AXValueCreate(.cfRange, &r), let v = axAsk(el, "AXBoundsForRange", p), CFGetTypeID(v) == AXValueGetTypeID(), AXValueGetValue(v as! AXValue, .cgRect, &box) else { return nil }
+  return box.height > 0 ? box : nil
+}
+// What is selected in a document or on a web page, and where it is.
+func selectionIn(_ el: AXUIElement) -> [String: Any]? {
+  let text = axString(el, "AXSelectedText")
+  if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return nil }
+  var out: [String: Any] = ["text": String(text.prefix(2000))]
+  if let r = axRange(el, "AXSelectedTextRange"), r.length > 0, let b = axBounds(el, r) { out["rect"] = rectDict(b) }
+  else if let marks = axAttr(el, "AXSelectedTextMarkerRange"), let v = axAsk(el, "AXBoundsForTextMarkerRange", marks), CFGetTypeID(v) == AXValueGetTypeID() {
+    var b = CGRect.zero
+    if AXValueGetValue(v as! AXValue, .cgRect, &b), b.height > 0 { out["rect"] = rectDict(b) }
+  }
+  return out
+}
+func opWords(_ req: [String: Any]) -> [String: Any] {
+  guard trusted() else { return notTrusted() }
+  let t0 = Date()
+  let budget = Double(max(100, min(2000, int(req["budgetMs"]) ?? 700))) / 1000.0
+  let selfPid = int(req["selfPid"]) ?? -1
+  let pid = int(req["pid"]) ?? frontPid()
+  if pid <= 0 || pid == selfPid || pid == helperPid { return ["ok": false, "error": "no app in front to read"] }
+  let app = AXUIElementCreateApplication(pid_t(pid))
+  _ = AXUIElementSetMessagingTimeout(app, 0.3)
+  guard let w = axElement(axAttr(app, "AXFocusedWindow")) ?? axElement(axAttr(app, "AXMainWindow")) else { return ["ok": true, "words": [], "truncated": false] }
+  struct Step { let el: AXUIElement; let clip: CGRect?; let depth: Int }
+  var stack = [Step(el: w, clip: nil, depth: 0)]
+  var out: [[String: Any]] = []
+  var chars = 0, visited = 0, truncated = false
+  var picked: [String: Any]? = nil
+  func add(_ text: String, _ r: CGRect, _ kind: String) {
+    let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if t.isEmpty { return }
+    let cut = String(t.prefix(max(0, WORDS_CHARS - chars)))
+    chars += cut.count
+    out.append(["t": cut, "kind": kind, "rect": rectDict(r)])
+  }
+  while let step = stack.popLast() {
+    if chars >= WORDS_CHARS || Date().timeIntervalSince(t0) > budget { truncated = true; break }
+    guard let s = look(step.el) else { continue }
+    visited += 1
+    if s.subrole == "AXSecureTextField" || s.role == "AXSecureTextField" { continue }
+    var shown = s.rect
+    if let r = s.rect, let c = step.clip { let i = r.intersection(c); shown = i.isNull || i.width < 2 || i.height < 2 ? nil : i }
+    if step.clip != nil && shown == nil && s.rect != nil && s.role != "AXGroup" { continue }
+    if let r = shown, r.width >= 2, r.height >= 2 {
+      if s.role == "AXStaticText" || s.role == "AXHeading" {
+        let value = axString(step.el, "AXValue")
+        let text = value.isEmpty ? (s.title.isEmpty ? s.desc : s.title) : value
+        if s.role == "AXStaticText" || s.kids.isEmpty { add(text, r, "text") }
+        if s.role == "AXStaticText" { continue }
+      } else if s.role == "AXImage" {
+        // A formula shown as a picture often carries its own words.
+        add(s.desc, r, "picture")
+        continue
+      } else if s.role == "AXTextArea" {
+        // A document: the lines that show, one by one, each with its place.
+        if let all = axRange(step.el, "AXVisibleCharacterRange"), all.length > 0 {
+          var at = all.location
+          let end = min(all.location + all.length, all.location + WORDS_CHARS)
+          while at < end && Date().timeIntervalSince(t0) <= budget {
+            guard let n = axAsk(step.el, "AXLineForIndex", at as CFNumber), let v = axAsk(step.el, "AXRangeForLine", n), CFGetTypeID(v) == AXValueGetTypeID() else { break }
+            var line = CFRange(location: 0, length: 0)
+            guard AXValueGetValue(v as! AXValue, .cfRange, &line), line.length > 0, line.location + line.length > at, let p = AXValueCreate(.cfRange, &line) else { break }
+            if let t = axAsk(step.el, "AXStringForRange", p) as? String, let b = axBounds(step.el, line) { add(t, b, "text") }
+            at = line.location + line.length
+          }
+        }
+        if picked == nil { picked = selectionIn(step.el) }
+        continue
+      }
+    }
+    if picked == nil && s.role == "AXWebArea" { picked = selectionIn(step.el) }
+    // A big table is a spreadsheet: that is read another way.
+    if step.depth >= 60 || s.role == "AXMenuBar" || (GRID_ROLES.contains(s.role) && s.kids.count > 60) { continue }
+    let clip = CLIP_ROLES.contains(s.role) ? (shown ?? step.clip) : step.clip
+    // `look` keeps the first 400 children; a long page can have more.
+    var kids = s.kids
+    if kids.count >= LIST_KIDS, let more = axAttr(step.el, "AXChildren") as? [AXUIElement] { kids = Array(more.prefix(WORDS_KIDS)) }
+    for k in kids.reversed() { stack.append(Step(el: k, clip: clip, depth: step.depth + 1)) }
+  }
+  var res: [String: Any] = ["ok": true, "words": out, "visited": visited, "truncated": truncated, "pid": pid]
+  // Where they type: the caret when the app says where it is, else the box itself.
+  if let f = axElement(axAttr(app, "AXFocusedUIElement")), !isSecure(f) {
+    let role = axString(f, "AXRole")
+    if picked == nil && role == "AXTextArea" { picked = selectionIn(f) }
+    if role == "AXTextField" || role == "AXTextArea" || role == "AXComboBox" || role == "AXSearchField" {
+      if let r = axRange(f, "AXSelectedTextRange"), let b = axBounds(f, CFRange(location: r.location, length: max(1, r.length))) ?? (r.location > 0 ? axBounds(f, CFRange(location: r.location - 1, length: 1)) : nil) { res["typing"] = rectDict(b) }
+      else if let r = axRect(f) { res["typing"] = r }
+    }
+  }
+  if let p = picked { res["selection"] = p }
+  res["ms"] = Int(Date().timeIntervalSince(t0) * 1000)
+  return res
 }
 
 // The keyboard's own volume and play keys (the quick commands "turn it up", "mute", "pause"): the
@@ -589,6 +825,9 @@ func handle(_ req: [String: Any]) -> [String: Any] {
   case "keys.text": return opText(req)
   case "ax.focused": return opFocused()
   case "ax.frompoint": return opFromPoint(req)
+  case "ax.list": return opList(req)
+  case "ax.words": return opWords(req)
+  case "mouse.count": return opClicks()
   case "keys.media": return opMedia(req)
   case "win.snap": return opSnap(req)
   default: return ["error": "unknown op " + str(req["op"])]

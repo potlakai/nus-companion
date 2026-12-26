@@ -43,7 +43,7 @@ test('Home: the notes folder is a setting, imports and forget are wired, and the
   const preload = read('companion/home/preload.js');
   assert.match(preload, /'home:recall'/);
   const html = read('companion/home/index.html');
-  assert.match(html, /<h3>What Nūs knows about you<\/h3>/);
+  assert.match(html, /<h3 [^>]*>What Just Click knows about you<\/h3>/);
   for (const id of ['recall-counts', 'recall-vault', 'recall-import-folder', 'recall-import-file', 'recall-forget']) assert.ok(html.includes('id="' + id + '"'), id);
   assert.match(html, /Forget all imported chats/);
   const homeJs = read('companion/home/home.js');
@@ -77,7 +77,7 @@ test('a guide ask never waits for the first notes index', async () => {
 test('v2 wiring: export watcher (off switch, never in smoke), meaning search, instant ack, early warm-up, topics', () => {
   const main = read('companion/index.js');
   assert.match(main, /enabled: \(\) => store\.getSettings\(\)\.watchImports !== false/);
-  assert.match(main, /if \(!process\.argv\.includes\('--smoke'\)\) \{[\s\S]{0,400}getImportWatcher\(\)\.start\(\);/);
+  assert.match(main, /if \(!smoke\) \{[\s\S]{0,400}getImportWatcher\(\)\.start\(\);/);
   assert.match(main, /embedder: createEmbedder\(/);
   assert.match(main, /sayAck\('recall', source, heardAt\); warmRecallBrain\(\);/);
   assert.match(main, /if \(parseRecallAsk\(text\)\) \{ warmRecallBrain\(\); return; \}/, 'the answer prompt warms while the person is still talking');
@@ -90,7 +90,7 @@ test('v2 wiring: export watcher (off switch, never in smoke), meaning search, in
   assert.match(mc, /extensions: \['zip', 'json', 'md'\]/);
   const html = read('companion/home/index.html');
   for (const id of ['recall-watch', 'recall-watch-folder', 'topics-card', 'topics-refresh', 'topics-list']) assert.ok(html.includes('id="' + id + '"'), id);
-  assert.match(html, /<h3>Topics <span class="badge">beta<\/span><\/h3>/);
+  assert.match(html, /<h3 [^>]*>Topics <span class="badge">beta<\/span><\/h3>/);
   const cfg = read('electron-builder.companion.config.js');
   assert.match(cfg, /from: 'vendor\/embed-models', to: 'embed-models'/);
   assert.match(cfg, /'node_modules\/onnxruntime-node\/\*\*'/);

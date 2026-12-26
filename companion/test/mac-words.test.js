@@ -12,26 +12,20 @@ const CW = require('../src/computer-words');
 const MH = require('../src/mac-hello');
 
 test('Windows requests are untouched: same instructions, same object', () => {
-  const params = { system: 'You are the Knot.', turns: [] };
+  const params = { system: 'You are Pip.', turns: [] };
   assert.equal(CW.paramsWithComputer(params, 'win32'), params);
-  assert.equal(CW.withComputer('You are the Knot.', 'win32'), 'You are the Knot.');
+  assert.equal(CW.withComputer('You are Pip.', 'win32'), 'You are Pip.');
   assert.equal(CW.withComputer(undefined, 'win32'), undefined);
   assert.equal(CW.computerLine('win32'), '');
 });
 
 test('a Mac request says macOS, with Mac keys and places, after the original instructions', () => {
-  const out = CW.paramsWithComputer({ system: 'You are the Knot.', turns: [1] }, 'darwin');
-  assert.ok(out.system.startsWith('You are the Knot.\n\n'));
+  const out = CW.paramsWithComputer({ system: 'You are Pip.', turns: [1] }, 'darwin');
+  assert.ok(out.system.startsWith('You are Pip.\n\n'));
   for (const w of ['macOS', 'Command', 'Option', 'Finder', 'menu bar', 'System Settings', 'Control-click']) assert.match(out.system, new RegExp(w));
   assert.match(out.system, /never Ctrl\+C/);
   assert.deepEqual(out.turns, [1]);
   assert.equal(CW.withComputer('', 'darwin'), CW.MAC_LINE, 'no instructions: the line alone');
-});
-
-test('llm.js adds the line in every stream and complete path, and only through paramsWithComputer', () => {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'llm.js'), 'utf8');
-  assert.equal((src.match(/\.\.\.paramsWithComputer\(params\)/g) || []).length, 4);
-  assert.doesNotMatch(src, /\.\.\.params[,} ]/, 'no path spreads the raw params any more');
 });
 
 function loadMacWords(platform) {
@@ -62,7 +56,7 @@ test('the TextEdit hello: one osascript, the text as its last argument, no keyst
 
 test('the TextEdit hello holds its window, not the name "Untitled", and waits out a busy moment (2026-12-01)', () => {
   const script = MH.SCRIPT.join('\n');
-  assert.match(script, /make new document\n\s*set w to front window\n/, 'the window of the document it just made');
+  assert.match(script, /make new document\n\s*exit repeat\n[\s\S]{0,260}?set w to front window\n/, 'the window of the document it just made');
   assert.doesNotMatch(script, /set d to make new document|text of d\b/, 'never the document by its name, which TextEdit changes');
   assert.match(script, /if \(text of document of w\) is not shown then return "stopped " & \(i - 1\) & " typed"/, 'still stops when the person types');
   assert.match(script, /try\n\s*set text of document of w to shown\n\s*exit repeat\n\s*on error/);
@@ -104,9 +98,9 @@ test('runMacHello: a refused Automation prompt skips quietly; Esc and the time l
 const MW = require('../renderer/mac-words.js');
 test('the main process loads the same list, and its text pass knows the Mac keys and places', () => {
   const cases = [
-    ['Press Ctrl+Shift+Space to bring it back, or use the tray icon.', 'Press Control+Shift+Space to bring it back, or use the Nūs icon in the menu bar.'],
-    ['That is the dashboard. The tray icon opens it any time.', 'That is the dashboard. The Nūs icon in the menu bar opens it any time.'],
-    ['You can change this later from the tray or on the dashboard.', 'You can change this later from the Nūs icon in the menu bar or on the dashboard.'],
+    ['Press Ctrl+Shift+Space to bring it back, or use the tray icon.', 'Press Control+Shift+P to bring it back, or use the Just Click icon in the menu bar.'],
+    ['The tray icon opens it any time.', 'The Just Click icon in the menu bar opens it any time.'],
+    ['Change this from the tray or on the dashboard.', 'Change this from the Just Click icon in the menu bar or on the dashboard.'],
     ['Hold Ctrl+Alt+Space to talk.', 'Hold Control+Option+Space to talk.'],
     ['Ctrl+Shift+T selects what is under the cursor.', 'Control+Shift+T selects what is under the cursor.'],
     ['My voice did not download. The Windows voice stays for now.', 'My voice did not download. The Mac voice stays for now.'],
@@ -117,16 +111,14 @@ test('the main process loads the same list, and its text pass knows the Mac keys
   for (const [win, mac] of cases) assert.equal(MW.macText(win), mac);
   for (const [, mac] of cases) assert.doesNotMatch(mac, /Windows|\bCtrl\b|\bPC\b|tray/, mac);
   assert.equal(MW.macText('Command+Shift+M works too.'), 'Command+Shift+M works too.', 'Mac words stay as they are');
-  // The Mac default line names the Mac's real fallbacks (CommandOrControl is Command there).
-  assert.match(MW.macText('Ctrl+Alt held together is the default. Typed chords also work: Ctrl+Alt+Space, Ctrl+Shift+M, Alt+Shift+Space, Ctrl+Alt+M.'), /Control\+Option\+K, Command\+Shift\+M\./);
 });
 
 test('the message pass changes words only: ids, urls and other fields stay, nested labels change', () => {
   const data = { text: 'Use the tray icon.', id: 'tray-icon', url: 'https://x/tray', actions: [{ id: 'rt-ok', label: 'Open from the tray' }], n: 3 };
   const out = MW.uiText(data);
-  assert.equal(out.text, 'Use the menu bar icon.'.replace('the menu bar icon', 'the Nūs icon in the menu bar'));
+  assert.equal(out.text, 'Use the menu bar icon.'.replace('the menu bar icon', 'the Just Click icon in the menu bar'));
   assert.equal(out.id, 'tray-icon'); assert.equal(out.url, 'https://x/tray'); assert.equal(out.n, 3);
-  assert.equal(out.actions[0].label, 'Open from the Nūs icon in the menu bar'); assert.equal(out.actions[0].id, 'rt-ok');
+  assert.equal(out.actions[0].label, 'Open from the Just Click icon in the menu bar'); assert.equal(out.actions[0].id, 'rt-ok');
   assert.equal(data.text, 'Use the tray icon.', 'the original is not changed');
   const plain = { text: 'Nothing to change here.' };
   assert.equal(MW.uiText(plain), plain, 'nothing to change: the same object back');
@@ -156,8 +148,9 @@ test('a Mac is never offered start-at-login, which only works on Windows', () =>
 
 test('the Mac tour says hold and let go, with Mac key names', () => {
   const T = require('../src/tour');
-  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'tour.js'), 'utf8');
-  assert.doesNotMatch(src, /press them again|again to send/);
+  // Only somebody who chose to press once reads that (caps.once, intro.test.js).
+  const caps = { mac: true, whisper: true, source: true, ptt: 'Control+Shift+Space' };
+  for (const s of T.order(caps)) assert.doesNotMatch(JSON.stringify(T.card(s, { caps })), /press (?:them )?again|again to send/i);
   assert.deepEqual(T.keycaps('Control+Alt+Space', true), ['Control', 'Option', 'Space']);
   assert.deepEqual(T.keycaps('Control+Alt', false), ['Ctrl', 'Alt'], 'Windows unchanged');
 });

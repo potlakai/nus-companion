@@ -21,7 +21,7 @@ const LOG_EVERY_MS = 60000;     // a window we cannot get above is named at most
 
 function line(r) {
   const n = Number(r.above) || 0;
-  return 'the Knot was under ' + n + ' window' + (n === 1 ? '' : 's') + ' with its on-top flag ' + (r.topmost ? 'still on' : 'off')
+  return 'Pip was under ' + n + ' window' + (n === 1 ? '' : 's') + ' with its on-top flag ' + (r.topmost ? 'still on' : 'off')
     + (r.firstClass ? ' (first: ' + r.firstClass + ')' : '');
 }
 

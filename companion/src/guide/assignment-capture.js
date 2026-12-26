@@ -32,7 +32,7 @@ async function captureAssignment({ foreground, bubbleRect, model = false, captur
   const fg = await foreground();
   if (!fg?.rect || fg.rect.w <= 0 || fg.rect.h <= 0) return null;
   const dip = points.screenToDip({ x: Math.round(fg.rect.x + fg.rect.w / 2), y: Math.round(fg.rect.y + fg.rect.h / 2) });
-  const display = screen.getDisplayNearestPoint(dip), scale = display.scaleFactor || 1;
+  const display = (fg.displayId != null && screen.getAllDisplays().find((d) => d.id === fg.displayId)) || screen.getDisplayNearestPoint(dip), scale = display.scaleFactor || 1;
   const physicalSize = { width: Math.round(display.bounds.width * scale), height: Math.round(display.bounds.height * scale) };
   const origin = points.dipToScreen({ x: display.bounds.x, y: display.bounds.y });
   // OCR needs near-native pixels: at 960 px a 1776 px Firefox window read as the

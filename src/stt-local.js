@@ -11,6 +11,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
+const { track } = require('./children');
 const { pcmToWav, rms16 } = require('../companion/src/wav');
 const { sharedWhisperServer, serverBeside, runnableCopy, audioCtxFor } = require('./whisper-server');
 
@@ -108,7 +109,7 @@ function runWhisper(exe, model, wavPath, ms) {
     if (ms && ms < FAST_MAX_MS) args.push('-ac', String(audioCtxFor(ms)), '-nf', '-bo', '1', '-bs', '1');
     let child;
     try {
-      child = spawn(exe, args, { windowsHide: true });
+      child = track(spawn(exe, args, { windowsHide: true }));
     } catch (err) {
       return resolve({ error: 'whisper_spawn_failed', detail: String(err && err.message) });
     }

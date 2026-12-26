@@ -1,8 +1,9 @@
 'use strict';
-// The Knot's own voice: Kokoro "Fable" (British, soft) run locally through
-// sherpa-onnx in a child process. Opt in: the model is a one-time download
-// (pinned file, checked by hash, resumable by re-running), kept under userData,
-// and until it is there, or if it is switched off, the system voice speaks.
+// Pip's own voice, run locally through sherpa-onnx in a child process. The
+// voice is a one-time download (pinned file, checked by hash, resumable by
+// re-running), kept under userData, and starts only when the person says so: in
+// the setup, on Home or in Settings, each with its size beside the button. Until
+// it is there, or if it is switched off, the system voice speaks.
 //
 // Lines are synthesized one at a time in order; the renderer plays line N
 // while line N+1 is being made, so a streamed reply sounds continuous. stop()
@@ -14,23 +15,8 @@ const https = require('https');
 const http = require('http');
 const { spawn, execFile } = require('child_process');
 
-// The sherpa-onnx packaging of hexgrad's Kokoro-82M v1.0 (Apache-2.0 weights).
-// `fable` is speaker 25 (bm_fable) in its voice table.
-const MODELS = {
-  // Measured 2026-10-10 on the Ryzen 7 4700U: full precision at 4 threads makes a
-  // 3 s line in 1.4 s (0.47x real time), "Done." in 0.6 s; the int8 file is
-  // 3x slower than real time on this CPU, so it is not offered.
-  'kokoro-v1_0': { url: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_0.tar.bz2', sha256: '60703707bc05ccd48d60e1eb723f38b07d6e474795a0b6a588d7220400e0f7a4', folder: 'kokoro-multi-lang-v1_0', bytes: 349886476 },
-  // The archive was re-uploaded upstream on 2026-10-26 (same maintainer, same
-  // files byte for byte, verified 2026-11-03 against an installed copy); the pin
-  // follows it. Check the pin against the release asset before every release:
-  //   gh api repos/k2-fsa/sherpa-onnx/releases/tags/tts-models --jq '.assets[]|select(.name=="kokoro-multi-lang-v1_0.tar.bz2")|.size'
-  // The int8 archive was re-uploaded the same minute (132,353,410 bytes); it is
-  // not offered and its new hash is unverified.
-  'kokoro-int8-v1_0': { url: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2', sha256: '4c3052abaa60943a341f193888cf6abd68787dae6ab8ae5c925a706caa247e4e', folder: 'kokoro-int8-multi-lang-v1_0', bytes: 132303094 },
-};
-const VOICES = { fable: { model: 'kokoro-v1_0', speaker: 25, label: 'Fable', speed: 1.0 } };
-const DEFAULT_VOICE = 'fable';
+// Which voices there are, and which one is the default: catalog.js, the one place to swap them.
+const { MODELS, VOICES, DEFAULT_VOICE } = require('./catalog');
 // The worker goes away after 30 quiet minutes (the model is ~300 MB in
 // memory). At five, the first line after a short break paid the reload.
 const IDLE_UNLOAD_MS = 30 * 60 * 1000;
@@ -45,8 +31,8 @@ function sha256File(file) {
 // A download cut off part way (the PC shut down, the Wi-Fi dropped) picks up
 // where it stopped next time: the .part file is kept and the rest is asked for
 // with a Range header. Before 0.1.40 every try began again from zero, so on a
-// slow line Parakeet's 465 MB (fetched in the background 45 s after each start
-// until it lands) could take a piece of every start and never finish. A server
+// slow line Parakeet's 465 MB (then fetched in the background 45 s after each start
+// until it landed) could take a piece of every start and never finish. A server
 // that sends the whole file again (200, not 206) starts it over, a file that
 // ends short is never called finished, and the hash checked after it catches
 // anything else.
@@ -59,12 +45,15 @@ function sha256File(file) {
 // MAX_DOWNLOAD_BYTES (the largest is 465 MB), so a server that keeps sending
 // past it is stopped and nothing of it is kept.
 const MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024 * 1024;
+// opts.signal: an AbortSignal that ends it. The part so far stays on disk.
 function download(url, file, onProgress, redirects = 0, opts = {}) {
   return new Promise((resolve, reject) => {
     let target = null;
     try { target = new URL(String(url)); } catch (_) { reject(new Error('download failed: not an address')); return; }
     const onThisComputer = ['127.0.0.1', 'localhost', '[::1]'].includes(target.hostname);
     if (target.protocol !== 'https:' && !(target.protocol === 'http:' && onThisComputer)) { reject(new Error('download failed: not a secure address')); return; }
+    const signal = opts.signal;
+    if (signal && signal.aborted) { reject(new Error('download stopped')); return; }
     const limit = Number(opts.maxBytes) > 0 ? Number(opts.maxBytes) : MAX_DOWNLOAD_BYTES;
     const part = file + '.part';
     let have = 0;
@@ -113,9 +102,14 @@ function download(url, file, onProgress, redirects = 0, opts = {}) {
         fs.rename(part, file, (e) => (e ? reject(e) : resolve(file)));
       });
       out.on('error', fail);
-      res.on('error', fail);
+      res.on('error', (e) => { if (signal && signal.aborted) out.destroy(); fail(e); });
     });
     req.on('error', fail);
+    if (signal) {
+      const stop = () => req.destroy(new Error('download stopped'));
+      signal.addEventListener('abort', stop, { once: true });
+      req.once('close', () => signal.removeEventListener('abort', stop));
+    }
   });
 }
 
@@ -144,43 +138,62 @@ function extract(archive, into, { run = execFile, attempts = tarAttempts() } = {
   return attempts.reduce((before, t) => before.catch(() => one(t)), Promise.reject(new Error('extract failed: no tar')));
 }
 
+// Free bytes on the disk that holds a folder (its nearest parent that exists), or null when unknown.
+function freeBytes(dir) {
+  for (let d = path.resolve(dir); ; d = path.dirname(d)) {
+    try { const st = fs.statfsSync(d); return Number(st.bavail) * Number(st.bsize); } catch (_) { if (d === path.dirname(d)) return null; }
+  }
+}
+// The packed file and the unpacked one are both on disk for a moment.
+function spaceNeeded(m) { return m.bytes + (m.unpacked || m.bytes * 2); }
+function checkSpace(need, free, what) {
+  if (free == null || free >= need) return;
+  const mb = (n) => Math.ceil(n / 1e6) + ' MB';
+  throw new Error('There is not enough free space for ' + what + '. It needs ' + mb(need) + ' while it installs, and ' + mb(free) + ' is free.');
+}
+
 // electron: process.execPath runs the worker with ELECTRON_RUN_AS_NODE (the
 // native addon is N-API, so it loads in Electron's Node as it does in Node).
-// Fable ships inside the installer (Pranav, 2026-11-11: "the first word it says should already have
-// the fable voice ... it doesn't need the step of downloading the voice anymore"): electron-builder
-// copies vendor/voice/<folder> to resources/voice/<folder>. A dev run reads vendor/voice. The
-// download in install() stays only as a repair path for an install whose bundled copy is missing.
+// A Windows build has the default voice inside the installer (electron-builder copies
+// vendor/voice/<folder> to resources/voice/<folder>), and a dev run reads vendor/voice. The Mac app
+// has none: there the person is asked first, with the size (2026-12-26).
 function bundledRoots() {
   const out = [];
   if (process.resourcesPath) out.push(path.join(process.resourcesPath, 'voice'));
   out.push(path.join(__dirname, '..', '..', '..', 'vendor', 'voice'));
   return out;
 }
-function hasModel(d) { return fs.existsSync(path.join(d, 'voices.bin')) && (fs.existsSync(path.join(d, 'model.onnx')) || fs.existsSync(path.join(d, 'model.int8.onnx'))); }
+function hasModel(d, m) { return m.files.every((f) => fs.existsSync(path.join(d, f))); }
 
-function createVoice({ userData, settings, log = () => {}, spawnFn = spawn, executable = process.execPath, now = () => Date.now(), onState = () => {}, bundled = bundledRoots() }) {
+function createVoice({ userData, settings, log = () => {}, spawnFn = spawn, executable = process.execPath, now = () => Date.now(), onState = () => {}, bundled = bundledRoots(), fetchFn = download, unpackFn = extract, hashFn = sha256File, freeFn = freeBytes }) {
   const root = path.join(userData, 'voice');
-  let worker = null, ready = null, seq = 0, idleTimer = null, loading = null;
+  let worker = null, loaded = null, ready = null, seq = 0, idleTimer = null, loading = null;
   const pending = new Map();      // id -> { resolve, reject, at }
-  let downloading = null;         // { got, total, voice }
+  let downloading = null;         // { got, total, voice, abort }
 
-  // No choice made yet: Fable once its model is on this computer (Pranav,
-  // 2026-11-03: the Windows voice is not the Knot's), the system voice before.
-  function voiceName() { const s = settings.get(); if (s && s.voice) return String(s.voice); return installed(VOICES[DEFAULT_VOICE]) ? DEFAULT_VOICE : 'system'; }
+  // No choice made, or a saved choice this version no longer has: the default voice once its
+  // model is on this computer, the system voice before.
+  function voiceName() { const s = settings.get(); if (s && (s.voice === 'system' || VOICES[s.voice])) return s.voice; return installed(VOICES[DEFAULT_VOICE]) ? DEFAULT_VOICE : 'system'; }
   function wanted() { return VOICES[voiceName()] || null; }
   // The bundled copy when it is there, else a downloaded one in the profile.
   function modelDir(v) {
-    const folder = MODELS[v.model].folder;
-    for (const r of bundled || []) { const d = path.join(r, folder); if (hasModel(d)) return d; }
-    return path.join(root, folder);
+    const m = MODELS[v.model];
+    for (const r of bundled || []) { const d = path.join(r, m.folder); if (hasModel(d, m)) return d; }
+    return path.join(root, m.folder);
   }
-  function installed(v) { return hasModel(modelDir(v)); }
+  function installed(v) { return hasModel(modelDir(v), MODELS[v.model]); }
 
+  // What would speak if the person said yes: their saved choice, else the default voice.
+  function own() { const s = settings.get(); return VOICES[s && s.voice] || VOICES[DEFAULT_VOICE]; }
+
+  // `own` is Pip's own voice whatever speaks now: whether it is here, how big, and the room for it.
   function status() {
-    const v = wanted();
+    const v = wanted(), o = own(), s = settings.get(), here = installed(o);
     return {
-      voice: voiceName(), label: v ? v.label : 'System voice', available: Object.keys(VOICES),
-      installed: v ? installed(v) : false, ready: Boolean(v && installed(v) && worker && ready && ready.ok),
+      saved: (s && s.voice) || '',
+      own: { installed: here, bytes: MODELS[o.model].bytes, need: spaceNeeded(MODELS[o.model]), free: here ? null : freeFn(root) },
+      voice: voiceName(), label: v ? v.label : 'System voice', available: Object.keys(VOICES), defaultVoice: DEFAULT_VOICE,
+      installed: v ? installed(v) : false, ready: Boolean(v && installed(v) && worker && loaded === v && ready && ready.ok),
       downloading: downloading ? { got: downloading.got, total: downloading.total } : null,
       modelBytes: v ? MODELS[v.model].bytes : 0,
     };
@@ -194,42 +207,66 @@ function createVoice({ userData, settings, log = () => {}, spawnFn = spawn, exec
     if (installed(v)) return status();
     if (downloading) return status();
     const m = MODELS[v.model];
+    checkSpace(spaceNeeded(m), freeFn(root), 'Pip\'s voice');
     fs.mkdirSync(root, { recursive: true });
     const archive = path.join(root, path.basename(m.url));
-    downloading = { got: 0, total: m.bytes, voice: name };
+    const abort = new AbortController();
+    downloading = { got: 0, total: m.bytes, voice: name || DEFAULT_VOICE, abort };
     announce();
     try {
       if (!fs.existsSync(archive)) {
         let last = 0;
-        await download(m.url, archive, (got, total) => { downloading.got = got; if (total) downloading.total = total; if (now() - last > 500) { last = now(); announce(); } });
+        await fetchFn(m.url, archive, (got, total) => { downloading.got = got; if (total) downloading.total = total; if (now() - last > 500) { last = now(); announce(); } }, 0, { signal: abort.signal });
       }
       if (m.sha256) {
-        const sum = await sha256File(archive);
+        const sum = await hashFn(archive);
         if (sum !== m.sha256) { fs.unlinkSync(archive); throw new Error('the downloaded voice did not match its expected hash; try again'); }
       }
-      await extract(archive, root);
+      if (abort.signal.aborted) throw new Error('download stopped');
+      // Unpacked beside its place and moved in whole, so one cut off half way never passes for installed.
+      const half = path.join(root, 'unpacking');
+      fs.rmSync(half, { recursive: true, force: true });
+      try {
+        await unpackFn(archive, half);
+        fs.rmSync(path.join(root, m.folder), { recursive: true, force: true });
+        fs.renameSync(path.join(half, m.folder), path.join(root, m.folder));
+      } finally { fs.rmSync(half, { recursive: true, force: true }); }
       if (!installed(v)) throw new Error('the voice files are incomplete after extracting');
       try { fs.unlinkSync(archive); } catch (_) { /* keep going */ }
       log('voice installed: ' + v.label);
+    } catch (e) {
+      if (!abort.signal.aborted) throw e;
+      dropParts();
+      log('voice download stopped');
     } finally { downloading = null; announce(); }
     return status();
+  }
+
+  // The person chose the computer's own voice instead: end a download and give back what it took.
+  function cancel() { if (downloading) downloading.abort.abort(); else dropParts(); }
+  function dropParts() {
+    for (const m of Object.values(MODELS)) for (const end of ['', '.part']) { try { fs.unlinkSync(path.join(root, path.basename(m.url) + end)); } catch (_) { /* not there */ } }
   }
 
   function ensureWorker() {
     const v = wanted();
     if (!v || !installed(v)) return null;
+    // Another voice was chosen since this one was loaded: let it go and load the new one.
+    if (worker && loaded !== v) { dropPending(); letGo(); }
     if (worker) return loading || Promise.resolve(worker);
     const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' };
     const w = spawnFn(executable, [path.join(__dirname, 'engine-worker.js')], { env, windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'], serialization: 'advanced' });
-    worker = w; ready = null;
+    worker = w; ready = null; loaded = v;
     loading = new Promise((resolve, reject) => {
       const t0 = now();
-      const fail = (e) => { if (worker === w) { worker = null; ready = null; loading = null; } for (const p of pending.values()) p.reject(e); pending.clear(); announce(); reject(e); };
+      // A worker that was let go (a swap, close) reports its exit late: by then the lines
+      // waiting belong to the next one.
+      const fail = (e) => { if (worker === w) { worker = null; ready = null; loading = null; for (const p of pending.values()) p.reject(e); pending.clear(); announce(); } reject(e); };
       w.on('error', (e) => fail(e));
       w.on('exit', () => fail(new Error('voice worker exited')));
       w.on('message', (m) => {
         if (!m) return;
-        if (m.type === 'hello') { w.send({ type: 'load', dir: modelDir(v), speaker: v.speaker, threads: 4 }); return; }
+        if (m.type === 'hello') { w.send({ type: 'load', engine: MODELS[v.model].engine, dir: modelDir(v), speaker: v.speaker, steps: v.steps, threads: 4 }); return; }
         if (m.type === 'ready') { ready = { ok: true, sampleRate: m.sampleRate, ms: m.ms }; loading = null; log('voice ready in ' + (now() - t0) + 'ms (' + m.model + ')'); announce(); resolve(w); return; }
         if (m.type === 'audio') { const p = pending.get(m.id); if (p) { pending.delete(m.id); p.resolve({ sampleRate: m.sampleRate, pcm: Buffer.from(m.pcm), ms: m.ms, secs: m.secs }); } touch(); return; }
         if (m.type === 'error') { const p = m.id != null ? pending.get(m.id) : null; if (p) { pending.delete(m.id); p.reject(new Error(m.message)); } else if (!ready) fail(new Error(m.message)); else log('voice: ' + m.message); }
@@ -264,19 +301,20 @@ function createVoice({ userData, settings, log = () => {}, spawnFn = spawn, exec
     });
   }
 
+  function dropPending() { for (const p of pending.values()) p.reject(new Error('stopped')); pending.clear(); }
+  function letGo() { if (!worker) return; const w = worker; worker = null; ready = null; loading = null; try { w.kill(); } catch (_) { /* gone */ } }
   function stop() {
     stopSeq++;
-    for (const p of pending.values()) p.reject(new Error('stopped'));
-    pending.clear();
+    dropPending();
     if (worker) { try { worker.send({ type: 'stop' }); } catch (_) { /* gone */ } }
   }
 
-  function close() { stop(); clearTimeout(idleTimer); if (worker) { try { worker.kill(); } catch (_) { /* gone */ } worker = null; ready = null; loading = null; } }
+  function close() { stop(); clearTimeout(idleTimer); letGo(); announce(); }
 
-  // One instance is made before the sign-in window (to load Fable while the person signs in) and
+  // One instance is made before the sign-in window (to load the voice while the person signs in) and
   // handed to the companion, which sets its own listener here.
   function setOnState(fn) { onState = typeof fn === 'function' ? fn : () => {}; announce(); }
-  return { status, install, warm, synth, stop, close, setOnState, modelDir: () => { const v = wanted(); return v ? modelDir(v) : ''; }, idle: () => !pending.size, VOICES, MODELS };
+  return { status, install, cancel, warm, synth, stop, close, setOnState, modelDir: () => { const v = wanted(); return v ? modelDir(v) : ''; }, idle: () => !pending.size, VOICES, MODELS };
 }
 
-module.exports = { createVoice, bundledRoots, VOICES, MODELS, DEFAULT_VOICE, IDLE_UNLOAD_MS, sha256File, extract, tarAttempts, download };
+module.exports = { createVoice, bundledRoots, VOICES, MODELS, DEFAULT_VOICE, IDLE_UNLOAD_MS, sha256File, extract, tarAttempts, download, freeBytes, spaceNeeded, checkSpace };

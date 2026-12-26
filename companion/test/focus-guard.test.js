@@ -306,7 +306,7 @@ test('a custom feed with no known home closes, but cannot be reopened; a second 
 });
 
 // ---- wiring: the host, the switch, the hands, the Knot ------------------------
-test('the guard is wired: typed and spoken words reach it, the switch stops it, the hands re-check the title, the Knot hops first', () => {
+test('the guard is wired: typed and spoken words reach it, the switch stops it, the hands re-check the title, Pip hops first', () => {
   const main = read('index.js'), reflex = read('src', 'reflex', 'index.js'), router = read('src', 'reflex', 'router.js');
   assert.match(main, /const fc = parseFocusCommand\(text, store\.getSettings\(\)\.focusGuardFeeds\)/, 'spoken, before the reflex layer');
   assert.match(main, /const fc = parseFocusCommand\(p\.text, store\.getSettings\(\)\.focusGuardFeeds\)/, 'typed');
@@ -314,7 +314,7 @@ test('the guard is wired: typed and spoken words reach it, the switch stops it, 
   assert.match(main, /if \(s\.focusGuard === false\) \{ flash\(FOCUS_COPY\.off/, 'off in Settings means off');
   assert.match(main, /if \(s\.focusGuard !== true\) applySettingsPatch\(\{ focusGuard: true \}\)/, 'first use turns the switch on');
   assert.match(main, /if \(patch\.focusGuard === false && focusGuard && focusGuard\.active\(\)\) focusGuard\.stop\('settings'\)/, 'the switch stops a running guard');
-  assert.match(main, /if \(r\.ok\) \{ noteAsk\('guide', 'focus_guard'\); noteWin\('focus_guard'\);/, 'one ask event, mode guide, feature focus_guard, on activation');
+  assert.match(main, /if \(r\.ok\) \{ noteAsk\(\);/, 'one ask event, mode guide, feature focus_guard, on activation');
   assert.match(main, /send\('focus:guard', \{ phase: 'hop', rect \}\)/);
   assert.match(main, /shell\.openExternal\(ev\.url\)/, 'the reopen');
   assert.match(reflex, /if \(onFocusGuard\) onFocusGuard\(d\.focus/);
@@ -342,7 +342,7 @@ test('the guard is wired: typed and spoken words reach it, the switch stops it, 
   const handler = js.slice(js.indexOf("nus.on('focus:guard'"), js.indexOf("nus.on('focus:guard'") + 1600);
   assert.ok(handler.indexOf('moveKnotTo(to, { persist: false })') > 0 && handler.indexOf('await') < 0, 'the hop is a synchronous move in the handler, ahead of the engine tick');
   assert.match(js, /if \(body === 'idle' && guardGlow\) body = 'ready'/);
-  assert.match(css, /#orb\[data-guard='active'\] \{ --knot-accent: #F2735E/); assert.match(css, /#orb\[data-guard='done'\] \{ --knot-accent: #5BC48C/);
+  assert.match(css, /#orb\[data-guard='active'\] \{ --knot-accent: #FF7474/); assert.match(css, /#orb\[data-guard='done'\] \{ --knot-accent: #65D6A1/);
 });
 
 test('a feed word implies its site, whether or not Settings lists it', () => {

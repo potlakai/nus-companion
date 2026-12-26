@@ -31,7 +31,7 @@ const ALIASES = [
   [/^clock$/i, 'clock, timer, alarm'],
   [/^sticky notes$/i, 'sticky notes, stickies'],
   [/^task manager$/i, 'task manager'],
-  [/^n[uū]s$/i, 'nus, noose, the nus app, my dashboard']
+  [/^just click$/i, 'just click, just quick, pip, my dashboard']
 ];
 
 const JUNK = /uninstall|readme|release notes|documentation|\bhelp\b|license|website|\.url$|\bmanual\b|repair|\bsetup\b|installer|updater|crash|diagnos|telemetry|sample|debugg|\(x86\)|command prompt for|developer (command|powershell)|odbc|iscsi|component services|registry|recovery drive|steps recorder|character map|windows fax|wordpad|math input|print management|resource monitor|system (configuration|information)|event viewer|performance monitor|memory diagnostic|services$|local security|disk cleanup|defragment/i;

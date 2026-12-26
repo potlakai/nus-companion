@@ -10,6 +10,9 @@
 
 const RISKY_LABEL = /\b(buy|purchase|pay|checkout|check out|place order|order now|confirm order|send|submit|delete|remove|discard|erase|trash|transfer|subscribe|sign out|log out|logout|book|publish|post|share|merge|deploy|uninstall|reset|format|empty|clear all|apply|save changes|turn in|hand in)\b/i;
 const SAFE_LABEL = /\b(apply (filters?|changes?|settings?)|sort|filter|search|cancel|close|back|next|previous|open|view|show|details?|more|less|expand|collapse|refresh|reload|home|help)\b/i;
+// Buttons of a spreadsheet that only change how it looks, which Command+Z takes back. "Format" and
+// "Merge" elsewhere (a disk, a pull request) still ask.
+const SHEET_LOOKS = /^(?:format(?: cells?| as table| painter)?|conditional formatting|merge(?: (?:&|and) cent(?:er|re)| cells| across)?|(?:clear )?formats?|number format)(?:\.\.\.|…)?$/i;
 const MONEY = /\b(buy|purchase|pay|checkout|check out|order|transfer|subscribe|donate|tip|card|price|\$)\b/i;
 // Keys that end or send something on their own. The cmd ones are a Mac's (send, quit, log out,
 // force quit, move to the bin); on Windows "cmd" is not a key name at all.
@@ -81,6 +84,7 @@ function preview(action, ctx = {}) {
   const label = clip(a.label || a.text || ctx.targetName || '', 80);
   if (name === 'click') {
     const what = [label, ctx.targetName].filter(Boolean).join(' / ');
+    if (ctx.sheet && [label, ctx.targetName].filter(Boolean).every((n) => SHEET_LOOKS.test(String(n).trim()))) return null;
     // The control's own name is judged alone as well as with what the click was
     // called: a harmless word in one ("Next", the model's word for it) never
     // clears a risky one in the other ("Place order", the button). Before
@@ -99,6 +103,7 @@ function preview(action, ctx = {}) {
     if (riskyTyping({ submit: Boolean(a.submit), fieldName: ctx.fieldName, windowTitle: ctx.windowTitle, nearby: ctx.nearby })) return { title: 'Send this?', detail: clip('"' + (a.text || '') + '" will be typed and sent with Enter.', 160), firm: false };
     return null;
   }
+  if (name === 'fill' && a.replace === true) return { title: clip('Replace what is in ' + (a.ref || 'those cells') + '?', 80), detail: 'The new words go over what is there. Command+Z takes it back.', firm: false };
   if (name === 'drag') {
     if (/\b(trash|recycle|bin|delete)\b/i.test(String(ctx.toName || a.to_text || ''))) return { title: 'Drag to the ' + clip(ctx.toName || 'bin', 30) + '?', detail: 'That throws it away.', firm: false };
     return null;

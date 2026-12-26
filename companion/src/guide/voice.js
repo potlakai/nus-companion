@@ -11,8 +11,13 @@ function cleanTranscript(text) {
 
 // "I got it from here" cuts the Knot off mid-line, like "stop" (Pranav,
 // 2026-10-13, from the reference reel).
-const DISMISS = /^(?:(?:ok(?:ay)?|alright|cool|thanks|nah)[,.! ]+)?(?:wind (?:it )?(?:back )?up|thanks?(?: you)?(?: n[uū]s)?|never ?mind|stop(?: talking| it| there| please)?|cancel|that'?s (?:all|it|enough)|enough|go away|leave me alone|dismiss|(?:be )?quiet|shh+|hush|(?:i'?ve |i )?got it(?: from here)?|i(?:'ll| can| will) take it from here|i(?:'m| am) good(?: from here)?)[.!]?$/i;
+const DISMISS = /^(?:(?:ok(?:ay)?|alright|cool|thanks|nah)[,.! ]+)?(?:wind (?:it )?(?:back )?up|thanks?(?: you)?(?: (?:pip|just click|n[uū]s))?|never ?mind|stop(?: talking| it| there| please)?|cancel|that'?s (?:all|it|enough)|enough|go away|leave me alone|dismiss|(?:be )?quiet|shh+|hush|(?:i'?ve |i )?got it(?: from here)?|i(?:'ll| can| will) take it from here|i(?:'m| am) good(?: from here)?)[.!]?$/i;
 const NEXT = /^(?:ok(?:ay)?[,.! ]+)?(?:next|next step|done|go on|continue|what'?s next|and then)[.!?]?$/i;
+
+// The plain ones among those: always Stop, whatever is going on. "Got it" and
+// "thanks" can also be said to a card that is up.
+const STOP = /^(?:(?:ok(?:ay)?|alright|please|pip|nah|no)[,.! ]+)*(?:stop(?: talking| it| there| please)?|cancel|never ?mind|(?:that'?s )?enough|(?:be )?quiet|shh+|hush|go away|leave me alone)[.!]?$/i;
+function saysStop(text) { return STOP.test(cleanTranscript(text)); }
 
 // -> { kind:'dismiss'|'next'|'ask', text }
 function classifyUtterance(text) {
@@ -23,4 +28,4 @@ function classifyUtterance(text) {
   return { kind: 'ask', text: t };
 }
 
-module.exports = { cleanTranscript, classifyUtterance };
+module.exports = { cleanTranscript, classifyUtterance, saysStop };

@@ -69,7 +69,7 @@ test('exempt pop-ups do not spend the budget', () => {
   done();
 });
 
-test('three ignored in a row: quiet, said once; calling the Knot ends it; a dismissal is not ignoring', () => {
+test('three ignored in a row: quiet, said once; calling Pip ends it; a dismissal is not ignoring', () => {
   const { r, done } = rig();
   assert.deepEqual(r.outcome('morning_line', 'ignored'), { quiet: false });
   assert.deepEqual(r.outcome('morning_line', 'dismissed'), { quiet: false });

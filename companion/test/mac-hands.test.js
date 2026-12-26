@@ -88,7 +88,7 @@ test('the Swift helper keeps the Windows safety rules', () => {
   for (const f of ['opPress', 'opText']) assert.match(swiftFunc(f), /let t = ensureTarget\(req\)\s*if !t\.ok \{ return t\.out \}/);
   const target = swiftFunc('ensureTarget');
   assert.match(target, /if front != want \{\s*return \(false/, 'still not in front after one try: nothing typed');
-  assert.match(target, /front == selfPid \{ return \(false, \["ok": false, "error": "the keys would have gone to Nus itself"/);
+  assert.match(target, /front == selfPid \{ return \(false, \["ok": false, "error": "the keys would have gone to Just Click itself"/);
   // Passwords: a click on one and typing into one are refused (subrole, and macOS secure input).
   assert.match(swiftFunc('opClick'), /if isSecure\(under\) \{ return \["ok": false, "refused": "password"\] \}/);
   assert.match(text, /if secureInputOn\(\) \|\| isSecure\(focusedElement\(\)\) \{ return \["ok": false, "refused": "password"/);
@@ -97,7 +97,14 @@ test('the Swift helper keeps the Windows safety rules', () => {
   assert.match(text, /if bool\(req\["enter"\]\) && stopped == nil && how != "none"/);
   // A text field's own words are never read back.
   assert.match(swiftFunc('describe'), /role == "AXStaticText" \|\| role == "AXButton"/);
-  assert.ok(!/AXSelectedText|kAXValueAttribute/.test(SWIFT));
+  // The page's words are read by ax.words alone, which never opens a password and never acts.
+  const words = swiftFunc('opWords'), picked = swiftFunc('selectionIn');
+  assert.ok(!/AXSelectedText|kAXValueAttribute|AXStringForRange/.test(SWIFT.replace(words, '').replace(picked, '')));
+  assert.equal(SWIFT.split('selectionIn(').length - 1, 1 + words.split('selectionIn(').length - 1, 'only ax.words asks what is selected');
+  assert.match(words, /guard trusted\(\) else \{ return notTrusted\(\) \}/);
+  assert.match(words, /if s\.subrole == "AXSecureTextField" \|\| s\.role == "AXSecureTextField" \{ continue \}/);
+  assert.match(words, /!isSecure\(f\)/);
+  assert.ok(!/"AXTextField"[^\n]*selectionIn|postEvent|\.post\(|AXUIElementSetAttributeValue|AXUIElementPerformAction/.test(words), 'it reads and does nothing else');
   // Caps lock (held while on) and fn never count as the person typing; Esc does.
   assert.match(SWIFT, /let IGNORED_HELD: Set<Int> = \[0x39, 0x3F\]/);
   // Same limits as Windows: 1 to 4 keys, scrolls of 20 steps, 1500 characters unless asked.
@@ -175,11 +182,25 @@ test('the probe stand-in: focused field and the control under a point, in the Wi
   assert.equal(f.element.isPassword, true); assert.equal(f.element.type, 'password'); assert.deepEqual(f.element.rect, { x: 2, y: 2, w: 20, h: 10 });
   const p = await probe.request('uia.frompoint', { x: 100, y: 60 });
   assert.equal(p.element.type, 'tab item'); assert.deepEqual(side.calls[1].p, { x: 50, y: 30 });
-  await assert.rejects(probe.request('uia.list', {}), /not on a Mac yet/, 'the control list is slice 3');
+  await assert.rejects(probe.request('uia.text', {}), /not on a Mac yet/);
   assert.equal(Mac.roleType('AXTextArea'), 'document'); assert.equal(Mac.roleType('AXButton'), 'button'); assert.equal(Mac.roleType('AXTextField', 'AXSearchField'), 'edit');
   assert.equal(Mac.axToElement(null), null);
   const none = fakeSidecar({ 'ax.focused': { ok: true, element: null } });
   assert.equal((await Mac.createMacProbe(Mac.createMacHands({ sidecar: none, points: POINTS })).request('uia.focused', {})).element, null);
+});
+
+test('the controls of a Mac app are listed in screen pixels and found by name', async () => {
+  const side = fakeSidecar({ 'ax.list': { ok: true, visited: 9, elements: [
+    { id: 1, role: 'AXRadioButton', subrole: '', name: 'Insert', rect: { x: 10, y: 20, w: 30, h: 10 }, state: 'selected' },
+    { id: 2, role: 'AXButton', name: 'Insert Function', automationId: 'Fx', rect: { x: 50, y: 20, w: 10, h: 10 } }] } });
+  const probe = Mac.createMacProbe(Mac.createMacHands({ sidecar: side, points: POINTS }), { selfPid: 77 });
+  const r = await probe.request('uia.list', { pid: 4, max: 150, budgetMs: 5000 });
+  assert.deepEqual(r.elements[0].rect, { x: 20, y: 40, w: 60, h: 20 });
+  assert.equal(r.elements[0].state, 'selected'); assert.equal(r.elements[1].automationId, 'Fx');
+  assert.equal(side.calls[0].p.selfPid, 77); assert.equal(side.calls[0].p.budgetMs, 900, 'never a long walk');
+  const f = await probe.request('uia.find', { pid: 4, name: 'insert' });
+  assert.equal(f.element.id, 1); assert.equal(f.score, 100);
+  assert.equal((await probe.request('uia.find', { pid: 4, name: 'Chart' })).element, null);
 });
 
 test('the sidecar runner starts a native helper directly, on a Mac too', async () => {
@@ -336,7 +357,7 @@ test('on Windows nothing changes: no cmd, no pid on keys, no name lookup before 
 });
 
 test('the Mac prompt: x and y with a label, cmd shortcuts, TextEdit', () => {
-  assert.match(MAC_HANDS, /no controls list yet/);
+  assert.match(MAC_HANDS, /listed control by its id/);
   assert.match(MAC_HANDS, /"label": "Send"/);
   assert.match(MAC_HANDS, /cmd\+n/);
   assert.match(MAC_HANDS, /TextEdit/);
@@ -424,20 +445,21 @@ test('Accessibility: asked only when Hands is turned on, with a plain card that 
   assert.equal(Mac.accessState({ setting: true, helper: true, trusted: true }), 'ready');
   const card = Mac.accessCard('needs-access');
   assert.equal(card.actions[0].id, 'hands-access-open');
-  assert.match(card.hint, /System Settings, Privacy & Security, Accessibility, switch on Nus Companion/);
-  assert.match(card.hint, /quit Nūs .* open it again/);
-  assert.match(card.hint, /switch it off and on again/, 'an ad-hoc build is a new app to macOS each time');
+  assert.equal(card.actions[0].label, 'Allow');
+  assert.match(card.hint, /belongs to an older version, and Allow clears it/, 'an ad-hoc build is a new app to macOS each time');
+  assert.doesNotMatch(card.hint, /off and on/, 'that never helped');
   assert.equal(Mac.accessCard('ready'), null); assert.equal(Mac.accessCard('off'), null);
   assert.match(Mac.accessCard('no-helper').text, /not in this Mac build/);
   assert.equal(Mac.ACCESS_URL, 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility');
   for (const s of [card.text, card.hint, Mac.ACCESS_LINES.ready, Mac.ACCESS_LINES.noHelper]) assert.ok(!/—/.test(s), 'no em dashes');
   const main = read('companion/index.js');
-  // The only call that makes macOS ask is behind the card's button.
+  // The only call that makes macOS ask is behind a button: Allow on the permissions card, which this card's Allow presses.
   const asks = [...main.matchAll(/isTrustedAccessibilityClient\(true\)/g)];
   assert.equal(asks.length, 1);
-  const open = main.slice(main.indexOf('function openMacAccessibility()'), main.indexOf('function openMacAccessibility()') + 400);
-  assert.match(open, /isTrustedAccessibilityClient\(true\)/);
-  assert.match(main, /p\.action === 'hands-access-open' && IS_MAC\) \{ openMacAccessibility\(\)/);
+  const allow = main.slice(main.indexOf('async function tourPermAsk(which)'), main.indexOf('function tourPermsRestart()'));
+  assert.match(allow, /isTrustedAccessibilityClient\(true\)/);
+  assert.match(main, /function macAllowAccessibility\(\) \{\s*permsOpen\(\);\s*tourPermAsk\('accessibility'\)/);
+  assert.match(main, /p\.action === 'hands-access-open' && IS_MAC\) \{ guideDismiss\('access'\); macAllowAccessibility\(\)/);
   assert.match(main, /if \(IS_MAC && patch && Object\.prototype\.hasOwnProperty\.call\(patch, 'hands'\)\) macHandsSwitched\(patch\.hands === true\)/);
   // Hands the agent on a Mac only with the switch, the helper and Accessibility. The helper itself
   // runs whenever it is in the build (the quick commands need it without the switch, as on Windows)
@@ -456,7 +478,6 @@ test('the Mac words: Hands is shown in Settings with its note, and "no Hands on 
   assert.match(html, /<p id="hands-mac-note" class="muted" hidden>On a Mac, Hands needs one permission/);
   const main = read('companion/index.js');
   assert.ok(!/There is no Hands on a Mac/.test(main));
-  assert.ok(main.includes('Hands, the Knot clicking and typing in apps for you, is a switch in Settings and needs the Mac'));
   const now = read('companion/home/now.js');
   assert.ok(!/A Mac has no Hands/.test(now));
   assert.match(now, /open TextEdit and write my to-do list/);
@@ -553,9 +574,9 @@ test('quick commands on a Mac: no Accessibility shows the card once and presses 
   const stuck = Mac.createReflexHands({ hands: { request: async (op) => { if (op === 'fg') return { ok: true, pid: 77 }; throw new Error('you were using the keyboard (key 59), so I did not press anything'); } }, selfPid: 9, sleep: async () => {} });
   assert.equal((await stuck.request('keys.chord', { keys: [0x11, 0x57] }, 1000)).stopped, 'person');
   // Any other refusal from the helper is "not done", never a thrown error that sends the words to the guide.
-  const other = Mac.createReflexHands({ hands: { request: async (op) => { if (op === 'fg') return { ok: true, pid: 77 }; throw new Error('the keys would have gone to Nus itself'); } }, selfPid: 9 });
+  const other = Mac.createReflexHands({ hands: { request: async (op) => { if (op === 'fg') return { ok: true, pid: 77 }; throw new Error('the keys would have gone to Just Click itself'); } }, selfPid: 9 });
   const r3 = await other.request('keys.text', { text: 'x' }, 1000);
-  assert.equal(r3.ok, false); assert.match(r3.error, /Nus itself/);
+  assert.equal(r3.ok, false); assert.match(r3.error, /Just Click itself/);
   // The volume keys go to the system, never to an app's pid.
   const seen = [];
   const h3 = Mac.createReflexHands({ hands: { request: async (op, p) => { seen.push([op, p]); return op === 'fg' ? { ok: true, pid: 77 } : { ok: true }; } }, selfPid: 9 });

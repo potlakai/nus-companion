@@ -79,8 +79,8 @@ test('in the notch the overlay takes the whole display; anywhere else nothing ch
 test('the tray offers it only on a Mac with a notch; on turns island mode on too, off keeps the plain pill', () => {
   const main = read('companion/index.js');
   assert.match(main, /\.\.\.\(IS_MAC && anyNotch\(\) \? \[\{ label: 'Island in the notch', type: 'checkbox', checked: islandOn\(\) && notchOn\(\), click: \(\) => applySettingsPatch\(islandOn\(\) && notchOn\(\) \? \{ knotNotch: false \} : \{ knotNotch: true, knotIsland: true \}\) \}\] : \[\]\),/);
-  assert.match(main, /label: 'Show the Knot at rest', type: 'checkbox', checked: notchRest\(\) === 'knot', click: \(\) => applySettingsPatch\(\{ knotNotchRest: notchRest\(\) === 'knot' \? 'none' : 'knot' \}\)/, 'both rest looks, to pick on the real screen');
-  assert.match(main, /if \(IS_MAC && \(touched\('knotNotch'\) \|\| touched\('knotNotchRest'\) \|\| touched\('knotNotchThread'\) \|\| \(touched\('knotIsland'\) && notchOn\(\)\)\)\) \{ reboundOverlay\(\); updateTrayMenu\(\); \}\n\s*if \(Object\.prototype\.hasOwnProperty\.call\(patch, 'knotIsland'\)\)/, 'the pill knows the notch before the island switch docks the Knot');
+  assert.match(main, /label: 'Show Pip at rest', type: 'checkbox', checked: notchRest\(\) === 'knot', click: \(\) => applySettingsPatch\(\{ knotNotchRest: notchRest\(\) === 'knot' \? 'none' : 'knot' \}\)/, 'both rest looks, to pick on the real screen');
+  assert.match(main, /if \(IS_MAC && \(touched\('knotNotch'\) \|\| touched\('knotNotchRest'\) \|\| touched\('knotNotchThread'\) \|\| \(touched\('knotIsland'\) && notchOn\(\)\)\)\) \{ reboundOverlay\(\); updateTrayMenu\(\); \}\n\s*if \(Object\.prototype\.hasOwnProperty\.call\(patch, 'knotIsland'\)\)/, 'the pill knows the notch before the island switch docks Pip');
 });
 
 test('nothing black beside the notch at rest; the words hang below it, as wide as the notch and its shoulders', () => {
@@ -88,18 +88,18 @@ test('nothing black beside the notch at rest; the words hang below it, as wide a
   assert.match(spec, /notch: \{ shoulder: 48, radius: 18, ear: 6, hoverMs: 120, hoverSpeed: 900, leaveMs: 500, panel: 400, threadAfterMs: 20000, threadFirstMs: 3000, threadOutMs: 1700, threadBackMs: 950 \}/);
   assert.match(spec, /pixel black on an LCD is lit from behind and never matches the hardware/, 'why, where the numbers live');
   assert.match(r, /const NOTCH = KSPEC\.character\.notch;/);
-  assert.match(r, /function notchKnotX\(width\) \{ return Math\.round\(notchGeo\.cx \+ width \/ 2\) - ISLAND\.pad - ISLAND\.h \/ 2; \}/, 'the Knot sits just right of the notch, centred on it');
+  assert.match(r, /function notchKnotX\(width\) \{ return Math\.round\(notchGeo\.cx \+ width \/ 2\) - ISLAND\.pad - ISLAND\.h \/ 2; \}/, 'Pip sits just right of the notch, centred on it');
   assert.match(r, /if \(notchGeo\) return \{ x: notchKnotX\(width\), y: Math\.round\(notchGeo\.y \+ notchGeo\.h \/ 2\) \};/, 'on the menu bar, level with the notch');
-  assert.match(r, /function dockKnot\(opts = \{\}\) \{\s*if \(notchLoose\) return;[^\n]*\n\s*applyKnotPos\(islandDock\(islWidth\), \{ dock: true, silent: !!opts\.silent \}\);/, 'out showing something, it is not pulled back');
+  assert.match(r, /function dockKnot\(opts = \{\}\) \{\s*if \(notchLoose\) return;[^\n]*\n\s*const at = islandDock\(islWidth\), off = [^\n]*\n\s*applyKnotPos\(\{ x: at\.x \+ off\.x, y: at\.y \+ off\.y \}, \{ dock: true, silent: !!opts\.silent \}\);/, 'out showing something, it is not pulled back');
   assert.match(r, /if \(notchGeo && islandOn\) return islandEl\.classList\.contains\('live'\) \? notchLiveW\(\) : notchRestW\(\);/, 'a fixed width: the words wrap below instead of pushing sideways');
-  assert.match(r, /function notchRestW\(\) \{ return notchGeo\.rest === 'none' \? Math\.round\(notchGeo\.w\) : notchLiveW\(\); \}/, 'nothing at rest: the Knot waits behind the hardware');
-  assert.match(r, /const dock = islandDock\(notchGeo \? notchRestW\(\) : ISLAND\.idle\);/, 'the tour flies the Knot to the right dock');
+  assert.match(r, /function notchRestW\(\) \{ return notchGeo\.rest === 'none' \? Math\.round\(notchGeo\.w\) : notchLiveW\(\); \}/, 'nothing at rest: Pip waits behind the hardware');
+  assert.match(r, /const dock = islandDock\(notchGeo \? notchRestW\(\) : ISLAND\.idle\);/, 'the tour flies Pip to the right dock');
   assert.match(r, /nus\.on\('knot:notch', setNotch\);/);
   assert.match(r, /document\.body\.classList\.toggle\('notch', !!n\);/);
   assert.match(css, /body\.island\.notch #island \{\s*top: calc\(var\(--notch-top, 0px\) \+ var\(--notch-h\)\); left: var\(--notch-cx, 50%\); min-height: 40px;/, 'hung from the notch\'s bottom edge, below the menu bar');
   assert.match(css, /body\.island\.notch #island:not\(\.live\), body\.island\.notch\.notch-open #island \{ display: none; \}/, 'at rest nothing black is drawn');
   assert.match(css, /body\.island\.notch #island::before \{ left: calc\(-1 \* var\(--notch-ear\)\); background: radial-gradient\(circle at 0 100%, transparent/, 'its top corners curve outward into the menu bar\'s edge');
-  assert.match(css, /body\.island\.notch #island \.isl-slot \{ display: none; \}/, 'the Knot stays beside the notch, not in the row of words');
+  assert.match(css, /body\.island\.notch #island \.isl-slot \{ display: none; \}/, 'Pip stays beside the notch, not in the row of words');
 });
 
 test('a hover on the notch opens the panel: the ask line first, then today\'s list', () => {
@@ -117,7 +117,7 @@ test('a hover on the notch opens the panel: the ask line first, then today\'s li
   const open = r.slice(r.indexOf('function openNotchPanel()'), r.indexOf('function closeNotchPanel('));
   assert.doesNotMatch(open, /focus\(\)|setIgnoreSafe\(false\)/, 'a hover never takes the keys from the app in front');
   assert.match(r, /function notchPanelClick\(\) \{[\s\S]*?setIgnoreSafe\(false\);\s*npAsk\.focus\(\);/, 'a click does');
-  assert.match(r, /if \(islandOn && notchGeo && !notchLoose && !guideActive\(\) && notchPanelClick\(\)\) return;/, 'a click on the Knot opens it at the ask line');
+  assert.match(r, /if \(islandOn && notchGeo && !notchLoose && !guideActive\(\) && notchPanelClick\(\)\) return;/, 'a click on Pip opens it at the ask line');
   assert.match(r, /if \(nus\.guideAsk\) nus\.guideAsk\(\{ text: text\.slice\(0, 500\), source: 'typed' \}\);/, 'Enter asks, as the ask line does');
   assert.match(r, /if \(e\.key === 'Escape'\) \{ e\.preventDefault\(\); closeNotchPanel\(true\); return; \}/);
   const render = r.slice(r.indexOf('function renderNotchPanel()'), r.indexOf("nus.on('notch:list'"));
@@ -130,7 +130,7 @@ test('a hover on the notch opens the panel: the ask line first, then today\'s li
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*#notch-panel \{ animation: none; \}/);
 });
 
-test('asked where something is, the Knot leaves the notch at its own size, shows it, and flies home', () => {
+test('asked where something is, Pip leaves the notch at its own size, shows it, and flies home', () => {
   const r = read('companion/renderer/renderer.js');
   const target = r.slice(r.indexOf('function onGuideTarget(p)'), r.indexOf("nus.on('guide:update'"));
   const notchAt = target.indexOf('notchFly(spotBeside(rect), { lasso: rect, region });');
@@ -140,7 +140,7 @@ test('asked where something is, the Knot leaves the notch at its own size, shows
   assert.match(r, /orb\.style\.setProperty\('--knot-scale', String\(on \? \(KNOT_SCALES\[lastKnotSize\] \|\| 1\) : ISLAND\.scale\)\);/, 'its own size out, small again at home');
   assert.match(r, /function endGuide\(after\) \{\s*setGuideState\(null\);\s*clearCircle\(\); lastTargetRect = null;\s*\/\/[^\n]*\n\s*if \(notchLoose\) \{ notchHome\(after\); return; \}/, 'home when the guide ends');
   assert.match(r, /if \(!notchFly\(islandDock\(notchLiveW\(\)\), \{ exact: true, onDone: done \}\)\) done\(\);/);
-  assert.match(r, /if \(notchLoose\) \{ requestAnimationFrame\(step\); return; \}/, 'the pill\'s own move leaves the flying Knot be');
+  assert.match(r, /if \(notchLoose\) \{ requestAnimationFrame\(step\); return; \}/, 'the pill\'s own move leaves the flying Pip be');
   assert.match(r, /if \(!on\) \{ notchLoose = false; document\.body\.classList\.remove\('notch-loose'\); closeNotchPanel\(true\); notchThreadIn\(\); \}/, 'island off: nothing is left out');
 });
 
@@ -156,12 +156,12 @@ test('the thread round the notch: on by default in notch mode, one motion each w
   assert.match(r, /if \(notchThreadOut && x >= 0 && y <= notchGeo\.y \+ notchGeo\.h \+ 60/, 'the pointer coming near ties it back');
   assert.match(r, /const x0 = g\.x - o, x1 = g\.x \+ g\.w \+ o, y0 = g\.y, y1 = g\.y \+ g\.h \+ o;/, 'just outside the hardware');
   assert.match(css, /body\.notch-threaded #notch-thread path \{ stroke-dashoffset: 0;/);
-  assert.match(css, /body\.island\.notch\.notch-threaded #knot-canvas \{ opacity: 0;/, 'the Knot becomes the thread');
+  assert.match(css, /body\.island\.notch\.notch-threaded #knot-canvas \{ opacity: 0;/, 'Pip becomes the thread');
   assert.match(r, /function notchThreadPhase\(cls, ms\) \{[\s\S]*?if \(reducedMotion\(\)\) return;/, 'reduced motion: it simply shows');
   assert.match(r, /notchThreadPhase\('notch-unravel', NOTCH\.threadOutMs\);/);
   assert.match(r, /notchThreadPhase\('notch-retie', NOTCH\.threadBackMs\);/);
   assert.match(r, /threadBead\.style\.offsetPath = "path\('" \+ d \+ "'\)";/, 'the bead rides the thread\'s own path');
-  assert.match(css, /body\.notch-unravel #knot-canvas \{ animation: nt-knot-out /, 'going out, the Knot twists and shrinks into its loose end');
+  assert.match(css, /body\.notch-unravel #knot-canvas \{ animation: nt-knot-out /, 'going out, Pip twists and shrinks into its loose end');
   assert.match(css, /body\.notch-unravel #notch-thread path \{ animation: nt-draw /);
   assert.match(css, /body\.notch-retie #knot-canvas \{ animation: nt-knot-in 560ms 380ms cubic-bezier\(\.3,1\.5,\.55,1\) both; \}/, 'coming back, it springs into shape once the thread is in');
   assert.match(css, /@keyframes nt-bead-out \{ 0% \{ offset-distance: 0%;/);
@@ -169,7 +169,7 @@ test('the thread round the notch: on by default in notch mode, one motion each w
   assert.match(css, /body\.notch-retie #knot-canvas, body\.notch-retie #notch-thread path, body\.notch-retie #notch-bead \{ animation: none; \}/);
 });
 
-test('the plain pill and the free Knot are as they were', () => {
+test('the plain pill and the free Pip are as they were', () => {
   const css = read('companion/renderer/styles.css'), r = read('companion/renderer/renderer.js');
   assert.match(css, /#island \{\s*position: fixed; top: 8px;/);
   assert.match(r, /return \{ x: islandKnotX\(width\), y: ISLAND\.top \+ ISLAND\.h \/ 2 \};/, 'without a notch the dock is where it always was');
@@ -179,7 +179,7 @@ test('the plain pill and the free Knot are as they were', () => {
   for (const rule of notchRules) assert.ok(rule.split('{')[0].replace(/^[^#b]*@media[^{]*\{/, '').split(',').every(scoped), 'every notch rule is scoped to the notch: ' + rule.split('{')[0].trim());
   assert.match(css, /#notch-thread \{[^}]*display: none; \}\s*body\.island\.notch #notch-thread \{ display: block; \}/, 'the thread exists only in the notch');
   assert.match(r, /notchPanelEl\.hidden = true;/, 'the panel starts hidden');
-  assert.doesNotMatch(r, /notch[^\n]*\beyes?\b/i, 'no eyes on the Knot, ever');
+  assert.doesNotMatch(r, /notch[^\n]*\beyes?\b/i, 'no eyes on Pip, ever');
 });
 
 test('asked in words, the notch\'s switches answer on a Mac with a notch; elsewhere "notch" is island mode, as before', () => {
@@ -197,9 +197,9 @@ test('asked in words, the notch\'s switches answer on a Mac with a notch; elsewh
   assert.match(main, /applySettingsPatch\(sv\.patch \|\| \{ \[sv\.key\]: sv\.on \}\);/);
 });
 
-test('the docked Knot takes clicks only where it is drawn, never beside the notch or below the menu bar (review, 2026-12-01)', () => {
+test('the docked Pip takes clicks only where it is drawn, never beside the notch or below the menu bar (review, 2026-12-01)', () => {
   const r = read('companion/renderer/renderer.js'), css = read('companion/renderer/styles.css');
-  assert.match(css, /body\.island\.notch:not\(\.notch-loose\) #orb \{ clip-path: circle\(17px at 50% 50%\); \}/, 'docked: the drawn Knot, not its 72 px box');
+  assert.match(css, /body\.island\.notch:not\(\.notch-loose\) #orb \{ clip-path: circle\(17px at 50% 50%\); \}/, 'docked: the drawn Pip, not its 72 px box');
   assert.match(css, /body\.island\.notch\.notch-threaded #orb \{ pointer-events: none; \}/, 'the thread out: no clicks at all');
   assert.match(r, /notchLoose = true; document\.body\.classList\.add\('notch-loose'\);/, 'out pointing: its own size again');
   assert.match(r, /setTimeout\(\(\) => \{ if \(!notchLoose\) document\.body\.classList\.remove\('notch-loose'\); \}, 340\);/, 'small again only once it has shrunk');
@@ -207,3 +207,19 @@ test('the docked Knot takes clicks only where it is drawn, never beside the notc
   assert.match(r, /let fired = false;\s*const done = \(\) => \{ if \(fired\) return; fired = true; notchLooseEnd\(\); if \(after\) after\(\); \};/, 'home once, even when travelTo both calls onDone and returns false');
 });
 
+
+test('the words get out of the way of what Pip shows, and go back after (a MacBook, 2026-12-25)', () => {
+  const { stepAside } = require(path.join(root, 'companion/renderer/pill.js'));
+  const words = { x: 715, y: 33, w: 281, h: 40 }, view = { w: 1710, h: 1000 };
+  const hits = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  const keep = { x: 650, y: 36, w: 336, h: 124 };   // the button at 672-798 by 61-107, its ring, and Pip on its right
+  const off = stepAside(words, keep, view, 10);
+  assert.deepEqual(off, { x: 281, y: 0 }, 'along the menu bar, to the nearer clear side');
+  assert.ok(!hits({ x: words.x + off.x, y: words.y + off.y, w: words.w, h: words.h }, keep));
+  assert.deepEqual(stepAside(words, { x: 300, y: 400, w: 90, h: 40 }, view, 10), { x: 0, y: 0 }, 'not in the way: it stays');
+  assert.deepEqual(stepAside(words, { x: 40, y: 40, w: 1630, h: 60 }, view, 10), { x: 0, y: 77 }, 'no room at either side: below');
+  assert.deepEqual(stepAside(words, { x: 0, y: 0, w: 1710, h: 1000 }, view, 10), { x: 0, y: 0 }, 'nowhere to go');
+  const r = read('companion/renderer/renderer.js');
+  assert.match(r, /setIslandClear\(rect, clampPos\(spotBeside\(rect\)\)\);\n\s+notchFly\(/, 'Pip and the arrow count too');
+  assert.match(r, /function notchHome\(after\) \{\n\s+setIslandClear\(null\);/, 'back when the guide ends');
+});

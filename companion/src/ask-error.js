@@ -1,98 +1,71 @@
 'use strict';
 
-// A failed ask, in one sentence the person can act on. Feedback 2026-10-23 to
-// 10-27 (#21, #82, #92, #98, #116, #120) was the bubble printing provider JSON:
-// Gemini 429 quota, Gemini 503 high demand, a Claude Code 402 credits error,
-// "fetch failed". The raw text still goes to the log and to "Tell Pranav";
-// only the bubble gets this.
+// A failed ask, in one sentence the person can act on. The raw text goes to
+// the log; only this goes on the screen. Every answer comes from a plan the
+// person already has (src/ai.js), so every fix is about that plan.
 //
-// Pure, no Electron: the guide, Hands, the assignment helper and index.js all
-// call it. get-started.js keeps its own words for the key box ("paste it here").
+// Pure, no Electron: the guide, Hands, the assignment helper, Settings and
+// index.js all call it.
+const { PLANS } = require('../../src/plans/catalog');
 
-const NAMES = { publik: 'publik', gemini: 'Gemini', anthropic: 'Anthropic', openai: 'OpenAI', nvidia: 'Nvidia', cli: 'Claude Code', 'claude-code': 'Claude Code', 'claude (desktop)': 'Claude Code' };
+const NO_AI_COPY = 'I need an AI plan to answer. Open Settings and pick Claude Code or ChatGPT Codex, then ask again.';
 
-const NET = /ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|fetch failed|network|getaddrinfo|socket hang up/i;
-const SIGNED_OUT = /cli_not_logged_in|not logged in|\/login|failed to authenticate|oauth|session expired/i;
+const NET = /ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|fetch failed|getaddrinfo|socket hang up|no response from Claude/i;
+const SIGNED_OUT = /cli_not_logged_in|not logged in|\/login|failed to authenticate|oauth|session expired|authentication|unauthori[sz]ed|\b401\b/i;
 
-// Who answered, from the provider id, or from the error text when the caller
-// does not know (a Claude Code error starts "cli_", Gemini names its host).
-function providerName(provider, text) {
-  const p = String(provider || '').toLowerCase();
-  if (NAMES[p]) return NAMES[p];
-  if (/^cli_|claude code/i.test(text)) return 'Claude Code';
-  if (/generativelanguage|gemini/i.test(text)) return 'Gemini';
-  if (/anthropic|x-api-key/i.test(text)) return 'Anthropic';
-  if (/nvidia|nvapi/i.test(text)) return 'Nvidia';
-  return '';
+// A failed answer from src/ai.js as one line of text: the code first, then what
+// the tool said, then which plan it was and when a limit comes back.
+function failureText(r) {
+  if (!r) return 'no answer';
+  return r.error + (r.detail ? ': ' + r.detail : '') + (r.plan ? ' [plan:' + r.plan + ']' : '') + (r.resetsAt ? ' [resets:' + r.resetsAt + ']' : '');
 }
 
-// publik API's own failures (companion/src/publik): an empty balance shows Publik's message,
-// one line on what to do, and the bubble's Top up button carries Publik's one link.
-let publik = null;
-try { publik = require('./publik'); } catch (_) { publik = null; }
-
-function plainAskError(provider, raw) {
-  const text = String((raw && raw.message) || raw || '');
-  if (publik && (String(provider || '').toLowerCase() === 'publik' || Number(raw && raw.status) === 402)) {
-    const line = publik.errorLine(raw);
-    if (line) return line;
+// "It resets at 4:00 PM." from a time (Unix seconds), or from the tool's own words. '' when unknown.
+function resetLine(resetsAt, text, now = new Date()) {
+  if (resetsAt) {
+    const at = new Date(resetsAt * 1000);
+    const day = at.toDateString() === now.toDateString() ? '' : at - now < 6 * 86400000 ? at.toLocaleDateString('en-US', { weekday: 'long' }) + ' ' : at.toLocaleDateString('en-US', { month: 'long', day: 'numeric' }) + ' ';
+    return 'It resets ' + day + 'at ' + at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).replace(/\s/g, ' ') + '.';
   }
-  const name = providerName(provider, text);
-  const who = name || 'the AI';
-  const Who = name || 'The AI';
-  const keys = 'Settings > Keys';
-  // Already one of ours (the no-key copy, a spend cap): keep it.
-  if (/^No AI is set up/i.test(text)) return text;
-  if (/no_ai/i.test(text)) return 'No AI is set up yet. Add a free Gemini key in ' + keys + ', or sign in to Claude Code.';
+  const said = /resets ((?:[A-Z][a-z]{2}(?: \d{1,2},?)? )?(?:at )?\d{1,2}(?::\d{2})? ?[ap]m)/i.exec(String(text || ''));
+  return said ? 'It resets ' + said[1] + '.' : '';
+}
+
+function plainAskError(raw) {
+  const text = String((raw && raw.message) || raw || '');
+  if (text === NO_AI_COPY) return text;
+  if (/^off\b/i.test(text)) return 'Just Click is off. Turn it on from the menu bar icon to ask something.';
   if (/aborted|AbortError/i.test(text)) return 'Stopped.';
-  if (SIGNED_OUT.test(text)) return 'Claude Code is signed out on this computer. The quick fix: paste a free Gemini key on the dashboard, under Settings, Keys. Or sign Claude Code back in.';
-  if (NET.test(text)) return 'I could not reach ' + who + '. Check your internet and ask again.';
-  // Before the quota check: Anthropic's credit error mentions billing too.
-  if (/\b402\b|more credits|credit balance|insufficient.{0,12}credit|out of credits/i.test(text)) {
-    return Who + ' is out of credits on this account. Add credit there, or use a free Gemini key in ' + keys + '.';
+  const plan = PLANS[(/ \[plan:(\w+)\]/.exec(text) || [])[1]] || null;
+  const free = plan && plan.free;
+  const who = plan ? plan.short : 'Your plan', tool = plan ? plan.name : 'The tool your plan uses';
+  const has = (code) => text.startsWith(code);
+  if (/no_ai|not installed/i.test(text) || (has('cli_missing') && !plan)) return NO_AI_COPY;
+  if (has('cli_missing')) return tool + ' is not on this computer. Open Settings to install it or pick another plan.';
+  if (has('no_free_model')) return 'There is no free model I can use right now. Try later, or pick another plan in Settings.';
+  if (has('cli_unsupported')) return tool + ' is too old for me. Open Settings to update it, then ask again.';
+  if (has('cli_too_new')) return 'This version of ' + tool + ' is newer than I can use. Update Just Click, or pick another plan in Settings.';
+  if (has('cli_spawn_failed')) return 'I could not start ' + (plan ? plan.name : 'the tool your plan uses') + '. Open Settings and press Test it.';
+  if (has('cli_ran_tools')) return 'I stopped that answer because it tried to do more than answer. Ask again.';
+  if (has('cli_too_many')) return who + ' is getting too many asks right now. Wait a minute and ask again.';
+  if (has('cli_busy')) return who + ' is busy right now. Ask again in a few seconds.';
+  if (has('cli_offline')) return 'I could not reach ' + (plan ? (free ? 'the free model' : plan.short) : 'your plan') + '. Check your internet and ask again.';
+  if (has('cli_refused')) return who + ' would not answer that one. Try asking another way.';
+  if (!has('cli_spend_limit') && !has('cli_timeout') && SIGNED_OUT.test(text)) return tool + ' is signed out. Open Settings, sign in with your plan, then ask again.';
+  if (/cli_spend_limit|usage limit|spend limit|credit|billing|\b402\b/i.test(text)) {
+    const when = resetLine(Number((/ \[resets:(\d+)\]/.exec(text) || [])[1]) || 0, text);
+    return (free ? 'The free option is' : plan ? 'Your ' + plan.short + ' plan is' : 'Your plan is') + ' out of usage for now. ' + (when || 'It comes back when the limit resets.') + ' You can pick another plan in Settings.';
   }
-  if (/cli_spend_limit|usage limit/i.test(text)) return 'Claude Code is out of usage on your plan for now. Try again later, or add a free Gemini key in ' + keys + '.';
-  if (/\b429\b|RESOURCE_EXHAUSTED|quota|rate.?limit|too many requests/i.test(text)) {
-    if (name === 'Gemini') return 'Your free Gemini key hit its limit. Wait a minute and ask again. If it keeps happening, today\'s free asks are used up; they come back tomorrow.';
-    return Who + ' hit its usage limit. Wait a minute and ask again.';
-  }
-  if (/\b50[234]\b|\b529\b|UNAVAILABLE|overloaded|high demand|temporarily/i.test(text)) return Who + ' is busy right now. Ask again in a few seconds.';
-  // Claude Code gave no word in time, and the pool says why (src/claude-pool.js quietEnd, 0.1.32).
-  // Overloaded, rate limits, signed out and no plan are caught by the lines above.
-  if (/kept retrying: no response from Claude/i.test(text)) return 'Claude Code could not reach Claude. Check your internet and ask again.';
-  if (/Claude Code did not start within/i.test(text)) return 'Claude Code did not start in time on this computer. Ask again. If it keeps happening, a free Gemini key in ' + keys + ' answers without it.';
-  if (/kept retrying: /i.test(text)) return 'Claude Code could not get an answer from Claude just now. Ask again in a minute.';
-  if (/timed? ?out|cli_timeout|deadline/i.test(text)) return Who + ' took too long to answer. Ask again.';
-  if (/API key not valid|API_KEY_INVALID|invalid.{0,12}(api.?)?key|authentication|unauthori[sz]ed|\b401\b/i.test(text)) return Who + ' did not accept your key. Check it in ' + keys + '; the Test button there says what is wrong.';
-  if (/PERMISSION_DENIED|SERVICE_DISABLED|forbidden|\b403\b/i.test(text)) return Who + ' refused this key. Check it in ' + keys + '.';
-  if (/location|region|not supported in your/i.test(text)) return 'Gemini\'s free key does not work where you are. Claude Code or an Anthropic key in ' + keys + ' works instead.';
-  if (/\b404\b|\b410\b|not found|no longer available|end of life/i.test(text)) return Who + ' no longer offers the model Nūs asked for. Use another key in ' + keys + ' for now.';
-  if (/SAFETY|blocked|content policy|refus/i.test(text)) return Who + ' would not answer that one. Try asking another way.';
-  if (/incomplete model reply|max_tokens|MAX_TOKENS/i.test(text)) return 'The answer got cut off. Ask again, or ask for less at once.';
-  if (/empty reply/i.test(text)) return Who + ' sent back nothing. Ask again.';
-  return 'Something went wrong getting an answer from ' + who + '. Ask again, and if it keeps happening, tell Pranav from the Feedback button.';
+  if (/\b429\b|quota|rate.?limit|too many requests/i.test(text)) return who + ' is getting too many asks right now. Wait a minute and ask again.';
+  if (/\b50[234]\b|\b529\b|overloaded|high demand|temporarily/i.test(text)) return who + ' is busy right now. Ask again in a few seconds.';
+  if (NET.test(text)) return 'I could not reach ' + (plan ? (free ? 'the free model' : plan.short) : 'your plan') + '. Check your internet and ask again.';
+  if (/did not start (with)?in/i.test(text)) return tool + ' did not start in time. Ask again.';
+  if (/timed? ?out|cli_timeout|deadline|kept retrying/i.test(text)) return who + ' took too long to answer. Ask again.';
+  if (/SAFETY|blocked|content policy|refus/i.test(text)) return who + ' would not answer that one. Try asking another way.';
+  if (/incomplete model reply|max_tokens/i.test(text)) return 'The answer got cut off. Ask again, or ask for less at once.';
+  if (/empty reply|no answer/i.test(text)) return who + ' sent back nothing. Ask again.';
+  if (plan) return plan.name + ' had a problem and did not answer. Ask again. If it keeps happening, open Settings and press Test it.';
+  return 'Something went wrong getting an answer. Ask again.';
 }
 
-// Pure: the person's own key or Claude Code is the reason this ask failed, and asking again will
-// not fix it soon (quota used up, no credit, key refused, model gone, signed out, nothing set up).
-// Feedback 2026-11-08 to 11-14: all nine error reports were this, five of them Gemini's free
-// quota. A build with publik then offers one tap to "Switch to publik" (index.js). Not for a
-// dropped connection, a busy model, a timeout or a refusal: those pass, or are not the key's fault.
-function ownKeyStuck(provider, raw) {
-  if (String(provider || '').toLowerCase() === 'publik') return false;
-  const text = String((raw && raw.message) || raw || '');
-  if (!text || /aborted|AbortError/i.test(text)) return false;
-  if (/^No AI is set up|no_ai/i.test(text)) return true;
-  if (SIGNED_OUT.test(text) || /cli_spawn_failed|cli_not_found|cli_spend_limit|usage limit/i.test(text)) return true;
-  if (NET.test(text)) return false;
-  if (/\b402\b|more credits|credit balance|insufficient.{0,12}credit|out of credits/i.test(text)) return true;
-  if (/\b429\b|RESOURCE_EXHAUSTED|quota|rate.?limit|too many requests/i.test(text)) return true;
-  if (/\b50[234]\b|\b529\b|UNAVAILABLE|overloaded|high demand|temporarily|timed? ?out|cli_timeout|deadline/i.test(text)) return false;
-  if (/API key not valid|API_KEY_INVALID|invalid.{0,12}(api.?)?key|authentication|unauthori[sz]ed|\b401\b/i.test(text)) return true;
-  if (/PERMISSION_DENIED|SERVICE_DISABLED|forbidden|\b403\b/i.test(text)) return true;
-  if (/location|region|not supported in your/i.test(text)) return true;
-  if (/\b404\b|\b410\b|not found|no longer available|end of life/i.test(text)) return true;
-  return false;
-}
-
-module.exports = { plainAskError, providerName, ownKeyStuck };
+module.exports = { plainAskError, failureText, resetLine, NO_AI_COPY };

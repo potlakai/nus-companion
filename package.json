@@ -1,7 +1,7 @@
 {
-  "name": "nus-companion",
-  "version": "0.1.36",
-  "description": "Nūs Companion: ask about your screen by voice or text. The Knot points, guides and can act.",
+  "name": "just-click-ai-companion",
+  "version": "0.1.1",
+  "description": "Just Click AI Companion: ask about your screen by voice or text. Pip points, guides and can act. A fork of Nus Companion by Pranav Desu.",
   "main": "src/main-companion.js",
   "private": true,
   "scripts": {
@@ -12,28 +12,27 @@
     "setup:embed": "node scripts/setup-embed.js",
     "start:companion": "electron src/main-companion.js",
     "smoke:companion": "electron src/main-companion.js --smoke",
+    "voice:fetch": "node scripts/fetch-voice.js",
     "voice:lines": "node scripts/make-voice-lines.js",
     "dist:companion": "node scripts/make-voice-lines.js && electron-builder --win --config electron-builder.companion.config.js --publish never",
     "dist:check:companion": "node scripts/package-security-check.js --profile=companion",
+    "update:key": "node scripts/update-key.js",
+    "update:file": "node scripts/make-update-file.js",
     "dist:companion:mac": "electron-builder --mac --config electron-builder.companion.config.js --publish never"
   },
   "engines": {
     "node": ">=18"
   },
-  "author": "Pranav Desu",
+  "author": "Just Incorporated",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "https://github.com/potlakai/nus-companion.git"
+    "url": "https://github.com/higamer312/JustDoit.git"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.120.0",
-    "@google/genai": "^2.18.0",
-    "@supabase/supabase-js": "^2.112.3",
-    "electron-updater": "^6.8.9",
+    "@rdkit/rdkit": "^2026.9.3",
     "mammoth": "^1.12.1",
     "onnxruntime-node": "1.29.0",
-    "openai": "^7.5.0",
     "pdf-parse": "^1.1.1",
     "sherpa-onnx-node": "^1.13.8",
     "sql.js": "^1.14.1"
@@ -41,5 +40,8 @@
   "devDependencies": {
     "electron": "^43.8.13",
     "electron-builder": "^26.15.3"
-  }
+  },
+  "contributors": [
+    "Pranav Desu (author of the original, https://github.com/potlakai/nus-companion)"
+  ]
 }

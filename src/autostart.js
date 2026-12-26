@@ -14,7 +14,7 @@
 //
 // Electron-free on purpose so it runs under node --test: the host passes app.
 
-const ENTRY = 'com.nus.companion';   // the build's appId
+const ENTRY = 'com.justincorporated.justclick';   // the build's appId
 const ARG = '--autostart';
 
 function legacyEntry(appName) { return 'electron.app.' + String(appName || ''); }

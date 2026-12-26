@@ -224,7 +224,7 @@ test('"Explained this error", as the speech model wrote it, is still a screen qu
 test('the host looks on the screen before the reflex layer, and a page summary may draw', () => {
   const main = read('index.js');
   const route = main.slice(main.indexOf('async function routeUtterance('), main.indexOf('function routeUtteranceSlow('));
-  const find = route.indexOf('if (await findOnScreen(text, source, heardAt)) return;');
+  const find = route.indexOf('if (await findOnScreen(text, source, heardAt) || stopped()) return;');
   assert.ok(find > 0, 'the find step is in the route');
   assert.ok(find < route.indexOf('if (ownPath(text))') && find < route.indexOf('r.handle(text'), 'before the own paths and before the reflex layer');
   const fn = main.slice(main.indexOf('async function findOnScreen('), main.indexOf('function drawFakeBrain('));

@@ -1,0 +1,69 @@
+/* Settings: one column of plain rows, words on the left and the control on the right
+   (design handoff 2026-12-25). Every switch, here and in the sidebar, is ivory when on. */
+.settings { max-width: 680px; margin: 0 auto; display: flex; flex-direction: column; gap: 36px; }
+body.settings-view main > header { max-width: 680px; margin-left: auto; margin-right: auto; }
+.set-title { margin: 0 0 8px; font-size: 16px; font-weight: 600; }
+.set > p { margin: 10px 0; }
+.row-text { flex: 1; min-width: 0; }
+.row-text small, .settings .check small { display: block; font-size: 14px; color: var(--jc-text-muted); }
+
+.row { display: flex; align-items: center; gap: 16px; min-height: 64px; padding: 10px 0; border-bottom: 1px solid var(--jc-border); }
+.row > button { flex: none; }
+
+/* A checkbox row: the words come after the box in the page, and stand before it on the screen. */
+.settings .check { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 16px; row-gap: 0; align-items: center; min-height: 64px; margin: 0; padding: 10px 0; border-bottom: 1px solid var(--jc-border); font-size: 15px; color: var(--jc-text); cursor: pointer; }
+.settings .check small { grid-column: 1; margin: 0; }
+.settings .check input { grid-column: 2; grid-row: 1 / span 2; }
+.settings .check:not(:has(small)) input { grid-row: 1; }
+.settings .check input, .switch { appearance: none; flex: none; position: relative; box-sizing: border-box; width: 52px; height: 30px; min-height: 30px; margin: 0; padding: 0; border: 1px solid var(--jc-control); border-radius: 15px; background: var(--jc-raised); cursor: pointer; transition: background var(--jc-ease), border-color var(--jc-ease); }
+.settings .check input::before, .switch::before { content: ''; position: absolute; left: 2px; top: 2px; width: 24px; height: 24px; border-radius: 50%; background: var(--jc-text-muted); transition: transform .18s; }
+.settings .check input:checked, .switch[aria-checked='true'] { background: var(--jc-selected); border-color: var(--jc-selected); }
+.settings .check input:checked::before, .switch[aria-checked='true']::before { transform: translateX(22px); background: var(--jc-bg); }
+/* The whole 44 px round a sidebar or Settings switch takes the press. */
+.switch::after { content: ''; position: absolute; inset: -8px -4px; }
+
+.settings .field { min-height: 64px; margin: 0; padding: 10px 0; border-bottom: 1px solid var(--jc-border); font-size: 15px; color: var(--jc-text); }
+.settings .more { margin: 0; padding: 4px 0 12px; border-bottom: 1px solid var(--jc-border); }
+.settings .check:has(+ .more) { border-bottom: 0; padding-bottom: 0; }
+.settings summary { margin: 8px 0; font-size: 14px; color: var(--jc-text); }
+.settings label:not(.check, .field) { margin: 16px 0 6px; font-size: 15px; color: var(--jc-text); }
+.settings .key-live { margin: 0; white-space: nowrap; }
+.settings .key-live.recording { color: var(--jc-highlight); }
+.settings #mic-note { display: block; margin: 6px 0; }
+.settings .memory-import { margin: 12px 0; }
+.settings .memory-import[hidden] { display: none; }
+
+/* What Pip runs on: one tile a plan. Ivory edge: the one in use. */
+.plan-list { display: flex; flex-direction: column; gap: 12px; margin: 14px 0; }
+.plan-tile { display: flex; flex-direction: column; gap: 10px; padding: 18px; border: 2px solid transparent; border-radius: var(--jc-r-tile); background: var(--jc-surface); }
+.plan-tile.using { border-color: var(--jc-selected); }
+.plan-tile p, .plan-tile ol { margin: 0; }
+.plan-tile p { color: var(--jc-text-muted); text-wrap: pretty; }
+.plan-tile .plan-said { color: var(--jc-text); }
+.plan-tile ol { padding-left: 20px; }
+.plan-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.plan-head strong { font-size: 16px; font-weight: 600; }
+.plan-word { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 500; color: var(--jc-text-muted); white-space: nowrap; }
+.plan-word.ok { color: var(--jc-success); }
+.plan-word.warn { color: var(--jc-warning); }
+.plan-word.bad { color: var(--jc-error); }
+.plan-word:has(.plan-dots) { color: var(--jc-text); }
+.plan-dots { display: flex; gap: 4px; }
+.plan-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--jc-orange); animation: plan-hop 1.2s infinite; }
+.plan-dots i:nth-child(2) { animation-delay: .15s; }
+.plan-dots i:nth-child(3) { animation-delay: .3s; }
+@keyframes plan-hop { 0%, 60%, 100% { transform: translateY(0); } 75% { transform: translateY(-5px); } }
+.plan-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.plan-choose { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; border: 0; }
+.plan-choose legend { padding: 0 0 6px; color: var(--jc-text-muted); }
+.settings .plan-choose label { display: flex; align-items: center; gap: 12px; min-height: 56px; margin: 0; cursor: pointer; }
+.plan-choose input { flex: none; width: 20px; height: 20px; min-height: 20px; margin: 0; accent-color: var(--jc-selected); }
+.plan-choose strong, .plan-choose small { display: block; }
+.plan-choose small { font-size: 14px; color: var(--jc-text-muted); }
+
+@media (prefers-reduced-motion: reduce) { .plan-dots i { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .settings .check input::before, .switch::before { transition: none; } }
+/* Updates: the download's progress. */
+.update-bar { width: 100%; height: 6px; accent-color: #FEC63A; }
+.update-bar[hidden] { display: none; }
+#update-auto-row[hidden] { display: none; }

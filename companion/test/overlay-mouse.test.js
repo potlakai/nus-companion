@@ -155,7 +155,7 @@ test('the page answers every tick, resyncs when told, and lets go before a fligh
 
 test('what is hidden cannot take the mouse, and a mouse click does not hold the capsule open', () => {
   const css = read('renderer/styles.css');
-  assert.doesNotMatch(css, /:focus-within/, 'a click leaves focus on the Knot: it must not keep the capsule open');
+  assert.doesNotMatch(css, /:focus-within/, 'a click leaves focus on Pip: it must not keep the capsule open');
   assert.match(css, /body\.island #knot-shell:hover #knot-bloom,\s*#knot-shell:has\(:focus-visible\) #knot-bloom,/, 'the keyboard still opens it');
   // The capsule hidden takes no clicks, and nothing in it may say otherwise.
   const bloom = css.slice(css.indexOf('#knot-bloom {'), css.indexOf('body.island #knot-shell:hover #knot-bloom,'));
@@ -164,22 +164,22 @@ test('what is hidden cannot take the mouse, and a mouse click does not hold the 
   assert.doesNotMatch(css, /#toolbar:hover #orb-controls \{[^}]*pointer-events/, 'hover on the toolbar does not bring them back');
 });
 
-test('a mouse taken far from the Knot is named in route.log, with ids and numbers only', () => {
+test('a mouse taken far from Pip is named in route.log, with ids and numbers only', () => {
   const { mouseNoteLine } = require('../src/overlay-mouse');
-  assert.equal(mouseNoteLine({ by: '#knot-bloom', x: 1605, y: 760, knotX: 1755, knotY: 100 }), 'overlay took the mouse at 1605,760, 677 px from the Knot at 1755,100: #knot-bloom');
-  assert.equal(mouseNoteLine({ by: 'dragging', x: 10.4, y: 20.6, knotX: 500, knotY: 500 }), 'overlay took the mouse at 10,21, 685 px from the Knot at 500,500: dragging');
-  assert.equal(mouseNoteLine({ by: 'dragged', x: 1602, y: 793, knotX: 1602, knotY: 793 }), 'the Knot was dragged to 1602,793');
+  assert.equal(mouseNoteLine({ by: '#knot-bloom', x: 1605, y: 760, knotX: 1755, knotY: 100 }), 'overlay took the mouse at 1605,760, 677 px from Pip at 1755,100: #knot-bloom');
+  assert.equal(mouseNoteLine({ by: 'dragging', x: 10.4, y: 20.6, knotX: 500, knotY: 500 }), 'overlay took the mouse at 10,21, 685 px from Pip at 500,500: dragging');
+  assert.equal(mouseNoteLine({ by: 'dragged', x: 1602, y: 793, knotX: 1602, knotY: 793 }), 'Pip was dragged to 1602,793');
   // Nothing but an element's name and numbers gets through.
   for (const bad of [null, {}, { by: 'my secret words', x: 1, y: 1, knotX: 1, knotY: 1 }, { by: '#a', x: 'x', y: 1, knotX: 1, knotY: 1 }, { by: '#a', y: 1, knotX: 1, knotY: 1 }, { by: 'a'.repeat(61), x: 1, y: 1, knotX: 1, knotY: 1 }]) assert.equal(mouseNoteLine(bad), null);
   const js = read('renderer/renderer.js');
   assert.match(js, /if \(v === false\) noteMouseTaken\(\);/, 'only when it takes the mouse, and the guard above means only on the change');
   assert.match(js, /const FAR_FROM_KNOT_PX = 120;/);
   assert.match(js, /el\.id \? '#' \+ el\.id : el\.tagName\.toLowerCase\(\)/, 'never its text');
-  assert.match(js.slice(js.indexOf('function endDrag(e)'), js.indexOf("orbEl.addEventListener('pointerup', endDrag)")), /by: 'dragged'/, 'a drag says where the Knot went');
+  assert.match(js.slice(js.indexOf('function endDrag(e)'), js.indexOf("orbEl.addEventListener('pointerup', endDrag)")), /by: 'dragged'/, 'a drag says where Pip went');
   assert.match(read('index.js'), /companionIpc\.on\('companion:mouse:note', \(_e, note\) => \{ const line = mouseNoteLine\(note\); if \(line\) routeLog\(line\); \}\);/);
 });
 
-test('a hover on the free Knot shows the panel only; the capsule still shows while listening and thinking', () => {
+test('a hover on the free Pip shows the panel only; the capsule still shows while listening and thinking', () => {
   const css = read('renderer/styles.css');
   const open = /([^{}]*)\{\s*opacity: 1;\s*transform: none;\s*pointer-events: auto;\s*\}/.exec(css.slice(css.indexOf('body.island #knot-shell:hover #knot-bloom,') - 1));
   const list = open[1];

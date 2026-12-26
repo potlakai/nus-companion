@@ -333,6 +333,20 @@ function bboxPhys(t, ctx) {
   return { x: Math.round(ctx.originPhys.x + x * img.pxWidth), y: Math.round(ctx.originPhys.y + y * img.pxHeight), w: Math.round(w * img.pxWidth), h: Math.round(h * img.pxHeight) };
 }
 
+// The words a control is known by, for a model box that nothing confirmed: the words are right far
+// more often than the place ("Export List" 173 px off, a free model on a Mac, 2026-12-26). There once
+// on the screen, whole: that place, up to a quarter of the screen from the box. There more than once:
+// the nearest, and only beside the box. -> physical rect with a button's edge round it, or null.
+const LABEL_REACH = 0.25;
+function placeLabel(label, box, ctx) {
+  if (!label || !box || !hasOcr(ctx)) return null;
+  const hit = findWords(label, ctx.ocr, { near: centre(physToImage(box, ctx.ocr, ctx)) });
+  if (!hit || hit.score < 1 || hit.rects.length !== 1) return null;
+  const r = imageToPhys(hit.rects[0], ctx.ocr, ctx), a = centre(r), b = centre(box);
+  const reach = hit.count === 1 ? Math.hypot(ctx.cap.pxWidth, ctx.cap.pxHeight) * LABEL_REACH : Math.max(140, Math.hypot(box.w, box.h));
+  return Math.hypot(a.x - b.x, a.y - b.y) <= reach ? grow(r, Math.round(r.h * 0.4)) : null;
+}
+
 // One target -> { rects:[phys], verified, source, label } or null.
 function placeTarget(target, shape, ctx) {
   if (!target) return null;
@@ -518,4 +532,4 @@ function sameMark(a, b) {
   return iou(a.rects[0], b.rects[0]) > 0.8;
 }
 
-module.exports = { DRAW_RULES, PEN_RULES, SHAPES, MAX_MARKS, MAX_LINES, parseTarget, parseMarkTag, parseOcrWords, findWords, resolveMark, sameMark, bboxPhys, elementByName, nearWords, norm };
+module.exports = { placeLabel, DRAW_RULES, PEN_RULES, SHAPES, MAX_MARKS, MAX_LINES, parseTarget, parseMarkTag, parseOcrWords, findWords, resolveMark, sameMark, bboxPhys, elementByName, nearWords, norm };

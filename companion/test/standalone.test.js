@@ -8,10 +8,10 @@ const read = f => fs.readFileSync(path.join(root,f),'utf8');
 
 test('standalone archive includes only its entry point and isolated home', () => {
   const c = require('../../electron-builder.companion.config');
-  assert.equal(c.appId,'com.nus.companion');assert.equal(c.productName,'Nus Companion');
+  assert.equal(c.appId,'com.justincorporated.justclick');assert.equal(c.productName,'Just Click');
   assert.equal(c.extraMetadata.main,'src/main-companion.js');assert.match(c.extraMetadata.version,/^0\.1\.\d+$/);
-  assert.ok(c.files.includes('!node_modules/@supabase/**'));assert.ok(c.files.includes('!node_modules/electron-updater/**'));assert.ok(c.files.includes('!**/*.bak-*'));
-  assert.equal(c.publish[0].repo,'nus-companion');
+  assert.ok(c.files.includes('LICENSE'));assert.ok(c.files.includes('THIRD-PARTY.md'));assert.ok(c.files.includes('!**/*.bak-*'));
+  assert.equal(c.publish,null);
   assert.ok(!c.files.includes('src/**/*'));assert.ok(!c.files.includes('renderer/**/*'));assert.ok(c.files.includes('!src/config.js'));
   assert.ok(!c.protocols);
   // The Mac beta (2026-11-15): an ad-hoc signed arm64 dmg, never notarized or hardened from this config.
@@ -33,17 +33,12 @@ test('standalone establishes its profile and capture worker before Companion imp
   assert.match(s,/store\.setStandalone\(true\)/);
   assert.match(s,/flag: 'wx'/);assert.match(s,/ALLOWED_EXTERNAL\.has\(url\)/);
 });
-test('Jev accepts encrypted settings keys and environment wins without becoming an answer provider', () => {
-  const jev=require('../src/reflex/jev');const before=process.env.TYPESAFE_API_KEY;
-  try {delete process.env.TYPESAFE_API_KEY;jev.configure({apiKey:' x '});assert.equal(jev.ready(),true);assert.equal(jev.keySource(),'settings');process.env.TYPESAFE_API_KEY='e';assert.equal(jev.keySource(),'env');delete process.env.TYPESAFE_API_KEY;jev.configure({apiKey:''});assert.equal(jev.ready(),false);}
-  finally {jev.configure({apiKey:''});if(before===undefined)delete process.env.TYPESAFE_API_KEY;else process.env.TYPESAFE_API_KEY=before;}
-  const s=read('companion/src/store.js');assert.match(s,/typesafe: ''/);assert.doesNotMatch(s.match(/const validProviders = .*;/)[0],/typesafe/);
-});
+
 test('standalone renderer keeps desktop contracts and hides desktop-only copy', () => {
   const s=read('companion/renderer/renderer.js');assert.match(s,/_standalone/);assert.match(s,/desktopTour/);assert.match(s,/function showTourCard\(/);
   assert.match(read('companion/renderer/styles.css'),/html\.standalone \[data-desktop-only\]/);
-  assert.match(read('companion/renderer/index.html'),/id="key-typesafe"/);assert.match(read('companion/renderer/index.html'),/data-desktop-only/);
-  const html=read('companion/home/index.html');for(const view of ['map','saved','folders','settings'])assert.ok(html.includes('data-view="'+view+'"'));
+  assert.match(read('companion/renderer/index.html'),/id="stop-now"/);assert.match(read('companion/renderer/index.html'),/data-desktop-only/);
+  const html=read('companion/home/index.html');for(const view of ['start','saved','folders','settings'])assert.ok(html.includes('data-view="'+view+'"'));
   assert.doesNotMatch(read('companion/home/preload.js'),/companion:/);
   const main=read('companion/index.js');assert.match(main,/_founderTools/);assert.match(main,/if \(!ok\) reflexStarted = false/);assert.match(main,/Untrusted Companion caller/);
   assert.match(main,/image: imageDataUrl \|\| undefined/);assert.match(main,/desktopWarm/);assert.match(s,/settings:changed/);

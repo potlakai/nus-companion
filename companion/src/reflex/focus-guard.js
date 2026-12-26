@@ -147,7 +147,7 @@ function feedsNamed(phrase, feeds) {
   return out.length ? out : null;
 }
 
-const LEAD = '(?:(?:ok(?:ay)?|alright|hey|please|nus|knot|can you|could you|would you|just)[,.!]?\\s+)*';
+const LEAD = '(?:(?:ok(?:ay)?|alright|hey|please|nus|pip|just click|knot|can you|could you|would you|just)[,.!]?\\s+)*';
 const START = new RegExp('^' + LEAD + '(?:keep me (?:off(?: of)?|away from|out of)|get me off(?: of)?|stay off(?: of)?|block|no more|no)\\s+(.+?)(?:\\s+(for|until|till|while)\\s+(.+?))?[.!?\\s]*$', 'i');
 const BACK = new RegExp('^' + LEAD + '(?:(?:ok|alright|fine|now)[,.]?\\s+)?(?:let me back(?: in| on)?(?:\\s+(?:on|to|into)\\s+[a-z ]{2,30})?|give (?:it|them) back|let me have (?:it|them) back|(?:stop|end|cancel|turn off) (?:the )?focus guard|focus guard off|i(?:\'m| am) done,? let me back)[.!?\\s]*$', 'i');
 

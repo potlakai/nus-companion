@@ -1,0 +1,23 @@
+/* What Pip draws on the lesson card (drawing.js). Every ink is a colour from tokens.css. */
+.dr { display: block; max-width: 100%; height: auto; margin: 0 auto; overflow: visible; }
+.dr-main { --dr-ink: var(--jc-text); }
+.dr-quiet { --dr-ink: var(--jc-text-muted); }
+.dr-accent { --dr-ink: var(--jc-orange); }
+.dr-gold { --dr-ink: var(--jc-gold); }
+/* Curves next to each other: told apart by name as well as by colour. */
+.dr-curve1 { --dr-ink: var(--jc-orange); }
+.dr-curve2 { --dr-ink: var(--jc-info); }
+.dr-curve3 { --dr-ink: var(--jc-success); }
+.dr-curve4 { --dr-ink: var(--jc-highlight); }
+.dr-line { fill: none; stroke: var(--dr-ink); stroke-linecap: round; stroke-linejoin: round; }
+.dr-dash { stroke-dasharray: 5 5; }
+.dr-solid { fill: var(--dr-ink); stroke: none; }
+.dr-soft { fill: var(--dr-ink); fill-opacity: .2; stroke: var(--dr-ink); }
+.dr-open { fill: var(--jc-surface); stroke: var(--dr-ink); }
+.dr-text { fill: var(--dr-ink); font-family: var(--jc-font); font-weight: 500; paint-order: stroke; stroke: var(--jc-surface); stroke-width: 3px; stroke-linejoin: round; }
+.dr-strong { font-weight: 650; }
+.dr-fresh > * { animation: dr-in .3s ease both; animation-delay: var(--dr-at, 0ms); }
+.dr-fresh > .dr-line:not(.dr-dash) { stroke-dasharray: 1; animation: dr-stroke .45s ease both; animation-delay: var(--dr-at, 0ms); }
+@keyframes dr-in { from { opacity: 0; } }
+@keyframes dr-stroke { from { stroke-dashoffset: 1; opacity: 0; } 20% { opacity: 1; } to { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) { .dr-fresh > *, .dr-fresh > .dr-line:not(.dr-dash) { animation: none; stroke-dasharray: none; } .dr-fresh > .dr-dash { stroke-dasharray: 5 5; } }

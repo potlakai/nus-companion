@@ -82,7 +82,7 @@
       case 'review': return t.summary || 'Ready for you to look at.';
       case 'applied': return t.summary || 'Finished.';
       case 'failed': { const d = String((t.error && t.error.detail) || 'Something went wrong.'); return d.charAt(0).toUpperCase() + d.slice(1); }
-      case 'interrupted': return line ? 'Got as far as: ' + line : 'It stopped when Nūs closed.';
+      case 'interrupted': return line ? 'Got as far as: ' + line : 'It stopped when Just Click closed.';
       case 'queued': return t.held ? 'Waiting for you to start it.' : 'After the one before it.';
       default: return '';
     }
@@ -132,7 +132,7 @@
   function keyLabel(accel) {
     // On a Mac: Control, Command and Option (renderer/mac-words.js sets the flag).
     const mac = typeof window !== 'undefined' && !!(window.NusMacWords && window.NusMacWords.mac);
-    if (mac) return String(accel || 'Control+Alt+Space').split('+').map((k) => (k === 'CommandOrControl' ? 'Command' : k === 'Alt' ? 'Option' : k)).join(' + ');
+    if (mac && window.NusTalkKey) return window.NusTalkKey.names(accel || 'Control+Shift+Space', true).join(' + ');
     return String(accel || 'Control+Alt').split('+').map((k) => (k === 'Control' || k === 'CommandOrControl' ? 'Ctrl' : k)).join(' + ');
   }
 
@@ -245,7 +245,7 @@
         more.addEventListener('click', () => { state.expanded = true; render(); });
         foot.appendChild(more);
       } else foot.appendChild(make('span'));
-      foot.appendChild(make('span', 'tp-key', 'Hold ' + keyLabel(state.key) + ' to follow up'));
+      foot.appendChild(make('span', 'tp-key', (state.once ? 'Press ' : 'Hold ') + keyLabel(state.key) + ' to follow up'));
       frag.appendChild(foot);
       return frag;
     }
@@ -348,7 +348,7 @@
       // With nothing listed the Knot's click stays what it always was.
       available() { return state.open || emptyOk || hasListed(); },
       hasListed,
-      setKey(k) { if (k) { state.key = String(k); render(); } },
+      setKey(k, once) { if (k) { state.key = String(k); state.once = !!once; render(); } },
       // The person is partway through something here: a follow-up, or a card only this list is showing.
       typing() { return !!state.draft || !!(doc.activeElement && doc.activeElement.classList && doc.activeElement.classList.contains('tp-follow')); },
       waiting() { return all().some((t) => t.state === 'needs_input'); },

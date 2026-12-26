@@ -8,14 +8,16 @@
   // My list: listCands is what the last paste gave (the page keeps the keys, the
   // boxes only hold the words and dates); listNow is the list as last painted.
   let listCands = [], listNow = null;
-  const titles = { start: 'Dashboard', mynus: 'My Nūs', map: 'Map', saved: 'Saved', folders: 'Folders', settings: 'Settings', feedback: 'Feedback' };
+  const titles = { start: 'Home', mynus: 'My week', saved: 'Saved', folders: 'Files', settings: 'Settings' };
+  // A page opened from inside a section keeps that section lit in the sidebar.
+  const SECTION = { mynus: 'start' };
   // Apple review fix 7: a plain "Saved" is a toast that fades after 3 s; an
   // error stays, next to the control that caused it when there is one.
   let toastTimer = null;
   function toast(text) { const t = $('#toast'); clearTimeout(toastTimer); t.textContent = text || ''; t.hidden = !text; if (text) toastTimer = setTimeout(() => { t.hidden = true; }, 3000); }
   function notice(text, error = false) { if (!error) { clearNotice(); toast(text); return; } $('#notice').textContent = text; $('#notice').classList.add('error'); }
   function clearNotice() { $('#notice').textContent = ''; $('#notice').classList.remove('error'); $$('.row-error').forEach(el => el.remove()); }
-  const ROW = '.key-row,.check,.field,.memory-import,.memory-form,.folder-actions,.start-actions,.item-head,form';
+  const ROW = '.row,.rail-power,.plan-tile,.key-row,.check,.field,.memory-import,.memory-form,.folder-actions,.start-actions,.item-head,form';
   const rowOf = el => el && el.closest ? el.closest(ROW) : null;
   function rowError(el, text) { const row = rowOf(el); if (!row || !row.closest('main')) return false; const next = row.nextElementSibling; const p = next && next.classList.contains('row-error') ? next : document.createElement('p'); p.className = 'row-error'; p.setAttribute('role', 'alert'); p.textContent = text; row.after(p); return true; }
   async function run(fn, button) {
@@ -27,47 +29,95 @@
   // On a Mac the keys say Command, Control and Option (renderer/mac-words.js loads first).
   const MAC_KEYS = !!(window.NusMacWords && window.NusMacWords.mac);
   const chord = s => MAC_KEYS
-    ? String(s || 'Unavailable').replace(/CommandOrControl/g,'Command').replace(/\bCtrl\b/g,'Control').replace(/\bAlt\b/g,'Option')
+    ? (s ? window.NusTalkKey.names(String(s).replace(/\bCtrl\b/g,'Control'),true).join('+') : 'Unavailable')
     : String(s || 'Unavailable').replace(/CommandOrControl|Control/g,'Ctrl').replace(/Return/g,'Enter');
   function paintStatus(s) {
     currentStatus = s;
     if (s.version) $('#app-version').textContent = s.version;
-    $('#companion-state').textContent = s.capturing ? 'Listening to a session' : s.running ? 'The Knot is ready' : 'The Knot is off';
+    $('#companion-state').textContent = s.running ? 'Pip is on' : s.pausedUntil ? 'Pip is paused' : 'Pip is off';
+    document.body.classList.toggle('is-off', !s.running);
     $('#capture-toggle').textContent = s.capturing ? 'Stop listening' : 'Start listening';
-    if (s.stats) paintStats(s.stats);
-    if (s.update) paintUpdate(s.update);
+    paintPower(s);
     if (s.voice) paintVoice(s.voice);
     if (s.speech) paintSpeech(s.speech);
+  }
+  // The off switch and Pause (Settings, Stopping Pip, and the sidebar). The tray has the same two.
+  function paintPower(s) {
+    const until = s.pausedUntil ? new Date(s.pausedUntil).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+    $('#power-state').textContent = s.running ? 'Pip is on' : until ? 'Pip is paused' : 'Pip is off';
+    $('#power-line').textContent = s.running ? 'Off means no listening, no screen reading and no clicking. The same switch is in the ' + (MAC_KEYS ? 'menu bar.' : 'tray icon.') : until ? 'Pip comes back at ' + until + '. Turn the switch on to have it back now.' : 'Pip stays off, even after a restart, until you turn it on.';
+    for (const id of ['#power-toggle', '#rail-toggle']) $(id).setAttribute('aria-checked', String(!!s.running));
+    $('#rail-note').textContent = s.running ? (s.capturing ? 'In a session' : 'Ready') : until ? 'Back at ' + until : 'Not listening';
+    $('#power-pause').disabled = $('#power-stop').disabled = !s.running;
+    $('#show-knot').disabled = !s.running;
+  }
+  $('#rail-toggle').onclick = $('#power-toggle').onclick = e => run(async () => { paintStatus(await api.control(currentStatus && currentStatus.running ? 'off' : 'on')); if (view === 'settings') await plans.refresh(); }, e.currentTarget);
+  $('#power-pause').onclick = e => run(async () => paintStatus(await api.control('pause')), e.currentTarget);
+  $('#power-restart').onclick = e => run(() => api.control('restart'), e.currentTarget);
+  $('#power-quit').onclick = e => run(() => api.control('quit'), e.currentTarget);
+  $('#power-stop').onclick = e => run(async () => { paintStatus(await api.control('stop')); notice('Stopped.'); }, e.currentTarget);
+  const updates = window.JustClickUpdates.mount({ $, api, run });
+  // What Pip runs on (Settings): plans.js paints the tiles; this is how much was asked today.
+  const plans = window.JustClickPlans.mount({ list: $('#plan-list'), api, run, esc, mac: MAC_KEYS });
+  function paintPlan(s) {
+    const u = s.usage;
+    $('#plan-usage').textContent = u && u.requests ? 'Today: ' + u.requests + ' ask' + (u.requests === 1 ? '' : 's') + (u.failed ? ' (' + u.failed + ' failed)' : '') + (u.medianFirstTokenMs != null ? ', first word in about ' + (u.medianFirstTokenMs / 1000).toFixed(1) + ' s' : '') + '. These count toward your own plan.' : '';
+    // Not waited for: asking three tools how they are takes a second or two.
+    plans.refresh().catch(e => notice(String(e.message || e), true));
   }
   // The Knot's own voice row: the switch reflects the setting; the note says
   // installed, downloading (with progress), or how big the one-time download is.
   function paintVoice(v) {
     const box = $('#own-voice'), note = $('#own-voice-note'), prog = $('#own-voice-progress');
     if (!box) return;
-    box.checked = v.voice !== 'system';
+    paintVoiceOffer(v);
+    box.checked = !!v.downloading || v.voice !== 'system';
     if (v.downloading) {
       const pct = v.downloading.total ? Math.round(100 * v.downloading.got / v.downloading.total) : 0;
-      prog.hidden = false; prog.textContent = 'Downloading the voice… ' + pct + '% (' + Math.round(v.downloading.got / 1048576) + ' of ' + Math.round(v.downloading.total / 1048576) + ' MB)';
-      box.disabled = true;
+      prog.hidden = false; prog.textContent = 'Downloading the voice… ' + pct + '% (' + Math.round(v.downloading.got / 1048576) + ' of ' + Math.round(v.downloading.total / 1048576) + ' MB). Turn the switch off to stop it.';
       return;
     }
-    box.disabled = false; prog.hidden = true;
-    note.textContent = v.installed ? (v.ready ? 'Fable is loaded and speaking.' : 'Fable is installed. It loads the moment you press the talk key.') : 'Fable, a soft British voice that runs on this computer. One download of about ' + Math.round((v.modelBytes || 349906910) / 1048576) + ' MB the first time; nothing leaves your machine. Off, the Windows voice speaks.';
+    prog.hidden = true;
+    note.textContent = v.installed ? (v.ready ? 'Loaded and speaking.' : 'On this computer. It loads the moment you press the talk key.')
+      : v.own.installed ? 'Already on this computer, nothing to download. Off, the Windows voice speaks.'
+      : 'Turning this on downloads ' + voiceSize(v) + ', once.' + voiceRoom(v) + ' It runs on this computer, and what it says never leaves it. Off, the Windows voice speaks.';
   }
+  const voiceSize = v => Math.round(v.own.bytes / 1048576) + ' MB';
+  const voiceRoom = v => v.own.free == null ? '' : ' You have ' + (v.own.free >= 1e9 ? (v.own.free / 1e9).toFixed(v.own.free >= 1e10 ? 0 : 1) + ' GB' : Math.floor(v.own.free / 1e6) + ' MB') + ' free.';
+  // Home's card, for somebody who has not chosen a voice yet: the setup was skipped, a download did not
+  // finish, or they came from a version with the voice inside it.
+  let voiceNow = null;
+  function paintVoiceOffer(v) {
+    voiceNow = v;
+    const card = $('#voice-offer'), go = $('#voice-offer-get');
+    card.hidden = !$('#tour-card').hidden || !v || !v.own || v.own.installed || (!!v.saved && !v.downloading);
+    if (card.hidden) return;
+    const d = v.downloading;
+    $('#voice-offer-title').textContent = d ? 'Pip\'s voice is downloading' : 'Give Pip his own voice?';
+    $('#voice-offer-text').textContent = d ? Math.round(d.got / 1048576) + ' of ' + Math.round(d.total / 1048576) + ' MB. ' + (d.got >= d.total ? 'Unpacking it now.' : 'Pip uses your computer\'s voice until it is in.')
+      : 'It is one download of ' + voiceSize(v) + ' and works offline.' + voiceRoom(v) + ' Without it, Pip uses the voice your computer already has.';
+    go.hidden = !!d; go.textContent = 'Download ' + voiceSize(v);
+    $('#voice-offer-no').textContent = d ? 'Stop the download' : 'Keep the computer\'s voice';
+  }
+  async function voiceGet() {
+    if ((await api.voiceStatus()).voice === 'system') await api.settingsSet({ voice: '' });
+    const v = await api.voiceInstall();
+    paintVoice(await api.voiceStatus());
+    if (v.own.installed && v.saved !== 'system') notice('Pip\'s voice is on.');
+  }
+  $('#voice-offer-get').onclick = e => run(voiceGet, e.currentTarget);
+  $('#voice-offer-no').onclick = e => run(async () => { await api.settingsSet({ voice: 'system' }); paintVoice(await api.voiceStatus()); notice('Pip uses your computer\'s voice. You can change it in Settings.'); }, e.currentTarget);
   $('#own-voice').onchange = e => run(async () => {
     const on = e.target.checked;
     if (!on) { await api.settingsSet({ voice: 'system' }); paintVoice(await api.voiceStatus()); notice('Back to the Windows voice.'); return; }
-    let v = await api.voiceStatus();
-    if (!v.installed) { notice('Downloading Fable. The switch turns on by itself when it is in.'); v = await api.voiceInstall('fable'); }
-    if (v.installed) { await api.settingsSet({ voice: 'fable' }); notice('Fable is on.'); }
-    paintVoice(await api.voiceStatus());
-  });
+    try { await voiceGet(); } catch (err) { paintVoice(await api.voiceStatus()); throw err; }
+  }, e.target);
   api.on('home:voice', v => paintVoice(v));
   // The optional speech model row, the same shape as the voice row above.
   function paintSpeech(v) {
     const box = $('#speech-model'), note = $('#speech-model-note'), prog = $('#speech-model-progress');
     if (!box) return;
-    box.checked = v.on;
+    box.checked = v.on && (v.installed || !!v.downloading);
     if (v.downloading) {
       const pct = v.downloading.total ? Math.round(100 * v.downloading.got / v.downloading.total) : 0;
       prog.hidden = false; prog.textContent = 'Downloading the speech model… ' + pct + '% (' + Math.round(v.downloading.got / 1048576) + ' of ' + Math.round(v.downloading.total / 1048576) + ' MB)';
@@ -76,9 +126,10 @@
     }
     box.disabled = false; prog.hidden = true;
     const mem = 'It uses about 800 MB of memory while loaded and lets go after ' + v.idleMinutes + ' quiet minutes.';
-    note.textContent = !v.installed && v.on ? 'Parakeet by NVIDIA (CC-BY-4.0) writes down what you say: it hears you better than the built-in model. It downloads by itself in the background, once (about ' + Math.round(v.modelBytes / 1048576) + ' MB, about 640 MB on disk); until then the built-in Whisper model does it. ' + mem + ' Nothing leaves your machine. Turn this off to keep Whisper and skip the download.'
-      : !v.installed ? 'Parakeet by NVIDIA (CC-BY-4.0), a larger model that runs on this computer and writes down each finished sentence. One download of about ' + Math.round(v.modelBytes / 1048576) + ' MB the first time, about 640 MB on disk. ' + mem + ' Nothing leaves your machine. Off, the built-in Whisper model does it.'
-      : !v.on ? 'Parakeet is installed and off. The built-in Whisper model writes down what you say.'
+    const size = 'about ' + Math.round(v.modelBytes / 1048576) + ' MB';
+    note.textContent = !v.installed && v.on ? 'Its files are no longer on this computer, so Pip hears you with the small Whisper model that came with the app. Turn this on to download them again (' + size + ').'
+      : !v.installed ? 'Pip already hears you with the small Whisper model that came with the app. This larger one, Parakeet by NVIDIA (CC-BY-4.0), usually gets more words right. It is one download of ' + size + ', takes about 640 MB on disk, and uses about 800 MB of memory while loaded; it lets go after ' + v.idleMinutes + ' quiet minutes. Both run on this computer, so your voice never leaves it.'
+      : !v.on ? 'Already downloaded, and off. Pip hears you with the small Whisper model that came with the app. This larger one (Parakeet) usually gets more words right. ' + mem
       : v.failed ? 'Parakeet did not load, so the built-in Whisper model is writing down what you say. Turn this off and on to try again.'
       : v.ready ? 'Parakeet is loaded and listening. ' + mem : 'Parakeet is installed. It loads when you press the talk key. ' + mem;
   }
@@ -91,139 +142,88 @@
     paintSpeech(await api.speechStatus());
   });
   api.on('home:speech', v => paintSpeech(v));
-  // A newer Companion: the card shows once per version until Later or Download.
-  let updateUrl = null, updateOneClick = false;
-  function paintUpdate(u) {
-    const card = $('#update-card');
-    const show = !!(u && u.available && !u.dismissed);
-    card.hidden = !show;
-    if (!show) return;
-    updateUrl = u.available.url || null;
-    updateOneClick = !!u.oneClick;
-    $('#update-title').textContent = 'Nūs Companion ' + u.available.version + ' is out (this is ' + u.current + ').';
-    $('#update-download').textContent = updateOneClick ? 'Update' : 'Download';
-    const busy = u.progress && (u.progress.phase === 'downloading' || u.progress.phase === 'installing');
-    $('#update-download').disabled = !!busy;
-    $('#update-copy').textContent = busy ? (u.progress.phase === 'installing' ? 'Checked. Restarting to update.' : 'Downloading: ' + u.progress.pct + '%.')
-      : u.progress && u.progress.phase === 'failed' ? 'That did not finish, and nothing changed. The release page has it.'
-      : updateOneClick ? 'Nūs restarts in about a minute. Your settings and memory stay.' : 'Download it, quit this one, and run the installer. Your settings and memory stay.';
+  // Dictation: the keys it really has, and what it still needs. Hidden where it cannot work.
+  function paintDictation(d, talk) {
+    const box = $('#dictation'), row = box && box.closest('label'), problem = $('#dictation-problem');
+    if (!row) return;
+    const off = !d || d.available === false;
+    row.hidden = off; row.style.display = off ? 'none' : '';
+    box.checked = !!(d && d.on);
+    const talkKeys = talk && window.NusTalkKey ? window.NusTalkKey.words(talk, MAC_KEYS) : '';
+    if (!off) $('#dictation-note').textContent = 'Pip types what you say, like a keyboard for your voice, and leaves out “um” and “uh”. Click into any text box, hold ' + d.keys + ', speak, and let go. It works offline and does not use your AI plan.' + (talkKeys ? ' To ask Pip a question instead, hold ' + talkKeys + '.' : '');
+    const text = off ? '' : d.problem === 'access' ? 'One more step: Pip may not type in other apps yet. Click Pip in the menu bar, choose Mac permissions, and press Allow beside Accessibility.'
+      : d.problem === 'keys' ? 'Another app is already using the Dictation keys, so they do nothing here. Close that app, then turn this off and on.' : '';
+    problem.textContent = text; problem.hidden = !text;
   }
-  $('#update-download').onclick = e => run(async () => { if (updateOneClick) paintUpdate(await api.updateRun()); else if (updateUrl) await api.openExternal(updateUrl); }, e.currentTarget);
-  $('#update-later').onclick = e => run(async () => { paintUpdate(await api.updateDismiss()); }, e.currentTarget);
-  // The first-run card: the one notice line with its switch, and the one-row
-  // "where did you hear" question. One click on the row and the card is gone.
-  function paintStats(st) {
-    $('#stats-intro').hidden = !st.firstRun;
-    $('#send-stats-intro').checked = st.enabled !== false;
-    $('#send-stats').checked = st.enabled !== false;
-    $('#stats-state').textContent = st.enabled === false ? 'Off. Nothing is sent.' : 'Which features get used, on a random install id. Never your coursework or what you type.';
-  }
-  // The optional account: the Settings card in one of three states, and the
-  // one offer on Saved from the third day the Companion was opened.
-  function paintAccount(a) {
-    if (!a) return;
-    $('#account-out').hidden = a.signedIn || a.signingIn;
-    $('#account-pending').hidden = !a.signingIn;
-    $('#account-in').hidden = !a.signedIn || a.signingIn;
-    $('#account-email').textContent = a.email || 'your Google account';
-    $('#account-detail').textContent = a.offline ? 'Offline. Nūs keeps you signed in and catches up when it can reach the server.' : a.secure === false ? 'This computer has no system encryption, so you stay signed in until Nūs quits.' : '';
-    $('#account-link').textContent = ({ linked: 'This computer is linked to your account.', stats_off: 'Not linked: anonymous usage stats are off on this computer.', unlinked: 'This computer is not linked.', pending: 'Linking this computer when Nūs can reach the server.' })[a.link] || '';
-    $('#account-unlink').hidden = a.link !== 'linked';
-    $('#account-plan').textContent = a.signedIn ? (a.isPro ? 'Plan: Pro' + (a.planUntil ? ' until ' + new Date(a.planUntil).toLocaleDateString() : '') : 'Plan: Free. Everything in Nūs works on it.') : '';
-    $('#account-sync').checked = !!a.syncOn;
-    $('#account-sync-state').textContent = !a.syncOn ? 'Off. Nothing about your settings leaves this computer.' : a.syncOffline ? 'Offline. Changes go up when Nūs can reach the server.' : a.syncLastAt ? 'Last synced ' + new Date(a.syncLastAt).toLocaleString() + '.' : 'Syncing...';
-    $('#account-relink').hidden = a.link !== 'unlinked';
-    const err = a.error || a.linkError || a.syncError || '';
-    $('#account-note').textContent = err;
-    $('#account-note').classList.toggle('error', !!err);
-    $('#account-offer').hidden = !a.offer;
-  }
-  const accountSignIn = e => run(async () => { $('#account-offer').hidden = true; paintAccount(await api.accountSignIn()); }, e.currentTarget);
-  $('#account-signin').onclick = accountSignIn;
-  $('#account-offer-signin').onclick = e => { setView('settings').then(() => $('#account-card').scrollIntoView({ block: 'center' })).catch(() => {}); accountSignIn(e); };
-  $('#account-offer-later').onclick = e => run(async () => { paintAccount(await api.accountDismiss()); }, e.currentTarget);
-  $('#account-cancel').onclick = e => run(async () => { paintAccount(await api.accountCancel()); }, e.currentTarget);
-  $('#account-signout').onclick = e => run(async () => { paintAccount(await api.accountSignOut()); notice('Signed out on this computer.'); }, e.currentTarget);
-  $('#account-unlink').onclick = e => run(async () => { paintAccount(await api.accountUnlink()); }, e.currentTarget);
-  $('#account-relink').onclick = e => run(async () => { paintAccount(await api.accountLink()); }, e.currentTarget);
-  $('#account-delete').onclick = e => run(async () => {
-    if (!confirm('Delete your Nūs account? Your synced settings and links are removed from the server. Nūs keeps working on this computer without an account.')) return;
-    const a = await api.accountDelete(); paintAccount(a); if (a.deleted) notice('Account deleted. Nūs keeps working here as before.');
-  }, e.currentTarget);
-  $('#account-sync').onchange = e => run(async () => { paintAccount(await api.accountSync(e.target.checked)); notice(e.target.checked ? 'Settings sync on.' : 'Settings sync off. Nothing more about your settings is sent.'); }, e.target);
-  api.on('home:account', a => paintAccount(a));
-  // The contact card (companion/src/contact.js): one ask for an email, a few
-  // minutes after something worked. The words come from the main process.
-  // contactHold: a save is under way or its thank-you is up. The main process
-  // pushes the new state (no longer due) before the save call returns, and that
-  // push must not hide the card before the thank-you is seen.
-  let contactHold = false;
-  function paintContact(c) {
-    if (!c || !c.words) return;
-    if (contactHold) return;
-    $('#contact-card').hidden = !c.due;
-    $('#contact-title').textContent = c.words.title;
-    $('#contact-copy').textContent = c.words.body;
-    $('#contact-save').textContent = c.words.button;
-    $('#contact-no').textContent = c.words.no;
-    $('#contact-email').placeholder = c.words.placeholder;
-  }
-  $('#contact-form').onsubmit = e => { e.preventDefault(); contactHold = true; run(async () => {
-    let r = null;
-    try { r = await api.contactGive($('#contact-email').value.trim()); } finally { if (!r || !r.ok) contactHold = false; }
-    $('#contact-note').textContent = r.message || '';
-    $('#contact-note').classList.toggle('error', !r.ok);
-    if (r.ok) { $('#contact-form').hidden = true; setTimeout(() => { contactHold = false; $('#contact-card').hidden = true; }, 6000); }
-  }, $('#contact-save')); };
-  $('#contact-no').onclick = e => run(async () => { paintContact(await api.contactDecline()); }, e.currentTarget);
-  api.on('home:contact', c => paintContact(c));
   async function setView(next) {
+    if(next==='map'){savedMode('map');next='saved';}
     view = next;
+    if(next!=='start')tourInvite(false);
+    const section=SECTION[next]||next;
     $$('.view').forEach(el => el.classList.toggle('active',el.id==='view-'+next));
-    $$('nav button').forEach(el => { el.classList.toggle('active',el.dataset.view===next); if(el.dataset.view===next)el.setAttribute('aria-current','page'); else el.removeAttribute('aria-current'); });
+    $$('nav button').forEach(el => { el.classList.toggle('active',el.dataset.view===section); if(el.dataset.view===section)el.setAttribute('aria-current','page'); else el.removeAttribute('aria-current'); });
     $('#view-title').textContent=titles[next];
     document.body.classList.toggle('home-view',next==='start');
     document.body.classList.toggle('mynus-view',next==='mynus');
+    document.body.classList.toggle('settings-view',next==='settings');
     clearNotice(); toast('');
-    // The stats line and "Where did you hear" are one quiet line at the foot of
-    // the home view
-    // (Apple review fix 9). No other page carries it.
-    $('#start-foot').appendChild($('#stats-intro'));
-    if(next==='start'){await renderStart();await homeView.refresh();}
+    if(next==='start'){await renderStart();await homeView.refresh();await renderWeekStrip();}
     else if(next==='settings')await settings();
-    else if(next==='saved')await renderSaved();
+    else if(next==='saved')await showSaved(savedMode());
     else if(next==='folders')await renderFolders();
-    else if(next==='feedback')await renderFeedback();
     else if(next==='mynus')await renderMyNus();
-    else await renderMap();
   }
-  // My Nus (plan 2026-11-06): numbers about the person, worked out on this
-  // computer (companion/src/my-nus.js).
+  // My week: numbers about the person, worked out on this computer (companion/src/my-nus.js).
+  // A strip at the foot of Home opens the full page; Home stays lit in the sidebar.
+  const DAY_NAMES={Mon:'Monday',Tue:'Tuesday',Wed:'Wednesday',Thu:'Thursday',Fri:'Friday',Sat:'Saturday',Sun:'Sunday'};
+  const thingsDone=n=>n+' thing'+(n===1?'':'s')+' done';
+  const dayClass=d=>(d.used?' used':'')+(d.today?' today':'')+(d.future?' future':'');
+  async function renderWeekStrip(){
+    const s=await api.myNus();if(!s)return;
+    const used=s.week.filter(d=>d.used).length;
+    $('#d-week-days').innerHTML=s.week.map(d=>'<i class="'+dayClass(d).trim()+'">'+esc(d.day[0])+'</i>').join('');
+    $('#d-week-line').textContent=used||s.weekDone?thingsDone(s.weekDone)+', used '+used+' day'+(used===1?'':'s'):'Ask Pip something and your week starts here.';
+    $('#d-week').hidden=false;
+  }
   async function renderMyNus(){
     const s=await api.myNus(); if(!s)return;
     const st=await api.status().catch(()=>({}));
     const name=String((st&&st.name)||'').trim().split(/\s+/)[0];
-    $('#n-title').innerHTML=name?'Your week, <em>'+esc(name)+'.</em>':'Your <em>week.</em>';
+    $('#n-title').textContent=name?'Your week, '+name:'Your week';
     const hm=m=>m>=60?Math.floor(m/60)+'h '+(m%60?String(m%60).padStart(2,'0')+'m':''):m+'m';
     const stat=(b,span,small)=>'<div class="n-stat"><b>'+b+'</b><span>'+span+'</span>'+(small?'<small>'+small+'</small>':'')+'</div>';
     $('#n-stats').innerHTML=
-      stat(s.thingsDone,'things done for you',!s.thingsDone?'your first is one ask away':s.nextMilestone?(s.nextMilestone-s.thingsDone)+' to your '+s.nextMilestone+'th':'')+
+      stat(s.thingsDone,'thing'+(s.thingsDone===1?'':'s')+' done in all',!s.thingsDone?'your first is one ask away':s.nextMilestone?(s.nextMilestone-s.thingsDone)+' to your '+s.nextMilestone+'th':'')+
       stat((s.minutesBack?'~':'')+hm(s.minutesBack),'given back','an estimate')+
       stat(s.feedsBlocked,'feeds kept away',s.weekBlocked+' this week')+
       stat(s.streak.days,'workday'+(s.streak.days===1?'':'s')+' in a row',s.streak.forgiven?'1 day forgiven':'weekends never count');
-    $('#n-week').innerHTML=s.week.map((d,i)=>'<div class="n-day'+(d.used?' used':'')+(d.today?' today':'')+(d.future?' future':'')+'" style="left:calc(6px + (100% - 12px) * '+i+' / 6)"><i></i><span>'+esc(d.day)+'</span></div>').join('');
-    $('#n-uses').innerHTML=s.topUses.length?s.topUses.map(u=>'<li><span>'+esc(u.label)+'</span><span>'+u.count+'</span></li>').join(''):'<li><span class="muted">Ask me anything with the talk key and it shows up here.</span><span></span></li>';
-    const open={busiest_hour:s.busiestHour&&('Busiest hour: <b>'+esc(s.busiestHour)+'</b>'),best_day:s.bestDay&&('Best day: <b>'+esc(s.bestDay)+'</b>'),week_compare:s.weekCompare&&('This week <b>'+s.weekCompare.thisWeek+'</b>, last week <b>'+s.weekCompare.lastWeek+'</b>')};
-    $('#n-unlocks').innerHTML=s.unlocks.map(u=>'<li><span>'+(u.unlocked&&open[u.key]?open[u.key]:esc(u.label))+'</span><span>'+(u.unlocked?'unlocked':u.daysLeft+' more day'+(u.daysLeft===1?'':'s'))+'</span></li>').join('');
+    $('#n-week').innerHTML=s.week.map(d=>'<li class="n-day'+dayClass(d)+'" aria-label="'+(DAY_NAMES[d.day]||esc(d.day))+(d.today?', today':'')+': '+(d.future?'not here yet':d.used?thingsDone(d.wins):'not used')+'"><i aria-hidden="true">'+(d.used?d.wins:'')+'</i><span aria-hidden="true">'+(d.today?'Today':esc(d.day))+'</span></li>').join('');
+    $('#n-week-line').textContent=s.week.some(d=>d.used)?thingsDone(s.weekDone)+' this week. The number in each circle is that day\'s count.':'Ask Pip something and your week starts here.';
+    const row=(label,value,soft)=>'<li><span>'+label+'</span><b'+(soft?' class="soft"':'')+'>'+value+'</b></li>';
+    $('#n-uses').innerHTML=s.topUses.length?s.topUses.map(u=>row(esc(u.label),u.count)).join(''):'<li><span class="muted">Ask Pip anything and it shows up here.</span></li>';
+    const open={busiest_hour:s.busiestHour,best_day:s.bestDay,week_compare:s.weekCompare&&(s.weekCompare.thisWeek+', last week '+s.weekCompare.lastWeek)};
+    $('#n-unlocks').innerHTML=s.unlocks.map(u=>u.unlocked?row(esc(u.label),open[u.key]?esc(open[u.key]):'nothing yet',!open[u.key]):row(esc(u.label),'in '+u.daysLeft+' day'+(u.daysLeft===1?'':'s'),true)).join('');
     const k=s.kept||{};
-    $('#n-kept').innerHTML=[['Things I remember about you',k.memories],['Projects',k.projects],['Walkthroughs I can replay',k.walkthroughs],['Reminders waiting',k.reminders]].map(([l,n])=>'<li><span>'+l+'</span><span>'+(n||0)+'</span></li>').join('');
+    $('#n-kept').innerHTML=[['Things he remembers',k.memories],['Projects',k.projects],['Walkthroughs to replay',k.walkthroughs],['Reminders waiting',k.reminders]].map(([l,n])=>row(l,n||0)).join('');
     $('#n-share').onclick=()=>run(async()=>{
       if(document.fonts&&document.fonts.ready)await document.fonts.ready;
       const c=window.NusShare.draw(s,name);
       const r=await api.shareCard(c.toDataURL('image/png'));
       $('#n-share-note').hidden=false;
-      notice(r&&r.ok?'Copied. Paste it anywhere. A copy is in Pictures, Nūs.':'Could not copy the picture.');
+      notice(r&&r.ok?'Copied. Paste it anywhere. A copy is in Pictures, Just Click.':'Could not copy the picture.');
     });
+  }
+  // Saved is a list or a map of the same things. The switch's last side is remembered; a link to one
+  // thing opens the list without changing that.
+  function savedMode(next) {
+    try { if (next) localStorage.setItem('saved-view', next); return localStorage.getItem('saved-view') === 'map' ? 'map' : 'list'; } catch (_) { return next || 'list'; }
+  }
+  async function showSaved(mode) {
+    const map = mode === 'map';
+    $('#saved-map').hidden = !map; $('#saved-list-view').hidden = map;
+    $('#saved-intro').textContent = map ? 'Drag to arrange. Scroll to zoom. Pick one to open it.' : 'Everything you chose to keep.';
+    $$('[data-mode]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
+    await (map ? renderMap() : renderSaved());
   }
   async function setSaved(next) {
     saved = next;
@@ -231,28 +231,17 @@
     $('#morning-setup-note').hidden = true;
     $$('.saved-view').forEach(el=>el.classList.toggle('active',el.id==='saved-'+next));
     $$('[data-saved]').forEach(el=>{el.classList.toggle('active',el.dataset.saved===next);el.setAttribute('aria-selected',String(el.dataset.saved===next));});
-    await renderSaved();
+    await showSaved('list');
   }
+  // School level and rules (schoolwork.js; companion/src/tutor/rules.js says what each one means).
+  const schoolwork = window.JcSchoolwork ? window.JcSchoolwork.create({ el: $('#schoolwork'), save: p => run(() => api.settingsSet(p)), say: notice }) : null;
   async function settings() {
     const [s,status,intents] = await Promise.all([api.settingsGet(),api.status(),api.intents()]);
+    if (schoolwork) schoolwork.paint(s);
     paintStatus(status);
-    for(const key of ['typesafe','gemini','nvidia','anthropic']) {
-      const set=key==='typesafe' ? status.reflex.key : s.keys[key];
-      $('#'+key+'-state').textContent=set ? 'Set'+(key==='typesafe'?' · '+status.reflex.keySource:'') : 'Not set';
-      $('#'+key+'-state').classList.toggle('set',!!set);
-    }
-    $('#cli-state').textContent=status.ai.cli?'Found':'Not found';$('#cli-state').classList.toggle('set',!!status.ai.cli);
-    $('#claude-status').textContent=status.ai.cli?'Claude Code is installed. If it is signed in, it answers and points with no key.':'Not installed. Not needed if you have a Gemini, Nvidia or Anthropic key.';
-    const pub=status.publik||{on:false},viaPublik=!!(pub.on&&pub.choice==='publik');$('#publik-row').hidden=!pub.on;$('#use-own-key').checked=!viaPublik;paintPublikAccount(pub);
-    // Voice commands run on the built-in rules with no key (src/reflex/rules.js), so this step is
-    // never "Not set". A saved TypeSafe key is named beside it; it is optional.
-    const answersOk=!!(viaPublik||s.keys.gemini||s.keys.nvidia||s.keys.anthropic||status.ai.cli);
-    $('#step-voice').textContent=status.reflex.key?'Ready · TypeSafe':'Ready';$('#step-voice').classList.add('set');
-    $('#typesafe-state').textContent=status.reflex.key?'Set · '+status.reflex.keySource:'Optional';
-    $('#step-answers').textContent=answersOk?'Ready'+(viaPublik?' · publik':s.keys.gemini?' · Gemini':s.keys.anthropic?' · Anthropic':s.keys.nvidia?' · Nvidia':' · Claude Code'):'Not set';$('#step-answers').classList.toggle('set',answersOk);
-    $('#voice-status').textContent='Whisper engine: '+(status.voice.whisper?'found':'missing')+' · Speech model: '+(status.voice.model?'found':'missing');
-    $('#ptt-live').textContent=chord(status.ptt.accelerator);
-    $('#ptt-input').placeholder=chord(status.ptt.accelerator);
+    paintPlan(status);
+    $('#voice-status').textContent=status.voice.whisper&&status.voice.model?'Pip can hear you. The speech model came with the app and runs on this computer.':'Pip cannot hear you: the speech model is missing from this copy of Just Click. You can still click Pip and type.';
+    paintTalkKey();
     $('#open-mic').checked=!!s.openMic;
     fillMics(s);
     $('#persist-transcripts-home').checked=s.persistTranscripts!==false;
@@ -261,27 +250,29 @@
     $('#knot-display').innerHTML='<option value="">Primary display</option>'+status.displays.map(d=>'<option value="'+d.id+'">'+esc(d.label)+'</option>').join('');
     $('#knot-display').value=s.knotDisplayId??'';
     $('#hide-from-capture').checked=!!status.contentProtection;$('#hide-from-capture').disabled=!!status.captureForcedOff;
-    $('#protection-state').textContent=status.captureForcedOff?'Forced off for this launch by the environment.':status.contentProtection?'On. The Knot says "hidden from shares".':'Off. The Knot says "visible in shares".';
-    $('#speak-replies-home').checked=!!s.speakReplies;$('#sounds').checked=s.sounds!==false;if($('#draw-on-screen'))$('#draw-on-screen').checked=s.drawOnScreen!==false;$('#channel-messages').checked=s.channelMessages!==false;$('#start-with-windows').checked=s.startWithWindows===true;$('#morning-greeting').checked=s.morningGreeting!==false;$('#greeting-spoken').checked=s.greetingSpoken!==false;$('#greeting-delay').value=String([120,180].includes(Number(s.greetingDelay))?Number(s.greetingDelay):0);
-    $('#focus-guard').checked=s.focusGuard===true;$('#hands').checked=s.hands===true;if($('#dictation'))$('#dictation').checked=!!(s._dictation&&s._dictation.on);$('#tasks').checked=s.tasks===true;$('#knot-island').checked=s.knotIsland===true;if(document.activeElement!==$('#focus-feeds'))$('#focus-feeds').value=(Array.isArray(s.focusGuardFeeds)?s.focusGuardFeeds:[]).join(', ');
-    const spend=status.assignmentSpend;
-    // Today's requests from the usage ledger, in front of the assignment-mode cap line.
-    const u=status.usage;
-    const usageLine=u&&u.requests?'Today: '+u.requests+' model request'+(u.requests===1?'':'s')+(u.failed?' ('+u.failed+' failed)':'')+(u.medianFirstTokenMs!=null?', first word in '+(u.medianFirstTokenMs/1000).toFixed(1)+' s (median)':'')+(u.costUsd?', about $'+u.costUsd.toFixed(2)+' at API prices':'')+'. ':'';
-    $('#assignment-spend').textContent=usageLine+(spend&&spend.attempts?'Assignment mode today: '+spend.attempts+' model calls, about $'+spend.usd.toFixed(2)+' of the $'+spend.capUsd+' daily cap on your Anthropic key. Claude Code and Gemini have no cap.':'Assignment mode has a $3 daily cap when it runs on your own Anthropic key. Claude Code and Gemini have no cap.');
-    const keys=[['Talk',status.ptt.accelerator],['Select and ask','Ctrl+Shift+T'],['Show or hide','Ctrl+Shift+Space'],['Hide now','Ctrl+Shift+X']];
+    $('#protection-state').textContent=status.captureForcedOff?'Forced off for this launch by the environment.':status.contentProtection?'On. Pip says "hidden from shares".':'Off. Pip says "visible in shares".';
+    $('#speak-replies-home').checked=!!s.speakReplies;$('#sounds').checked=s.sounds!==false;if($('#draw-on-screen'))$('#draw-on-screen').checked=s.drawOnScreen!==false;$('#exam-shutoff').checked=s.examShutoff!==false;$('#update-checks').checked=s.updateChecks!==false;$('#web-lookups').checked=s.webLookups!==false;$('#start-with-windows').checked=s.startWithWindows===true;$('#morning-greeting').checked=s.morningGreeting!==false;$('#greeting-spoken').checked=s.greetingSpoken!==false;$('#greeting-delay').value=String([120,180].includes(Number(s.greetingDelay))?Number(s.greetingDelay):0);
+    $('#focus-guard').checked=s.focusGuard===true;$('#hands').checked=s.hands===true;paintDictation(s._dictation,status.ptt.accelerator);$('#tasks').checked=s.tasks===true;$('#knot-island').checked=s.knotIsland===true;if(document.activeElement!==$('#focus-feeds'))$('#focus-feeds').value=(Array.isArray(s.focusGuardFeeds)?s.focusGuardFeeds:[]).join(', ');
+    const keys=[['Talk',status.ptt.accelerator],...(s._dictation&&s._dictation.on&&s._dictation.accelerator?[['Dictate',s._dictation.accelerator]]:[]),[/mac/i.test(navigator.platform)?'Circle and ask':'Select and ask','Ctrl+Shift+T'],['Show or hide',MAC_KEYS?'Ctrl+Shift+P':'Ctrl+Shift+Space'],['Hide now','Ctrl+Shift+X']];
     $('#hotkeys').innerHTML=keys.map(([label,key])=>'<dt>'+esc(label)+'</dt><dd>'+esc(chord(key))+'</dd>').join('');
     $('#intent-list').innerHTML=Object.entries(intents).filter(([key])=>key!=='none').map(([key,label])=>'<dt>'+esc(key.replaceAll('_',' '))+'</dt><dd>'+esc(label)+'</dd>').join('');
     await renderMemory();
   }
-  // What Nūs knows: one row per fact, sources in small print, private ones masked.
+  // What Pip knows: notes-list.js draws it, in groups.
+  const notes = window.JustClickNotes.mount({ list: $('#memory-list'), esc });
+  const AI_NAMES = { chatgpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini', ai: 'another AI' };
+  let memoryImports = {};
+  // The button clears the assistant picked beside it, so it names that one.
+  function paintForgetSource() {
+    const source=$('#memory-source').value;
+    $('#memory-forget-source').hidden=!memoryImports[source];
+    $('#memory-forget-source').textContent='Remove everything from '+AI_NAMES[source];
+  }
   async function renderMemory(panel) {
     const p=panel||await api.memoryPanel();
-    const rows=p.facts||[];
-    $('#memory-list').innerHTML=rows.length?rows.map(f=>'<div class="item-head memory-row"><p><strong>'+esc(f.label)+'</strong> '+esc(f.value)+(f.sensitive?' <span class="badge">private</span>':'')+'<br><small class="muted">'+esc((f.sources||[]).join(', '))+'</small></p><button data-memory-remove="'+esc(f.id)+'" class="quiet">Forget</button></div>').join(''):'<p class="empty">Nothing saved yet. Add a fact below, or say "remember ..." to the Knot.</p>';
-    const imports=Object.entries(p.imports||{});
-    $('#memory-forget-source').hidden=!imports.length;
-    if(imports.length)$('#memory-forget-source').textContent='Remove imported ('+imports.map(([s,i])=>s+' '+i.added).join(', ')+')';
+    notes.paint(p);
+    memoryImports=p.imports||{};
+    paintForgetSource();
     await renderRecall();
   }
   // Your notes and AI chats (companion/src/recall): counts, the notes folder, imports.
@@ -314,14 +305,14 @@
     if(seq!==searchSeq)return;
     // Empty: say what actually starts a conversation (Apple review fix 5), with the live talk key.
     const talk=chord(currentStatus&&currentStatus.ptt&&currentStatus.ptt.accelerator);
-    $('#history-sessions').innerHTML=sessions.length?sessions.map(s=>'<button class="history-session'+(selectedSession===s.id?' active':'')+'" data-session="'+s.id+'"><strong>'+esc((s.title||s.first_line||'Session').slice(0,80))+'</strong><small>'+esc(new Date(s.started_at).toLocaleString())+' · '+s.message_count+' lines</small></button>').join(''):(q?'<p class="empty">No matching sessions.</p>':'<div class="empty"><p>Hold '+esc(talk)+' and ask the Knot something. Conversations show up here.</p><button data-show-knot class="quiet">Show the Knot</button></div>');
+    $('#history-sessions').innerHTML=sessions.length?sessions.map(s=>'<button class="history-session'+(selectedSession===s.id?' active':'')+'" data-session="'+s.id+'"><strong>'+esc((s.title||s.first_line||'Session').slice(0,80))+'</strong><small>'+esc(new Date(s.started_at).toLocaleString())+' · '+s.message_count+' lines</small></button>').join(''):(q?'<p class="empty">No matching sessions.</p>':'<div class="empty"><p>'+(currentStatus&&currentStatus.ptt&&currentStatus.ptt.once?'Press ':'Hold ')+esc(talk)+' and ask Pip something. Conversations show up here.</p><button data-show-knot class="quiet">Show Pip</button></div>');
   }
   async function detail(id) {
     selectedSession=Number(id);await history();
     const [messages,sessions]=await Promise.all([api.messages(selectedSession),api.sessions()]);
     const session=sessions.find(s=>s.id===selectedSession);
     if(!session)return;
-    const names={you:'Me',them:'Them',nus:'Nūs'};
+    const names={you:'Me',them:'Them',nus:'Just Click'};
     $('#history-detail').innerHTML='<div class="hist-head"><div><h3>'+esc(session.title||'Session')+'</h3><small>'+esc(new Date(session.started_at).toLocaleString())+(session.audio_path?' · Audio retained':'')+'</small></div><button id="export-session">Export</button></div>'+messages.map(m=>'<div class="hist-line"><span class="hist-who">'+esc(names[m.channel]||m.channel)+'</span><span class="hist-time">'+esc(new Date(m.ts).toLocaleTimeString())+'</span><p>'+esc(m.text)+'</p></div>').join('');
   }
   // Reminders and timers the Knot is holding: what, when, and a remove button.
@@ -364,7 +355,7 @@
     $('#diary-list').innerHTML=rows.length?[...days.values()].map(d=>'<section class="glass card diary-day"><h3 class="card-label">'+esc(d.label)+'</h3>'+d.rows.map(r=>{
       const meta=[DIARY_KIND[r.kind]||'',r.app||'',stamp(r.at,{hour:'numeric',minute:'2-digit'})].filter(Boolean).map(esc).join(' · ');
       return '<div class="item-head diary-row"><p>'+esc(r.text)+(meta?'<br><small class="muted">'+meta+'</small>':'')+'</p><button data-diary-remove="'+esc(r.id)+'" class="quiet">Delete</button></div>';
-    }).join('')+'</section>').join(''):(p.on===true?'<p class="empty">Nothing yet. What you ask Nūs shows up here, so it can pick up where you left off.</p>':'<p class="empty">The diary is off. Nothing new is kept.</p>');
+    }).join('')+'</section>').join(''):(p.on===true?'<p class="empty">Nothing yet. What you ask Pip shows up here, so it can pick up where you left off.</p>':'<p class="empty">The diary is off. Nothing new is kept.</p>');
   }
   // Watches: what each looks for and where, when it last looked, what it found.
   function paintWatches(rows) {
@@ -376,7 +367,7 @@
         +'<p class="muted">'+(last?'Last checked '+esc(last):'Not checked yet')+'</p>'
         +(found.length?'<ul class="watch-found">'+found.map(f=>'<li>'+esc(f.text)+'<br><small class="muted">'+[f.word?'“'+esc(f.word)+'”':'',esc(stamp(f.at))].filter(Boolean).join(' · ')+'</small></li>').join('')+'</ul>':'<p class="muted">Nothing found yet.</p>')
         +'</article>';
-    }).join(''):'<div class="empty"><p>No watches yet. Ask the Knot by voice, for example:</p><p>“Watch my Gmail for OA or online assessment”<br>“Tell me when anything mentions internship”</p></div>';
+    }).join(''):'<div class="empty"><p>No watches yet. Ask Pip by voice, for example:</p><p>“Watch my Gmail for OA or online assessment”<br>“Tell me when anything mentions internship”</p></div>';
   }
   // A calendar day written out for the person to check: "Friday, December 4".
   // Built from its three numbers, so the time zone can never shift the day, and
@@ -435,7 +426,7 @@
         +(open.length?open.map(t=>listTask(t,canEdit)).join(''):'<p class="muted">Nothing open here.</p>')
         +(finished.length?'<details class="list-done" data-done-of="'+id+'"><summary>Done ('+finished.length+')</summary>'+finished.map(t=>listTask(t,false)).join('')+'</details>':'')
         +'</article>';
-    }).join(''):'<p class="empty">Nothing yet. Paste a list above, or tell the Knot: add send the report by Friday to my list.</p>';
+    }).join(''):'<p class="empty">Nothing yet. Paste a list above, or tell Pip: add send the report by Friday to my list.</p>';
   }
   async function renderSaved() {
     paintReminders(await api.reminders());
@@ -455,14 +446,14 @@
     } else if(saved==='activity') {
       // What the Knot asked an AI for, newest first: when, what, how it went, how long, which AI, cost.
       const a=await api.activity();
-      $('#saved-activity').innerHTML='<p class="activity-today">'+esc(a.today.line)+'</p>'+(a.rows.length?'<div class="activity-scroll"><table class="activity-table"><thead><tr><th>When</th><th>What</th><th>Result</th><th>Took</th><th>AI</th><th>Cost</th><th>Details</th></tr></thead><tbody>'+a.rows.map(r=>'<tr class="'+(r.ok?'':'not-ok')+'"><td>'+esc(r.when)+'</td><td>'+esc(r.feature)+'</td><td>'+esc(r.outcome)+'</td><td>'+esc(r.seconds)+'</td><td>'+esc(r.model)+'</td><td>'+esc(r.cost)+'</td><td class="activity-note">'+esc(r.note)+'</td></tr>').join('')+'</tbody></table></div><p class="muted">The last '+a.rows.length+' requests. Kept only on this computer. Cost is an estimate at API prices; Claude Code on your own plan and free Gemini keys are not charged per request.</p>':'<p class="empty">Nothing yet. Ask the Knot something and it shows up here.</p>');
+      $('#saved-activity').innerHTML='<p class="activity-today">'+esc(a.today.line)+'</p>'+(a.rows.length?'<div class="activity-scroll"><table class="activity-table"><thead><tr><th>When</th><th>What</th><th>Result</th><th>Took</th><th>AI</th><th>Details</th></tr></thead><tbody>'+a.rows.map(r=>'<tr class="'+(r.ok?'':'not-ok')+'"><td>'+esc(r.when)+'</td><td>'+esc(r.feature)+'</td><td>'+esc(r.outcome)+'</td><td>'+esc(r.seconds)+'</td><td>'+esc(r.model)+'</td><td class="activity-note">'+esc(r.note)+'</td></tr>').join('')+'</tbody></table></div><p class="muted">The last '+a.rows.length+' requests. Kept only on this computer. They count toward the limits of your own Claude plan; nothing is billed per request.</p>':'<p class="empty">Nothing yet. Ask Pip something and it shows up here.</p>');
     } else {
       const rows=await api.notes();$('#saved-notes').innerHTML=rows.length?rows.map(n=>'<p class="card glass note">'+esc(n.replace(/^- /,''))+'</p>').join(''):'<p class="empty">Say “remember that” followed by your note.</p>';
     }
   }
   async function renderFolders() {
     const rows=await api.folders();
-    $('#folder-list').innerHTML=rows.length?rows.map(f=>'<article class="card glass folder-card" data-folder="'+esc(f.id)+'"><div class="item-head"><h3>'+esc(f.label)+'</h3><span class="badge '+(f.enabled?'set':'')+'">'+(f.enabled?'Enabled':'Off')+'</span></div><p class="folder-path">'+esc(f.path)+'</p><p class="folder-meta">'+f.files+' files · '+(f.bytes/1024).toLocaleString(undefined,{maximumFractionDigits:0})+' KB · '+(f.indexedAt?'Indexed '+esc(new Date(f.indexedAt).toLocaleString()):'Not indexed')+'</p><div class="folder-actions"><label class="check"><input type="checkbox" data-folder-toggle="'+esc(f.id)+'" '+(f.enabled?'checked':'')+'>Use as context</label><button data-reindex="'+esc(f.id)+'">Reindex</button><button data-remove="'+esc(f.id)+'">Remove</button></div></article>').join(''):'<div class="card glass empty">Your memory starts here.<br>Add a folder of things you want Nūs to know.</div>';
+    $('#folder-list').innerHTML=rows.length?rows.map(f=>'<article class="card glass folder-card" data-folder="'+esc(f.id)+'"><div class="item-head"><h3>'+esc(f.label)+'</h3><span class="badge '+(f.enabled?'set':'')+'">'+(f.enabled?'Enabled':'Off')+'</span></div><p class="folder-path">'+esc(f.path)+'</p><p class="folder-meta">'+f.files+' files · '+(f.bytes/1024).toLocaleString(undefined,{maximumFractionDigits:0})+' KB · '+(f.indexedAt?'Indexed '+esc(new Date(f.indexedAt).toLocaleString()):'Not indexed')+'</p><div class="folder-actions"><label class="check"><input type="checkbox" data-folder-toggle="'+esc(f.id)+'" '+(f.enabled?'checked':'')+'>Use as context</label><button data-reindex="'+esc(f.id)+'">Reindex</button><button data-remove="'+esc(f.id)+'">Remove</button></div></article>').join(''):'<div class="card glass empty">Your memory starts here.<br>Add a folder of things you want Just Click to know.</div>';
   }
   async function renderMap() {
     const [folders,routines,keeps,sessions,prefs]=await Promise.all([api.folders(),api.routines(),api.keeps(),api.sessions(),api.mapGet()]);
@@ -476,61 +467,61 @@
     else {const item=node.type==='routine'?$$('[data-routine]').find(e=>e.dataset.routine===node.savedAt):$$('[data-app]').find(e=>e.dataset.app===node.app);item?.scrollIntoView({block:'center'});item?.classList.add('highlight');}
   });
   $$('nav button').forEach(b=>b.onclick=()=>run(()=>setView(b.dataset.view)));
+  $$('[data-mode]').forEach(b=>b.onclick=()=>run(()=>showSaved(savedMode(b.dataset.mode))));
+  $('#d-week').onclick=()=>run(()=>setView('mynus'));
+  $('#n-back').onclick=()=>run(()=>setView('start'));
   $$('[data-saved]').forEach(b=>b.onclick=()=>run(()=>setSaved(b.dataset.saved)));
   $$('[data-url]').forEach(b=>b.onclick=()=>run(()=>api.openExternal(b.dataset.url)));
   $('#show-knot').onclick=()=>run(()=>api.control('show'));
   $('#tutorial').onclick=()=>run(()=>api.control('tutorial'));
   $('#capture-toggle').onclick=e=>run(async()=>paintStatus(await api.control('capture')),e.currentTarget);
-  $('#key-form').onsubmit=e=>{e.preventDefault();run(async()=>{
-    const keys={};for(const k of ['typesafe','gemini','nvidia','anthropic']){const input=$('#key-'+k+'-home');if(input.value.trim())keys[k]=input.value.trim();}
-    if(Object.keys(keys).length)await api.settingsSet({apiKeys:keys});
-    for(const k of ['typesafe','gemini','nvidia','anthropic'])$('#key-'+k+'-home').value='';
-    await settings();notice(Object.keys(keys).length?'Keys saved. Checking them now.':'Nothing to save.');
-    // A bad key is caught at entry, not on the next ask.
-    for(const k of Object.keys(keys))await testKey(k);
-  },e.submitter);};
-  $$('[data-clear]').forEach(b=>b.onclick=()=>run(async()=>{await api.settingsSet({apiKeys:{[b.dataset.clear]:''}});await settings();notice(b.dataset.clear==='typesafe'?'Saved TypeSafe key cleared. An environment key, if present, still takes priority.':'Saved key cleared.');},b));
-  // Test buttons: one round trip per key, the result lands on that row's badge.
-  const testLabels={typesafe:'Voice',gemini:'Gemini',nvidia:'Nvidia',anthropic:'Anthropic',cli:'Claude Code'};
-  async function testKey(which){
-    const badge=$('#'+(which==='cli'?'cli-state':which+'-state'));
-    // The note sits directly under the row it is about.
-    $('[data-test="'+which+'"]').closest('.key-row').after($('#test-note'));
-    badge.textContent='Testing…';badge.classList.remove('ok','bad');$('#test-note').textContent='';
-    const r=(await api.keysTest(which))[which];
-    badge.textContent=r.ok?'Working · '+r.ms+' ms':r.error==='no key'?'Not set':r.error==='not installed'?'Not found':'Failed';
-    badge.classList.toggle('ok',!!r.ok);badge.classList.toggle('bad',!r.ok&&r.error!=='no key'&&r.error!=='not installed');
-    // One plain sentence (Apple review fix 4); the provider's own text only behind Details.
-    if(!r.ok&&r.error&&r.error!=='no key'&&r.error!=='not installed')$('#test-note').innerHTML=esc(testLabels[which]+': '+(r.message||r.error))+(r.message?'<details><summary>Details</summary><span>'+esc(r.error)+'</span></details>':'');
-  }
-  // Test on a freshly pasted key saves it first. Before, Test read only the saved
-  // key, so a pasted but unsaved one showed "Not set" (feedback 209 and 246).
-  async function saveTyped(which){
-    const input=$('#key-'+which+'-home');const v=input&&input.value.trim();
-    if(!v)return;
-    await api.settingsSet({apiKeys:{[which]:v}});input.value='';await settings();
-  }
-  $$('[data-test]').forEach(b=>b.onclick=()=>run(async()=>{await saveTyped(b.dataset.test);await testKey(b.dataset.test);},b));
   // -------- Get started: the tour (companion/src/tour.js, run by the Knot) --------
   // One card. The tour itself runs on the overlay, over the person's screen.
-  function paintStartNav(st){$('#tour-card').hidden=!(st&&(st.show||st.running));}
-  function paintTour(st){paintStartNav(st);$('#tour-state').textContent=st.running?'The tour is running on your screen, step '+st.step+' of '+(st.of||11)+'.':st.done?'Tour done. Quick tour in the corner starts it again.':'';$('#tour-start').textContent=st.running?'Show the tour':st.done?'Take it again':'Start the tour';$('#tour-skip').hidden=!!(st.done||st.running);}
+  function paintStartNav(st){$('#tour-card').hidden=!(st&&(st.show||st.running));if(voiceNow)paintVoiceOffer(voiceNow);const card=$('#tour-card');$('#tour-title').textContent=st&&st.running?'Meet Pip':'Start here: meet Pip';card.classList.toggle('running',!!(st&&st.running));if(card.hidden||st.running)tourInvite(false);}
+  // Straight after the permissions: the rest of the window steps back until the introduction is answered.
+  function tourInvite(on){document.body.classList.toggle('tour-invite',on);if(on){$('.d-scroll').scrollTop=0;$('#tour-start').focus();}}
+  function paintTour(st){paintStartNav(st);$('#tour-state').textContent=st.running?'The introduction is running on your screen'+(st.step?', step '+st.step+' of '+st.of:'')+'.':st.done?'Introduction done. Quick tour in the corner starts it again.':'';$('#tour-start').textContent=st.running?'Show it':st.done?'Take it again':'Start the introduction';$('#tour-skip').hidden=!!(st.done||st.running);}
   async function renderStart(){paintTour(await api.tourState());}
   $('#tour-start').onclick=e=>run(async()=>{paintTour(await api.tourStart());},e.currentTarget);
   $('#tour-skip').onclick=e=>run(async()=>{paintTour(await api.tourSkip());await setView('start');},e.currentTarget);
   api.on('home:tour',st=>{paintTour(st);});
-  api.on('home:view',p=>run(async()=>{await setView(p&&(p.view==='settings'||p.view==='feedback'||p.view==='mynus')?p.view:view);if(p&&p.view==='feedback')$('#feedback-message').focus();const target=p&&p.section==='keys'?$('#keys-card'):null;if(target)target.scrollIntoView({block:'start',behavior:'smooth'});}));
-  // Feedback page: a kind, the person's words, an optional reply address.
-  // Sent now, or kept on this computer and sent when Nūs can reach the server.
-  let feedbackKind='other';
-  function feedbackNote(text,cls){const n=$('#feedback-note');n.textContent=text||'';n.className='muted'+(cls?' '+cls:'');}
-  async function renderFeedback(){const st=await api.feedbackStatus();feedbackNote(st&&st.waiting?(st.waiting===1?'1 note is':st.waiting+' notes are')+' waiting to send. They go as soon as Nūs can reach the server.':'');}
-  $('#feedback-form .source-row').onclick=e=>{const b=e.target.closest('[data-kind]');if(!b)return;feedbackKind=b.dataset.kind;$$('#feedback-form [data-kind]').forEach(x=>{const on=x===b;x.classList.toggle('on',on);x.setAttribute('aria-checked',String(on));});};
-  $('#feedback-form').onsubmit=e=>{e.preventDefault();const message=$('#feedback-message').value.trim();if(!message){feedbackNote('Write a line first.','error');$('#feedback-message').focus();return;}
-    run(async()=>{feedbackNote('Sending...');const r=await api.feedbackSend({kind:feedbackKind,message,email:$('#feedback-email').value.trim()});
-      $('#feedback-message').value='';
-      feedbackNote(r&&r.delivered?'Sent. Thank you. Pranav reads every note.':'Saved on this computer. It goes to Pranav as soon as Nūs can reach him.','ok');},e.submitter);};
-  $('#ptt-form').onsubmit=e=>{e.preventDefault();run(async()=>{const r=await api.setPtt($('#ptt-input').value);if(!r.ok)throw new Error(r.error||'No talk key could be registered.');await settings();notice(r.fallback?'Requested key was unavailable. Live key: '+chord(r.accelerator):'Talk key updated.');},e.submitter);};
+  api.on('home:view',p=>run(async()=>{await setView(p&&(p.view==='settings'||p.view==='mynus'||p.view==='start')?p.view:view);if(p&&p.invite&&!$('#tour-card').hidden)tourInvite(true);const target=p&&(p.section==='plan'||p.section==='keys')?$('#plan-card'):p&&p.section==='schoolwork'?$('#schoolwork-card'):p&&p.section==='updates'?$('#updates-card'):null;if(target)target.scrollIntoView({block:'start',behavior:'smooth'});}));
+  // The keys that call Pip: press Change, then the new keys. talk-key.js reads and checks them; main
+  // checks again and says no if another app holds them.
+  const pttNote=()=>currentStatus&&currentStatus.ptt&&currentStatus.ptt.once?'Press in any app, talk, and press again to send.':'Hold them in any app, talk, and let go to send.';
+  // Hold, or press once and again (Mac). One key alone is always press once: main cannot see it let go.
+  function paintTalkKey(){
+    const p=currentStatus&&currentStatus.ptt;if(!p)return;
+    $('#ptt-live').textContent=chord(p.accelerator);
+    if(!pttRecording&&!pttSaid)$('#ptt-note').textContent=pttNote();
+    $('#ptt-once-row').hidden=!MAC_KEYS;
+    if(!MAC_KEYS)return;
+    $('#ptt-once').checked=!!p.once;$('#ptt-once').disabled=!!p.alone||!!p.openMic;
+    $('#ptt-once-note').textContent=p.openMic?'Open mic already works this way.':p.alone?'One key alone always works this way. To hold instead, choose keys with Control, Option, Shift or Command.':'Press to start, and again to send. Off, you hold the keys while you talk.';
+  }
+  let pttSaid=false;   // the row is telling them how the change went
+  let pttRecording=false;
+  const pttRecord=on=>{pttRecording=on;pttSaid=false;api.recordPtt(on);$('#ptt-recording').hidden=!on;$('#ptt-change').hidden=on;$('#ptt-live').classList.toggle('recording',on);$('#ptt-note').textContent=on?(MAC_KEYS?'Press the new keys now, all together. Like Option and an arrow, or a function key alone.':'Press the new keys now, all together.'):pttNote();};
+  const pttTake=accel=>run(async()=>{
+    const before=currentStatus&&currentStatus.ptt&&currentStatus.ptt.accelerator;
+    const r=await api.setPtt(accel);
+    if(!r.ok){$('#ptt-note').textContent=r.error||'Those keys could not be used. Try others.';return;}
+    if(r.fallback&&before&&before!==accel){await api.setPtt(before);$('#ptt-note').textContent='Another app already has those keys. Try others.';return;}
+    pttRecord(false);await settings();pttSaid=true;$('#ptt-note').textContent=r.warn?'Saved. '+r.warn:'Saved. '+pttNote();
+  });
+  $('#ptt-once').addEventListener('change',()=>{pttSaid=false;});
+  $('#ptt-change').onclick=()=>pttRecord(true);
+  $('#ptt-cancel').onclick=()=>pttRecord(false);
+  $('#ptt-usual').onclick=()=>pttTake(currentStatus.ptt.usual);
+  window.addEventListener('blur',()=>{if(pttRecording)pttRecord(false);});
+  window.addEventListener('keydown',e=>{
+    if(!pttRecording||e.key==='Tab'||(e.key==='Enter'||e.key===' ')&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.shiftKey)return;
+    e.preventDefault();e.stopPropagation();
+    if(e.key==='Escape'){pttRecord(false);return;}
+    if(e.repeat)return;
+    const k=window.NusTalkKey.fromEvent(e,MAC_KEYS);
+    if(k.error)$('#ptt-note').textContent=k.error;else if(k.accelerator)pttTake(k.accelerator);
+  },true);
   // Settings, Voice, Microphone (companion/renderer/mic-devices.js, the same list the Knot reads).
   // Picking one saves it; the Knot's open mic moves to it. Test opens it for a few seconds and
   // shows the level, so a silent one is plain before the first ask.
@@ -544,11 +535,11 @@
     if(pick.why==='missing')rows.push({id:micSaved.micDeviceId,label:(micSaved.micDeviceLabel||'Your microphone')+' (not plugged in)'});
     sel.innerHTML=rows.map(d=>'<option value="'+esc(d.id)+'">'+esc(d.label)+'</option>').join('');
     sel.value=pick.why==='missing'?micSaved.micDeviceId:pick.id;
-    if(!micTest)$('#mic-note').textContent=!found.list.length?'No microphone found. Plug one in, or type to the Knot: click it and type.':pick.why==='missing'?'That one is not plugged in. The Windows default listens until it is back.':'The Knot listens with this one. Plug in a new one and it shows up here.';
+    if(!micTest)$('#mic-note').textContent=!found.list.length?'No microphone found. Plug one in, or type to Pip: click it and type.':pick.why==='missing'?'That one is not plugged in. The Windows default listens until it is back.':'Pip listens with this one. Plug in a new one and it shows up here.';
   }
   if($('#mic-select'))$('#mic-select').onchange=e=>run(async()=>{
     const opt=e.target.selectedOptions[0],id=e.target.value,label=id&&opt?opt.textContent.replace(/ \(not plugged in\)$/,''):'';
-    micSaved={micDeviceId:id,micDeviceLabel:label};await api.settingsSet(micSaved);notice('Saved. The Knot listens with '+(id?label:'the Windows default')+'.');
+    micSaved={micDeviceId:id,micDeviceLabel:label};await api.settingsSet(micSaved);notice('Saved. Pip listens with '+(id?label:'the Windows default')+'.');
     if(micTest)stopMicTest();
   },e.target);
   function stopMicTest(){if(!micTest)return;clearInterval(micTest.timer);clearTimeout(micTest.end);try{micTest.stream.getTracks().forEach(t=>t.stop());micTest.ctx.close();}catch(_){}micTest=null;$('#mic-meter').hidden=true;$('#mic-test').textContent='Test';}
@@ -564,27 +555,9 @@
     }catch(err){$('#mic-note').textContent=NM.failLine(err&&err.name);}
   };
   if(navigator.mediaDevices&&navigator.mediaDevices.addEventListener)navigator.mediaDevices.addEventListener('devicechange',()=>{setTimeout(()=>fillMics(),400);});
-  // Which publik account this is, and the way out. Sign out is two taps: the first says what happens.
-  let publikWhoAt=0;
-  function paintPublikAccount(pub){
-    $('#publik-account').hidden=!pub.on;
-    if(!pub.on||!api.publikWho||Date.now()-publikWhoAt<60000)return;
-    publikWhoAt=Date.now();
-    api.publikWho().then(w=>{$('#publik-who').textContent=w&&w.handle?'Signed in with publik as '+w.handle+'.':w&&w.claimed===false?'Not signed in to publik yet.':'Signed in with publik.';}).catch(()=>{});
-  }
-  function publikSignOutArmed(v){$('#publik-signout-hint').hidden=!v;$('#publik-signout-cancel').hidden=!v;$('#publik-signout').textContent=v?'Sign out and restart Nūs':'Sign out of publik';$('#publik-signout').dataset.armed=v?'1':'';}
-  $('#publik-signout-cancel').onclick=()=>publikSignOutArmed(false);
-  $('#publik-signout').onclick=e=>{
-    if(e.currentTarget.dataset.armed!=='1'){publikSignOutArmed(true);return;}
-    run(async()=>{const r=await api.publikSignOut();if(r&&r.ok)notice('Signed out of publik. Nūs is restarting.');else{publikSignOutArmed(false);notice('Could not sign out of publik on this computer.',true);}},e.currentTarget);
-  };
-  $('#use-own-key').onchange=e=>run(async()=>{await api.publikChoice(e.target.checked?'own_key':'publik');await settings();notice(e.target.checked?'Saved. Your own key or Claude Code answers now.':'Saved. publik answers now.');},e.target);
-  const fields={'open-mic':['openMic',e=>e.checked],'speak-replies-home':['speakReplies',e=>e.checked],'sounds':['sounds',e=>e.checked],'draw-on-screen':['drawOnScreen',e=>e.checked],'channel-messages':['channelMessages',e=>e.checked],'start-with-windows':['startWithWindows',e=>e.checked],'morning-greeting':['morningGreeting',e=>e.checked],'greeting-spoken':['greetingSpoken',e=>e.checked],'greeting-delay':['greetingDelay',e=>Number(e.value)],'focus-guard':['focusGuard',e=>e.checked],'hands':['hands',e=>e.checked],'dictation':['dictation',e=>e.checked],'tasks':['tasks',e=>e.checked],'knot-island':['knotIsland',e=>e.checked],'focus-feeds':['focusGuardFeeds',e=>e.value.split(',').map(x=>x.trim()).filter(Boolean)],'hide-from-capture':['hideFromCapture',e=>e.checked],'persist-transcripts-home':['persistTranscripts',e=>e.checked],'save-audio-home':['saveAudio',e=>e.checked],'retention-days':['audioRetentionDays',e=>Number(e.value)],'knot-display':['knotDisplayId',e=>e.value?Number(e.value):null]};
+  const fields={'ptt-once':['pttOnce',e=>e.checked],'open-mic':['openMic',e=>e.checked],'speak-replies-home':['speakReplies',e=>e.checked],'sounds':['sounds',e=>e.checked],'draw-on-screen':['drawOnScreen',e=>e.checked],'exam-shutoff':['examShutoff',e=>e.checked],'web-lookups':['webLookups',e=>e.checked],'update-checks':['updateChecks',e=>e.checked],'start-with-windows':['startWithWindows',e=>e.checked],'morning-greeting':['morningGreeting',e=>e.checked],'greeting-spoken':['greetingSpoken',e=>e.checked],'greeting-delay':['greetingDelay',e=>Number(e.value)],'focus-guard':['focusGuard',e=>e.checked],'hands':['hands',e=>e.checked],'dictation':['dictation',e=>e.checked],'tasks':['tasks',e=>e.checked],'knot-island':['knotIsland',e=>e.checked],'focus-feeds':['focusGuardFeeds',e=>e.value.split(',').map(x=>x.trim()).filter(Boolean)],'hide-from-capture':['hideFromCapture',e=>e.checked],'persist-transcripts-home':['persistTranscripts',e=>e.checked],'save-audio-home':['saveAudio',e=>e.checked],'retention-days':['audioRetentionDays',e=>Number(e.value)],'knot-display':['knotDisplayId',e=>e.value?Number(e.value):null]};
   for(const [id,[key,value]] of Object.entries(fields))$('#'+id).onchange=e=>run(async()=>{await api.settingsSet({[key]:value(e.target)});notice('Saved.');},e.target);
-  // Two switches, one setting: the first-run card and the Privacy card stay in step.
-  for(const id of ['send-stats','send-stats-intro'])$('#'+id).onchange=e=>run(async()=>{await api.settingsSet({sendStats:e.target.checked});paintStatus(await api.status());notice(e.target.checked?'Anonymous usage stats on.':'Anonymous usage stats off. Nothing more is sent.');});
-  $('#stats-intro').onclick=e=>{const b=e.target.closest('[data-source]');if(b)run(async()=>{paintStats(await api.statsSource(b.dataset.source));},b);};
-  $('#knot-move').onchange=e=>run(async()=>{const corner=e.target.value;e.target.value='';if(corner){await api.control('move-'+corner);notice('The Knot is on its way.');}});
+  $('#knot-move').onchange=e=>run(async()=>{const corner=e.target.value;e.target.value='';if(corner){await api.control('move-'+corner);notice('Pip is on its way.');}});
   let searchTimer;$('#history-search').oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>run(history),220);};
   $('#history-sessions').onclick=e=>{if(e.target.closest('[data-show-knot]')){run(()=>api.control('show'));return;}const b=e.target.closest('[data-session]');if(b)run(()=>detail(b.dataset.session));};
   $('#history-detail').onclick=e=>{const b=e.target.closest('#export-session');if(b)run(async()=>{const r=await api.exportSession(selectedSession);if(r.ok)notice('Exported to '+r.path);},b);};
@@ -630,7 +603,7 @@
   }
   function clearListError(){const n=$('#list-preview').nextElementSibling;if(n&&n.classList.contains('row-error'))n.remove();}
   function listCount(){const all=$$('#list-preview [data-cand-pick]'),el=$('#list-add-count');if(el)el.textContent=all.length?all.filter(b=>b.checked).length+' of '+all.length+' ticked':'';}
-  $('#list-on').onchange=e=>run(async()=>{const on=e.target.checked;showList(await api.listSet(on));notice(on?'Your list is on.':'Your list is off. It is left out of the morning and the Knot.');});
+  $('#list-on').onchange=e=>run(async()=>{const on=e.target.checked;showList(await api.listSet(on));notice(on?'Your list is on.':'Your list is off. It is left out of the morning and Pip.');});
   $('#morning-setup').onclick=e=>run(async()=>{await api.morningSetup();$('#morning-setup-note').hidden=false;},e.currentTarget);
   // Find tasks only reads the paste and shows what it found. Nothing is kept yet.
   $('#list-paste-form').onsubmit=e=>{e.preventDefault();run(async()=>{
@@ -695,15 +668,16 @@
     else if(src)run(async()=>{
       // Asks once, with the name and the count as the list has them.
       const id=src.dataset.sourceForget, row=((listNow&&listNow.sources)||[]).find(x=>x.id===id)||{}, n=(row.tasks||[]).length;
-      if(!confirm('Forget "'+(row.label||'this source')+'" and its '+n+(n===1?' item':' items')+'? They are removed from this computer. This cannot be undone. A note Nūs already wrote for you stays: that file is yours.'))return;
+      if(!confirm('Forget "'+(row.label||'this source')+'" and its '+n+(n===1?' item':' items')+'? They are removed from this computer. This cannot be undone. A note Just Click already wrote for you stays: that file is yours.'))return;
       showList(await api.listForgetSource(id));notice('Source forgotten.');
     },src);
   };
   // What Nūs knows: add, forget one, copy the import prompt, import a paste, drop an import.
   $('#memory-add').onsubmit=e=>{e.preventDefault();run(async()=>{const v=$('#memory-value').value.trim();if(!v)return;await renderMemory(await api.memoryAdd($('#memory-key').value,v));$('#memory-value').value='';$('#memory-note').textContent='Saved.';},e.submitter);};
-  $('#memory-list').onclick=e=>{const b=e.target.closest('[data-memory-remove]');if(b)run(async()=>{await renderMemory(await api.memoryRemove(b.dataset.memoryRemove));$('#memory-note').textContent='Forgotten.';},b);};
+  $('#memory-list').onclick=e=>{const b=e.target.closest('[data-memory-remove]');if(b)run(async()=>{const next=notes.after(b);await renderMemory(await api.memoryRemove(b.dataset.memoryRemove));$('#memory-note').textContent='Forgotten.';notes.focus(next);},b);};
+  $('#memory-source').onchange=paintForgetSource;
   $('#memory-prompt').onclick=e=>run(async()=>{await api.memoryPrompt();$('#memory-note').textContent='Prompt copied. Paste it into your assistant, then paste its answer above.';},e.currentTarget);
-  $('#memory-import').onclick=e=>run(async()=>{const text=$('#memory-paste').value.trim();if(!text){$('#memory-note').textContent='Paste the answer first.';return;}const p=await api.memoryImport($('#memory-source').value,text);await renderMemory(p);$('#memory-paste').value='';const i=p.imports&&p.imports[$('#memory-source').value];$('#memory-note').textContent=i?'Imported '+i.added+' of '+i.count+' facts.':'Imported.';},e.currentTarget);
+  $('#memory-import').onclick=e=>run(async()=>{const text=$('#memory-paste').value.trim();if(!text){$('#memory-note').textContent='Paste the answer first.';return;}const p=await api.memoryImport($('#memory-source').value,text);await renderMemory(p);$('#memory-paste').value='';const i=p.imports&&p.imports[$('#memory-source').value];$('#memory-note').textContent=i?(i.added?'Added '+i.added+(i.added===1?' new note':' new notes')+' from '+AI_NAMES[$('#memory-source').value]+', sorted into the groups above.':'Nothing new: Pip already had all of that.'):'Imported.';},e.currentTarget);
   $('#recall-vault').onclick=e=>run(async()=>{const p=await api.recallVault();if(p&&p.canceled)return;await renderRecall(p);$('#recall-note').textContent='Notes folder set. Reading it in the background.';},e.currentTarget);
   $('#recall-import-folder').onclick=e=>run(async()=>{$('#recall-note').textContent='Importing...';const p=await api.recallImportFolder();await renderRecall(p);$('#recall-note').textContent=imported(p);},e.currentTarget);
   $('#recall-import-file').onclick=e=>run(async()=>{const p=await api.recallImportFile();if(p&&p.canceled)return;await renderRecall(p);$('#recall-note').textContent=imported(p);},e.currentTarget);
@@ -725,34 +699,33 @@
     $('#topics-list').innerHTML=groups.map(t=>'<details class="topic"><summary><strong>'+esc(t.label)+'</strong> <span class="muted">'+t.count+' chat'+(t.count===1?'':'s')+(span(t)?', '+esc(span(t)):'')+'</span></summary><ul>'+t.conversations.map(c=>'<li>'+esc(c.title)+' <small class="muted">'+esc(c.date||'')+(c.source?', '+esc(SOURCE_NAMES[c.source]||c.source):'')+'</small></li>').join('')+'</ul></details>').join('');
   }
   $('#topics-refresh').onclick=e=>run(renderTopics,e.currentTarget);
-  $('#memory-forget-source').onclick=e=>run(async()=>{await renderMemory(await api.memoryForgetSource($('#memory-source').value));$('#memory-note').textContent='Imported facts from '+$('#memory-source').value+' removed.';},e.currentTarget);
+  $('#memory-forget-source').onclick=e=>run(async()=>{await renderMemory(await api.memoryForgetSource($('#memory-source').value));$('#memory-note').textContent='Notes from '+AI_NAMES[$('#memory-source').value]+' removed.';},e.currentTarget);
   $('#add-folder').onclick=e=>run(async()=>{await api.addFolder();await renderFolders();},e.currentTarget);
   $('#folder-list').onclick=e=>{const b=e.target.closest('[data-reindex],[data-remove]');if(b)run(async()=>{if(b.dataset.reindex)await api.reindexFolder(b.dataset.reindex);else await api.removeFolder(b.dataset.remove);await renderFolders();},b);};
   $('#folder-list').onchange=e=>{const b=e.target.closest('[data-folder-toggle]');if(b)run(async()=>{await api.toggleFolder(b.dataset.folderToggle,b.checked);await renderFolders();});};
   api.on('home:indexing',s=>{$('#indexing-status').textContent=s.message;$('#add-folder').disabled=!s.done;});
   api.on('home:save-state',s=>{if(s.ok===false)notice(s.message||'Your latest changes could not be saved.',true);});
-  api.on('home:state',s=>{paintStatus(s);homeView.onStatus(s);if(view==='settings'&&s.ptt)$('#ptt-live').textContent=chord(s.ptt.accelerator);});
+  api.on('home:state',s=>{paintStatus(s);homeView.onStatus(s);if(view==='settings'&&s.ptt)paintTalkKey();});
   // The live home view (now.js): the same state as the pill, and the mirror's way in.
   const homeView=window.NusDashHome.create({doc:document,api,panel:window.NusTaskPanel,options:window.NusQuickOptions,
-    knot:()=>{if(window.NusKnotEngine)window.NusKnotEngine.mount({body:$('#d-knot'),thread:null,light:{treatment:'none'},pauseWhenHidden:true});},
+    knot:()=>{if(window.NusKnotEngine)window.NusKnotEngine.mount({body:$('#d-knot'),thread:null,pip:'../renderer/pip/',pauseWhenHidden:true});},
     openSaved:()=>run(()=>setView('saved')),
     openSession:id=>run(async()=>{await setView('saved');await setSaved('history');await detail(id);}),
-    // The voice switch on the home row sends a not-yet-installed Fable here. The scroll waits two frames for
-    // Settings to lay out: scrolled at once it did nothing and left the person on Keys, the top card (a tester, 2026-11-15).
-    openSettings:section=>run(async()=>{await setView('settings');if(section==='voice'){await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const box=$('#own-voice');if(box){box.closest('.card').scrollIntoView({block:'start'});box.focus({preventScroll:true});notice('Fable needs one download first. Turn on the Knot voice switch here.');}}}),
+    // The voice switch on the home row sends a not-yet-installed voice here. The scroll waits two frames for
+    // Settings to lay out: scrolled at once it did nothing and left the person at the top card (a tester, 2026-11-15).
+    openSettings:section=>run(async()=>{await setView('settings');if(section==='voice'){await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const box=$('#own-voice');if(box){box.closest('.set').scrollIntoView({block:'start'});box.focus({preventScroll:true});notice('Pip\'s voice needs one download first. Turn it on here.');}}}),
     onError:e=>notice(e.message||String(e),true)});
   // A switch flipped anywhere: the home row and the Settings page both follow.
-  function mirrorSettings(s){homeView.onSettings(s);if(view!=='settings')return;for(const [id,on] of [['open-mic',!!s.openMic],['sounds',s.sounds!==false],['draw-on-screen',s.drawOnScreen!==false],['channel-messages',s.channelMessages!==false],['start-with-windows',s.startWithWindows===true],['morning-greeting',s.morningGreeting!==false],['greeting-spoken',s.greetingSpoken!==false],['hands',s.hands===true],['tasks',s.tasks===true],['knot-island',s.knotIsland===true],['hide-from-capture',s.hideFromCapture!==false],['speak-replies-home',!!s.speakReplies]]){const box=$('#'+id);if(box&&box!==document.activeElement)box.checked=on;}}
+  function mirrorSettings(s){homeView.onSettings(s);if(view!=='settings')return;if(schoolwork)schoolwork.paint(s);if(s._dictation)paintDictation(s._dictation,currentStatus&&currentStatus.ptt&&currentStatus.ptt.accelerator);for(const [id,on] of [['open-mic',!!s.openMic],['sounds',s.sounds!==false],['draw-on-screen',s.drawOnScreen!==false],['exam-shutoff',s.examShutoff!==false],['web-lookups',s.webLookups!==false],['update-checks',s.updateChecks!==false],['start-with-windows',s.startWithWindows===true],['morning-greeting',s.morningGreeting!==false],['greeting-spoken',s.greetingSpoken!==false],['hands',s.hands===true],['tasks',s.tasks===true],['knot-island',s.knotIsland===true],['hide-from-capture',s.hideFromCapture!==false],['speak-replies-home',!!s.speakReplies]]){const box=$('#'+id);if(box&&box!==document.activeElement)box.checked=on;}}
   api.on('home:settings',mirrorSettings);
-  api.on('home:update',paintUpdate);
   api.on('home:tasks',p=>homeView.onTask(p));
   api.on('home:knot',w=>homeView.onKnot(w));
   api.on('home:voice',v=>homeView.onVoice(v));
-  window.addEventListener('focus',()=>run(async()=>{paintStatus(await api.status());paintAccount(await api.accountStatus());paintContact(await api.contactStatus());if(view==='saved')await renderSaved();if(view==='settings')await settings();if(view==='start'){await renderStart();await homeView.refresh();}}));
+  window.addEventListener('focus',()=>run(async()=>{paintStatus(await api.status());if(view==='saved'&&!$('#saved-list-view').hidden)await renderSaved();if(view==='settings')await settings();if(view==='start'){await renderStart();await homeView.refresh();await renderWeekStrip();}}));
   // The mark in the rail is the Knot itself: the overlay's engine, body only, at
   // rest. The canvas is 116 px because that is the frame the engine draws. It
   // stops drawing while this window is hidden or in the background.
-  const mark=window.NusKnotEngine&&window.NusKnotEngine.mount({body:$('#brand-knot'),thread:null,light:{treatment:'none'},pauseWhenHidden:true});
+  const mark=window.NusKnotEngine&&window.NusKnotEngine.mount({body:$('#brand-knot'),thread:null,pip:'../renderer/pip/',pauseWhenHidden:true});
   if(mark){window.addEventListener('blur',()=>mark.knot.pause());window.addEventListener('focus',()=>mark.knot.resume());}
-  run(async()=>{paintStatus(await api.status());paintAccount(await api.accountStatus());paintContact(await api.contactStatus());const st=await api.tourState();paintTour(st);await setView('start');});
+  run(async()=>{paintStatus(await api.status());const st=await api.tourState();paintTour(st);await setView('start');});
 })();

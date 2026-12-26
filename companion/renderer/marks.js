@@ -9,7 +9,7 @@
 //   underline  a line just under the words, one stroke per line of text
 //   circle     a loose ring that runs a little past where it began
 //   box        a rounded frame round an area
-//   arrow      a bowed line from one thing to another, with a head
+//   arrow      a round sweep from one thing to another, ending in a solid point
 //   wrong      the red pen: a ring round a short mistake (a line under a long
 //              one) and the fix written beside it
 //   right      the red pen's tick, after the words
@@ -24,12 +24,15 @@
 (function (root) {
   'use strict';
 
-  const LOOK = { ink: 'rgb(13,15,25)', white: '#fff', core: 3.2, outline: 1.5 };
+  const LOOK = { ink: 'rgb(30,30,30)', white: '#fff', core: 3.2, outline: 1.5 };
   const DRAW_MS = { underline: 420, circle: 560, box: 640, arrow: 520, head: 160, tick: 300 };
   // The fix the pen writes: its size, and how wide a letter of it is counted, for placing it.
   const NOTE = { size: 19, letter: 0.56, gap: 12, minSize: 15 };
   // A mistake this many times wider than it is tall gets a line under it; shorter, a ring.
   const RING_UP_TO = 9;
+  // An arrow: how far it bulges (a part of its length), its point's length in px, and half the
+  // point's width and how deep its back is cut, as parts of that. Pip's own arrow has the same shape.
+  const ARROW = { bow: 0.17, head: 17, half: 0.5, notch: 0.74 };
   const STAGGER_MS = 170;         // between marks that arrive together
   const FADE_MS = 260;
 
@@ -105,32 +108,33 @@
     return { x: cx + dx * k, y: cy + dy * k, ux: dx / len, uy: dy / len };
   }
 
-  // A bowed line from one rect to another and the two strokes of its head.
-  // -> { shaft:[pts], head:[[pts],[pts]] } or null when they touch.
+  // A round sweep from one rect to another and its solid point.
+  // -> { shaft:[pts], head:[pts], tip } or null when they touch. The shaft stops inside the head.
   // side: 1 or -1 picks which way it bows (main chooses the side with fewer
   // words under the line); without it the seed decides.
   function arrowPoints(from, to, seed, side) {
     const r = rng(seed);
     const c1 = { x: from.x + from.w / 2, y: from.y + from.h / 2 }, c2 = { x: to.x + to.w / 2, y: to.y + to.h / 2 };
-    const a = edgeToward(from, c2, 6), b = edgeToward(to, c1, 9);
-    const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy);
+    const a0 = edgeToward(from, c2, 6), b0 = edgeToward(to, c1, 9);
+    const dx = b0.x - a0.x, dy = b0.y - a0.y, len = Math.hypot(dx, dy);
     // The two ends must leave room for a line between them, and still point the same way.
     if (len < 18 || dx * (c2.x - c1.x) + dy * (c2.y - c1.y) <= 0) return null;
     const nx = -dy / len, ny = dx / len;
     const coin = r() < 0.5 ? 1 : -1;
-    const bow = clamp(len * 0.14, 6, 46) * (side === 1 || side === -1 ? side : coin);
-    const mid = { x: (a.x + b.x) / 2 + nx * bow, y: (a.y + b.y) / 2 + ny * bow };
-    const n = clamp(Math.round(len / 16), 8, 40);
+    const bow = clamp(len * ARROW.bow, 8, 110) * 2 * (side === 1 || side === -1 ? side : coin);
+    const mid = { x: (a0.x + b0.x) / 2 + nx * bow, y: (a0.y + b0.y) / 2 + ny * bow };
+    // It leaves and arrives along its own sweep, so the point comes in square on the middle.
+    const a = edgeToward(from, mid, 6), b = edgeToward(to, mid, 9);
+    const tx = b.x - mid.x, ty = b.y - mid.y, tl = Math.hypot(tx, ty) || 1, ux = tx / tl, uy = ty / tl;
+    const size = clamp(len * 0.3, 9, ARROW.head), half = size * ARROW.half, neck = { x: b.x - ux * size * ARROW.notch, y: b.y - uy * size * ARROW.notch };
+    const n = clamp(Math.round(len / 10), 12, 60);
     const shaft = [];
     for (let i = 0; i <= n; i++) {
       const u = i / n, v = 1 - u;
-      shaft.push({ x: v * v * a.x + 2 * v * u * mid.x + u * u * b.x, y: v * v * a.y + 2 * v * u * mid.y + u * u * b.y });
+      shaft.push({ x: v * v * a.x + 2 * v * u * mid.x + u * u * neck.x, y: v * v * a.y + 2 * v * u * mid.y + u * u * neck.y });
     }
-    // The head follows the line's last direction, not the straight one.
-    const tx = b.x - mid.x, ty = b.y - mid.y, tl = Math.hypot(tx, ty) || 1;
-    const ux = tx / tl, uy = ty / tl, size = clamp(len * 0.16, 9, 16), spread = 0.5;
-    const wing = (s) => { const cs = Math.cos(s), sn = Math.sin(s); return { x: b.x - size * (ux * cs - uy * sn), y: b.y - size * (uy * cs + ux * sn) }; };
-    return { shaft, head: [[wing(spread), { x: b.x, y: b.y }], [wing(-spread), { x: b.x, y: b.y }]] };
+    const back = { x: b.x - ux * size, y: b.y - uy * size };
+    return { shaft, tip: { x: b.x, y: b.y }, head: [{ x: b.x, y: b.y }, { x: back.x - uy * half, y: back.y + ux * half }, neck, { x: back.x + uy * half, y: back.y - ux * half }] };
   }
 
   const f1 = (v) => (Math.round(v * 10) / 10).toString();
@@ -149,7 +153,7 @@
       if (!okRect(mark.from) || !okRect(mark.to)) return [];
       const a = arrowPoints(mark.from, mark.to, seed, mark.bow);
       if (!a) return [];
-      return [{ d: toPath(a.shaft), ms: DRAW_MS.arrow, delay: 0 }, { d: toPath(a.head[0]), ms: DRAW_MS.head, delay: DRAW_MS.arrow - 40 }, { d: toPath(a.head[1]), ms: DRAW_MS.head, delay: DRAW_MS.arrow + 30 }];
+      return [{ d: toPath(a.shaft), ms: DRAW_MS.arrow, delay: 0 }, { d: toPath(a.head) + 'Z', ms: DRAW_MS.head, delay: DRAW_MS.arrow - 60, tip: a.tip }];
     }
     const rects = (mark.rects || []).filter(okRect);
     if (!rects.length) return [];
@@ -304,16 +308,18 @@
       g.setAttribute('class', 'mark mark-' + mark.shape + (mark.verified === false ? ' mark-loose' : '') + (mark.light ? ' mark-on-light' : ''));
       let inkedFor = 0;
       const still = reduced();
-      for (const s of strokes) {
-        for (const layer of ['ink', 'core']) {
+      // Every ink edge first, so an arrow's point and its line are one shape.
+      for (const layer of ['ink', 'core']) {
+        for (const s of strokes) {
           const p = doc.createElementNS(NS, 'path');
           p.setAttribute('d', s.d);
-          p.setAttribute('class', 'mark-' + layer);
+          p.setAttribute('class', 'mark-' + layer + (s.tip ? ' mark-head' : ''));
+          if (s.tip) p.style.transformOrigin = f1(s.tip.x) + 'px ' + f1(s.tip.y) + 'px';
           p.setAttribute('pathLength', '100');
           if (!still) { p.style.animationDuration = s.ms + 'ms'; p.style.animationDelay = s.delay + 'ms'; } else p.classList.add('mark-still');
           g.appendChild(p);
+          inkedFor = Math.max(inkedFor, s.delay + s.ms);
         }
-        inkedFor = Math.max(inkedFor, s.delay + s.ms);
       }
       // The fix, written beside the mistake once the pen has gone round it, where it covers no writing.
       const view = { w: (doc.documentElement && doc.documentElement.clientWidth) || 0, h: (doc.documentElement && doc.documentElement.clientHeight) || 0 };

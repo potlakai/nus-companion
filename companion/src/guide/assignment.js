@@ -53,18 +53,6 @@ function classifyAsk(text, modeOn) {
   return SOLVE.test(t) && !POINT.test(t) ? 'solve' : null;
 }
 
-// Signed out comes in several wordings; live 2026-09-21 it was "cli_failed:
-// Failed to authenticate: OAuth session expired and could not be refreshed".
-const SIGNED_OUT = /cli_not_logged_in|not logged in|\/login|failed to authenticate|oauth|session expired/i;
-
-function friendlyError(e) {
-  const m = String((e && e.message) || e || 'error');
-  if (SIGNED_OUT.test(m)) return 'Claude Code is signed out on this computer. The quick fix: paste a free Gemini key on the dashboard, under Settings, Keys. Or sign Claude Code back in.';
-  if (/assignment spend limit/i.test(m)) return 'Today\'s assignment budget on your Anthropic key is used up (about $3). It resets at midnight. Claude Code or a Gemini key has no daily cap: Settings > Keys.';
-  if (/cli_spend_limit|\b429\b|quota|usage limit|rate limit/i.test(m)) return 'The AI is out of quota for now. Try again in a little while.';
-  if (/no_ai|no AI is set up/i.test(m)) return 'No AI is set up. Sign in to Claude Code, or add a key in Settings > Keys.';
-  return plainAskError('', m);
-}
 
 class Assignment {
   constructor(deps) {
@@ -129,6 +117,11 @@ class Assignment {
     try { fg = await this.d.foreground(); } catch (_) { fg = null; }
     this.app = fg && fg.process ? { process: fg.process, title: fg.title || '' } : null;
     this.d.log('on' + (this.app ? ' in ' + this.app.process : ' (no app yet)'));
+    if (this.d.onProblem) {
+      this.hint('I will notice when you move to the next problem.');
+      if (!opts || opts.solve !== false) await this.solveNow({ auto: true, first: true });
+      return;
+    }
     // Said out loud and shown as a bubble: the moment a recording can zoom on.
     this.up = true;
     this.d.send('guide:state', { state: 'explaining', task: 'solve' });
@@ -141,7 +134,8 @@ class Assignment {
   // Another bubble (a pointing step) replaced ours.
   covered() { this.up = false; }
 
-  stop() {
+  // quiet: Stop did it, and nothing is said after a stop.
+  stop({ quiet = false } = {}) {
     if (!this.on && !this.view) return;
     this.on = false;
     this.gen++;
@@ -156,7 +150,7 @@ class Assignment {
     this.d.log('off');
     if (wasShowing) this.d.send('guide:done', { sessionId: null, offerKeep: false });
     else this.d.send('guide:state', { state: null });
-    this.d.send('guide:hint', { text: 'Assignment mode off.', ms: 3000, speak: 'Assignment mode off.' });
+    this.d.send('guide:hint', { text: 'Assignment mode off.', ms: 3000, speak: quiet ? undefined : 'Assignment mode off.' });
   }
 
   // The person asked something: about the problem on screen, or about the
@@ -375,6 +369,13 @@ class Assignment {
   }
 
   async solveNow(o) {
+    // The tutor (src/tutor) takes the problem from here: this side only notices it.
+    if (this.d.onProblem) {
+      this.solving += 1;
+      this.inFlightText = o.text || '';
+      try { if (await this.d.onProblem(o) && o.text) this.lookText = this.solveText = o.text; } finally { this.solving -= 1; this.inFlightText = ''; }
+      return;
+    }
     if (this.d.solveLane) return this.solveStreaming(o);
     // Every solve supersedes the one before it: a new problem noticed while
     // the model is still on the last one wins, and so does any question asked.
@@ -386,7 +387,7 @@ class Assignment {
     let provider = '';
     try {
       const cap = o.cap || await this.d.capture();
-      if (!cap || !cap.dataUrl) { if (!o.auto) this.say('I could not read the screen. Allow screen capture for Nūs and try again.'); return; }
+      if (!cap || !cap.dataUrl) { if (!o.auto) this.say('I could not read the screen. Allow screen capture for Just Click and try again.'); return; }
       let fg = null;
       try { fg = await this.d.foreground(); } catch (_) { fg = null; }
       const previous = this.view ? { problem: this.view.problem, steps: this.view.steps, answer: this.view.answer } : null;
@@ -402,7 +403,7 @@ class Assignment {
         this.d.log('model failed: ' + e.message);
         if (gen !== this.gen) return;
         // A look nobody asked for fails quietly, except the one failure only the person can fix.
-        if (!o.auto || o.first || SIGNED_OUT.test(String(e.message)) || /no_ai/i.test(String(e.message))) this.say(friendlyError(e));
+        if (!o.auto || o.first || /cli_not_logged_in|not logged in|no_ai|not installed/i.test(String(e.message))) this.say(plainAskError(e));
         return;
       }
       const text = await textP;
@@ -433,7 +434,7 @@ class Assignment {
       this.show(speakFirst ? 'Here is the walkthrough. Step 1: ' + (reply.steps[0].title || reply.steps[0].body) : undefined);
     } catch (e) {
       this.d.log('solve failed: ' + e.message);
-      if (!o.auto && gen === this.gen) this.say(friendlyError(e));
+      if (!o.auto && gen === this.gen) this.say(plainAskError(e));
     } finally {
       this.solving -= 1;
       if (gen === this.gen) this.inFlightText = '';
@@ -511,7 +512,7 @@ class Assignment {
       rec.reason = result.checked?.found ? 'solved' : result.timing.checkerError ? 'checker failed' : 'nothing to solve';
       if (result.timing.checkerError) {
         if (this.view?.answer) update({ checkState: 'not checked' });
-        else this.say(friendlyError(new Error(result.timing.checkerError)));
+        else this.say(plainAskError(new Error(result.timing.checkerError)));
       }
       if (o.text) {
         this.lookText = o.text;
@@ -525,7 +526,7 @@ class Assignment {
       this.baseline = this.last = null;
     } catch (e) {
       rec.reason = e.name === 'AbortError' ? 'cancelled' : 'failed'; rec.error = e.message;
-      if (current() && e.name !== 'AbortError') this.say(friendlyError(e));
+      if (current() && e.name !== 'AbortError') this.say(plainAskError(e));
     } finally {
       this.solving--;
       rec.ms = this.d.now() - started;
@@ -627,4 +628,4 @@ class Assignment {
   hint(text, ms) { this.d.send('guide:hint', { text, ms: ms || 3500 }); }
 }
 
-module.exports = { Assignment, classifyAsk, friendlyError, SETTLED, BIG_CHANGE, TEXT_NEW, TEXT_GONE, MIN_GAP_MS, POKE_LOOKS_MS };
+module.exports = { Assignment, classifyAsk, plainAskError, SETTLED, BIG_CHANGE, TEXT_NEW, TEXT_GONE, MIN_GAP_MS, POKE_LOOKS_MS };

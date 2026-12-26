@@ -36,7 +36,7 @@ function jevSays(map) {
   };
 }
 
-test('"move to the top right" said on its own moves the Knot', () => {
+test('"move to the top right" said on its own moves Pip', () => {
   assert.deepEqual(knotMoveCommand('Move to the top right.'), { corner: 'tr' });
   assert.deepEqual(knotMoveCommand('move over to the bottom left corner'), { corner: 'bl' });
   assert.deepEqual(knotMoveCommand('can you go to the top left'), { corner: 'tl' });
@@ -44,8 +44,8 @@ test('"move to the top right" said on its own moves the Knot', () => {
   for (const t of ['move the window to the top right', 'move it to the top right', 'go to the top left tab', 'move left', 'top right']) assert.equal(knotMoveCommand(t), null, t);
 });
 
-test('the Knot gets smaller, bigger and back to normal by voice', () => {
-  for (const t of ['Make yourself smaller.', 'make yourself a bit smaller', 'get smaller', 'shrink', 'Knot, make yourself smaller please']) assert.deepEqual(knotSizeCommand(t), { size: 'smaller' }, t);
+test('Pip gets smaller, bigger and back to normal by voice', () => {
+  for (const t of ['Make yourself smaller.', 'make yourself a bit smaller', 'get smaller', 'shrink', 'Pip, make yourself smaller please']) assert.deepEqual(knotSizeCommand(t), { size: 'smaller' }, t);
   for (const t of ['make yourself bigger', 'get bigger', 'grow', 'make yourself a little bigger again']) assert.deepEqual(knotSizeCommand(t), { size: 'bigger' }, t);
   for (const t of ['make yourself normal size', 'back to your normal size', 'go back to normal size', 'normal size']) assert.deepEqual(knotSizeCommand(t), { size: 'normal' }, t);
   // Anything else made bigger is not the Knot.
@@ -60,7 +60,7 @@ test('the Knot gets smaller, bigger and back to normal by voice', () => {
   assert.ok(KNOT_SCALE.small < 1 && KNOT_SCALE.big > 1 && KNOT_SCALE.normal === 1);
 });
 
-test('the Knot\'s own clauses come out of a sentence, the rest routes on', () => {
+test('Pip\'s own clauses come out of a sentence, the rest routes on', () => {
   assert.deepEqual(selfCommands('Move to the top right and turn it down a bit.', splitClauses), { cmds: [{ move: { corner: 'tr' } }], rest: 'turn it down a bit.' });
   assert.deepEqual(selfCommands('make yourself smaller and turn up the volume a little', splitClauses), { cmds: [{ size: { size: 'smaller' } }], rest: 'turn up the volume a little' });
   assert.deepEqual(selfCommands('make yourself smaller and move to the top left', splitClauses), { cmds: [{ size: { size: 'smaller' } }, { move: { corner: 'tl' } }], rest: '' });

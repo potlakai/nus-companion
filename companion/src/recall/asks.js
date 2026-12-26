@@ -46,7 +46,7 @@ const RECENT = [
 // working on last week" still reads the notes and chats as before.
 const LEFTOFF = [
   /\bwhere\s+(?:did|have|was|were)\s+(?:i|we)\s+(?:leave|left|leaving)\s+off\b/i,
-  /^\s*(?:(?:hey|ok|okay|so|um|uh|please|nus|wait|now|and)[\s,]+)*where\s+was\s+i\s*[?.!]*\s*$/i,
+  /^\s*(?:(?:hey|ok|okay|so|um|uh|please|nus|pip|just click|wait|now|and)[\s,]+)*where\s+was\s+i\s*[?.!]*\s*$/i,
   /\b(?:pick|picking)\s+(?:it\s+|this\s+|that\s+|things\s+)?(?:back\s+)?up\s+where\s+(?:i|we)\s+left\s+off\b/i,
   /\b(?:continue|resume|carry\s+on\s+with|get\s+back\s+to|go\s+back\s+to)\s+(?:what|where)\s+(?:i|we)\s+(?:was|were|left)\b/i,
   /\bwhat\s+did\s+i\s+(?:do|ask(?:\s+you)?|work\s+on)\s+(?:yesterday|last\s+time|last\s+night)\b/i,

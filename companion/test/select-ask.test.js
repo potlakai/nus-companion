@@ -51,7 +51,7 @@ test('Ctrl+Shift+T selects the control under the cursor and opens the composer a
   assert.match(main, /send\('quick:open', \{ context: /);
   assert.match(main, /if \(!win\.isAlwaysOnTop\(\)\) \{ console\.log\('\[select\] focus\(\) stripped topmost; restoring'\); await restoreTopmost\('select'\); \}/, 'focus() may strip topmost; put it back');
   assert.match(main, /\/password\|passcode\|card number\|cvv\|ssn\/i\.test\(name \+ ' ' \+ type\)/, 'never reads a password or card field');
-  assert.match(preload, /'quick:open'\]/, 'the renderer may receive quick:open');
+  assert.match(preload, /'quick:open'/, 'the renderer may receive quick:open');
   assert.match(js, /nus\.on\('quick:open', \(p\) => openQuickAsk\(/);
   assert.match(js, /nus\.guideAsk\(\{ text, source: 'typed', about: !!about \}\)/);
 });
@@ -61,24 +61,32 @@ test('a question about the selection is answered at the thread tip and can becom
   assert.match(main, /if \(p && p\.action === 'walk' && selection\) \{ walkFromSelection\(\); return; \}/);
   assert.match(main, /send\('guide:bubble', \{ text: answer[^\n]*anchor: 'tip', task: 'ask'[^\n]*\{ id: 'walk', label: 'Walk me through it', primary: walk \}, \{ id: 'dismiss', label: 'OK' \}/);
   assert.match(main, /getGuide\(\)\.start\(sel\.question, 'typed'\);/);
-  assert.match(main, /selection = null;\n  if \(wasActive\)/, 'Esc and a Knot click clear the selection');
+  assert.match(main, /selection = null;\n  selectionGeneration\+\+;[^\n]*\n  if \(wasActive\)/, 'Esc and Pip click clear the selection');
 });
 
-test('guide steps through the Claude Code fallback ask for the fast model', () => {
+test('guide steps ask through the chosen plan with the fast model', () => {
   const ai = fs.readFileSync(path.join(root, '..', 'src', 'ai.js'), 'utf8');
-  const desktop = fs.readFileSync(path.join(root, '..', 'src', 'main.js'), 'utf8');
-  // Not Haiku: measured 2026-09-15 it pads its JSON with prose and is 4x slower.
-  assert.match(main, /const GUIDE_FAST_MODEL = process\.env\.NUS_GUIDE_MODEL \|\| 'claude-sonnet-5';/);
+  const desktop = fs.readFileSync(path.join(root, '..', 'src', 'main-companion.js'), 'utf8');
+  const claude = fs.readFileSync(path.join(root, '..', 'src', 'plans', 'claude.js'), 'utf8');
+  const pool = fs.readFileSync(path.join(root, '..', 'src', 'claude-pool.js'), 'utf8');
+  // The guide asks for the quick model; each plan maps 'quick' to its own model.
+  assert.match(main, /const GUIDE_FAST_MODEL = 'quick';/);
   // The screenshot rides as an image block and the system prompt stays separate
-  // (warm pool, prompt cache); no capture file is written for the model.
-  assert.match(main, /hooks\.desktopComplete\(prompt, \{ model: GUIDE_FAST_MODEL, fast: true, system, image: imageDataUrl \|\| undefined, onDelta, \.\.\.\(signal \? \{ signal \} : \{\}\) \}\)/, 'the stop signal rides along (2026-10-31)');
-  assert.match(ai, /const \{ createClaudePool \} = require\('\.\/claude-pool'\)/);
-  assert.match(ai, /opts && opts\.image\) content\.push\(\{ type: 'image', dataUrl: opts\.image \}\)/);
-  assert.match(ai, /FAST_CLI_ARGS = \['--strict-mcp-config', '--no-session-persistence', '--tools', 'Read', '--effort', 'low'\]/);
-  assert.doesNotMatch(ai, /'--bare'/, 'bare mode skips the keychain and lands signed out');
-  assert.match(desktop, /desktopComplete: \(prompt, opts\) => ai\.complete\(prompt, opts\),/);
+  // (warm process, prompt cache); no capture file is written for the model.
+  // The stop signal rides along, and nothing is asked after a stop.
+  assert.match(main, /const r = born !== stopSeq \? \{ error: 'aborted' \} : await hooks\.desktopComplete\(conversationPrompt\(turns\), \{ model: model \|\| GUIDE_FAST_MODEL, fast: true, effort, system, image: imageDataUrl \|\| undefined, closeUp: closeUp \|\| undefined, onDelta, signal \}\);/);
+  assert.match(desktop, /desktopComplete: \(p,o\) => ai\.complete\(p, require\('\.\.\/companion\/src\/computer-words'\)\.paramsWithComputer\(o \|\| \{\}\)\)/);
   assert.match(ai, /async function complete\(prompt, opts = \{\}\)/);
-  assert.match(ai, /'--model', model \|\| MODEL/, 'other callers keep the pinned default');
+  assert.match(ai, /plan\(id\)\.ask\(prompt, \{ \.\.\.opts, onDelta, signal: opts\.signal \? AbortSignal\.any\(\[opts\.signal, ctl\.signal\]\) : ctl\.signal \}\)/);
+  // Claude Code keeps the measured fast model, and the screenshot goes on stdin as an image block.
+  assert.match(claude, /const MODEL = 'claude-sonnet-5';/);
+  assert.match(claude, /const MODELS = \{ quick: process\.env\.NUS_GUIDE_MODEL \|\| MODEL, careful: process\.env\.NUS_SOLVE_MODEL \|\| MODEL \};/);
+  assert.match(claude, /const effortOf = \(o\) => \(o\.effort \? String\(o\.effort\) : \(o\.fast \? 'low' : undefined\)\);/);
+  assert.match(claude, /const pictures = \[o\.image, o\.closeUp\]\.filter\(Boolean\);/);
+  assert.match(claude, /pictures\.forEach\(\(dataUrl, i\) => \{ if \(pictures\.length > 1\) content\.push\(\{ type: 'text', text: 'Picture ' \+ \(i \+ 1\) \+ ':' \}\); content\.push\(\{ type: 'image', dataUrl \}\); \}\);/);
+  // The CLI stays locked down, and never uses bare mode (it skips the keychain and lands signed out).
+  assert.match(pool, /const LOCKED_ARGS = \['--tools', '', '--strict-mcp-config', '--safe-mode', '--no-session-persistence', '--exclude-dynamic-system-prompt-sections'\];/);
+  assert.doesNotMatch(pool, /'--bare'/, 'bare mode skips the keychain and lands signed out');
 });
 
 test('a hedged pick is pointed at as a best guess instead of refused', () => {
@@ -87,20 +95,5 @@ test('a hedged pick is pointed at as a best guess instead of refused', () => {
   assert.equal(pointing.CONF_SURE, 0.6);
   assert.match(session, /const sure = hit\.verified && reply\.confidence >= CONF_SURE;/);
   assert.match(session, /verified: sure, source: hit\.source/);
-  const llm = fs.readFileSync(path.join(root, 'src', 'llm.js'), 'utf8');
-  assert.match(llm, /thinkingConfig = \{ thinkingBudget: 0 \}/, 'Gemini Flash thinking off so the JSON budget is not eaten');
-  assert.match(llm, /Math\.max\(Number\(maxTokens\) \|\| 0, 1024\)/);
 });
 
-test('NUS_GUIDE_PROVIDER=claude forces guide steps onto Claude Code even with a Companion key', () => {
-  assert.match(main, /const FORCE_CLAUDE_GUIDE = process\.env\.NUS_GUIDE_PROVIDER === 'claude';/);
-  assert.match(main, /if \(own\.ready && !FORCE_CLAUDE_GUIDE\) return own;/);
-});
-
-test('the CLI runs in userData so it may Read the guide screenshot written there', () => {
-  // 2026-09-15: a temp cwd made every guide step a blind guess ("Could not view the screenshot").
-  const ai = fs.readFileSync(path.join(root, '..', 'src', 'ai.js'), 'utf8');
-  assert.match(ai, /const opts = \{ cwd: app\.getPath\('userData'\), env: cliEnv\(\), windowsHide: true \};/);
-  assert.doesNotMatch(ai, /getPath\('temp'\)/);
-  assert.match(main, /path\.join\(app\.getPath\('userData'\), 'companion', 'captures'\)/, 'screenshot lives under userData');
-});

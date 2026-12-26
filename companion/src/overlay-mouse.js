@@ -69,8 +69,8 @@ function mouseNoteLine(note) {
   if (!/^[#.\w-]{1,60}$/.test(by)) return null;
   const x = n(note.x), y = n(note.y), kx = n(note.knotX), ky = n(note.knotY);
   if ([x, y, kx, ky].includes(null)) return null;
-  if (by === 'dragged') return 'the Knot was dragged to ' + kx + ',' + ky;
-  return 'overlay took the mouse at ' + x + ',' + y + ', ' + Math.round(Math.hypot(x - kx, y - ky)) + ' px from the Knot at ' + kx + ',' + ky + ': ' + by;
+  if (by === 'dragged') return 'Pip was dragged to ' + kx + ',' + ky;
+  return 'overlay took the mouse at ' + x + ',' + y + ', ' + Math.round(Math.hypot(x - kx, y - ky)) + ' px from Pip at ' + kx + ',' + ky + ': ' + by;
 }
 
 module.exports = { createOverlayMouse, mouseNoteLine, WAIT_MS, LATE_TICK_MS };

@@ -36,6 +36,11 @@ const LEAK_RE = /<\s*(?:[\w-]+:)?(?:function_calls\s*>|invoke\s+name\s*=|paramet
 
 function clip(s, n) { s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
 
+// Bold is stars on a card and nothing to a voice: "Click **Export List**" is "Click Export List".
+// A bold run can be cut in two by a sentence end, so one left at either edge goes too. Stars that
+// are part of the words ("2**3", "f(**kwargs)") stay.
+function plain(s) { return s.replace(/(^|[^\w*])\*\*(\S(?:.*?\S)?)\*\*(?![\w*])/g, '$1$2').replace(/^\*\*\s*|\*\*$/g, ''); }
+
 function parseTag(kind, body) {
   const k = kind.toUpperCase();
   const b = (body || '').trim();
@@ -191,7 +196,7 @@ class ReplyStream {
   }
 
   emit(text) {
-    const t = String(text).replace(/\s+/g, ' ').trim();
+    const t = plain(String(text).replace(/\s+/g, ' ').trim());
     if (!t || this.muted) return [];
     this.spoken.push(t);
     // Without marks a speech event is exactly what it has always been.

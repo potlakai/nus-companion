@@ -16,16 +16,17 @@ const MIN_CONF_BBOX_UNVERIFIED = 0.5;    // no probe to check against
 const CONF_SURE = 0.6;                   // below this the bubble says "best guess"
 const MAX_BBOX_AREA = 0.25;              // a "target" this big is the model pointing at the window
 const BBOX_SLACK = 0.05;                 // trim, do not reject, a box this far past the screen edge
+const POINT_BOX = 0.03;       // the box around a bare point, as a fraction of the screen
 const MAX_INSTRUCTION = 140;
 
 // The reply is spoken aloud as it streams, so it is prose first, tags last
 // (src/guide/reply-stream.js). The JSON contract this replaced is still
 // accepted by parsePointReply.
 const SYSTEM = [
-  'You are Nūs, a quiet on-screen guide. The user said what they need help with. You get one screenshot of their screen and, when available, a numbered list of the interactive controls in the front window with their positions.',
+  'You are Pip, a quiet on-screen guide. The user said what they need help with. You get one screenshot of their screen and, when available, a numbered list of the interactive controls in the front window with their positions.',
   'Your job: say the ONE next thing to do and point at exactly one control.',
   '',
-  'Reply format. First one short imperative sentence for the user, at most 12 words, spoken aloud as it is written. It opens with the action itself, the verb and the control, in the first five words ("Click Insert, top left."), with no preamble ("Sure", "Okay", "To do that", "First you will want to"): Nūs has already said a short acknowledgement out loud. Then, on a new line, exactly one point tag:',
+  'Reply format. First one short imperative sentence for the user, at most 12 words, spoken aloud as it is written. It opens with the action itself, the verb and the control, in the first five words ("Click Insert, top left."), with no preamble ("Sure", "Okay", "To do that", "First you will want to"): Just Click has already said a short acknowledgement out loud. Then, on a new line, exactly one point tag:',
   '[POINT:<id>]  the control, by its id from the list',
   '[POINT:<x>,<y>,<w>,<h>:<label>]  a box as fractions of the screen (x,y top-left, w,h size) and the text you can read on the control, only when it is clearly visible but not in the list',
   '[POINT:none]  when nothing on this screen should be clicked for this goal',
@@ -33,7 +34,7 @@ const SYSTEM = [
   'No code fences, no JSON, nothing after the tags.',
   '',
   'First decide: is the goal something to click or do, or a question about the screen?',
-  '- A question about the screen ("summarize this", "what does this say", "explain this error", "what do you see", "is this right") is not yours to point at. Reply with exactly [ANSWER] and nothing else. Another part of Nūs answers it.',
+  '- A question about the screen ("summarize this", "what does this say", "explain this error", "what do you see", "is this right") is not yours to point at. Reply with exactly [ANSWER] and nothing else. Another part of Just Click answers it.',
   '- Never tell the user to type their question or request into a text box, a chat, a search box or another assistant. If that is the only step you can think of, reply [ANSWER].',
   '',
   'Rules:',
@@ -44,6 +45,9 @@ const SYSTEM = [
   '- If the click is irreversible (Submit, Pay, Send, Delete, Purchase, Post, Publish), say so in the sentence, for example "Click Submit. This sends it."',
   '- [DONE] when the goal is reached or nothing more needs clicking; then the sentence is a short closing line and the point is none.',
   '- If the front window is not the app the goal needs, the sentence says which app to open, point none.',
+  '- Work out the whole way to the goal first, then give only the next step of it.',
+  '- Check the last step before giving the next one. If it did not do what it should have, say how to put it right. Never repeat a step that did not work: go another way (the menu bar, a keyboard shortcut, another control).',
+  '- A menu or a keyboard shortcut is often easier than a tiny button. For a step done on the keyboard, give the exact keys or text and point at where it goes.',
   '- Plain words. Never say "I can see" and never describe the screenshot. Never say ids, coordinates or tags out loud; they only go in the tags.',
 ].join('\n');
 
@@ -59,11 +63,12 @@ function clip(s, n) { s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim()
 function elementLines(elements) {
   return (elements || []).slice(0, MAX_ELEMENTS).map((e) => {
     const b = e.box || [0, 0, 0, 0];
-    return `${e.id} | ${e.type || '?'} | ${JSON.stringify(clip(e.name, 60))} | ${b.map((v) => Number(v).toFixed(3)).join(',')}`;
+    return `${e.id} | ${e.type || '?'} | ${JSON.stringify(clip(e.name, 60))} | ${b.map((v) => Number(v).toFixed(3)).join(',')}${e.state ? ' | ' + clip(e.state, 30) : ''}`;
   });
 }
 
-// { task, history:[{instruction}], window:{title,process}, elements:[{id,type,name,box}] }
+// { task, history:[{instruction}], window:{title,process}, elements:[{id,type,name,box}], app }
+// app: what the app itself says ({ text, rules }: src/apps/excel.js), where there is such an app.
 function buildPointRequest(input) {
   const lines = elementLines(input.elements);
   const history = (input.history || []).map((h, i) => `${i + 1}. ${clip(h.instruction, 100)}${h.outcome ? ' (' + h.outcome + ')' : ''}`);
@@ -74,6 +79,8 @@ function buildPointRequest(input) {
     history.length ? history.join('\n') : '(none yet)',
     'Controls in the front window (id | type | name | box x,y,w,h as fractions of the screen):',
     lines.length ? lines.join('\n') : '(none available: use a bbox with a label, or null)',
+    ...(input.app && input.app.text ? ['', input.app.text] : []),
+    ...(input.app && input.app.rules ? ['', input.app.rules] : []),
     ...(input.hint && input.hint.instruction ? ['', 'Last time, at this point, the step was: ' + clip(input.hint.instruction, 100) + (input.hint.target && input.hint.target.name ? ' (control "' + clip(input.hint.target.name, 60) + '")' : '') + '. Use it if it still applies.'] : []),
     // A follow-up: what was just done, so "and how do I resize it" has an "it".
     ...(input.previous && input.previous.task ? ['', 'Just before this the user asked: ' + clip(input.previous.task, 200) + (input.previous.steps && input.previous.steps.length ? '. Steps they did: ' + input.previous.steps.map((st) => clip(st, 80)).join('; ') : '') + '. This ask probably continues from there.'] : []),
@@ -161,6 +168,18 @@ function validatePoint(reply, elements, opts = {}) {
       // ("[POINT:1117,148,0.06,0.025]" for MDN's Theme button, publik-fast
       // 2026-11-15, 5 of 168 replies). Convert the corner only.
       x /= img.width; y /= img.height; pixels = true;
+    }
+    // A place with no size ("x":673,"y":77,"w":0,"h":0,"label":"Export List", Mac test 2026-12-26): the
+    // control of that name when the list holds exactly one, else a small box around the point, which the
+    // probe then settles like any other box.
+    if (w === 0 && h === 0 && x >= 0 && y >= 0 && x <= 1 && y <= 1) {
+      const named = clip(t.label, 80).toLowerCase();
+      const same = named ? (elements || []).filter((e) => e && String(e.name || '').trim().toLowerCase() === named) : [];
+      if (same.length === 1 && out.confidence >= MIN_CONF_ELEMENT) {
+        out.target = { kind: 'element', id: Number(same[0].id), name: same[0].name || '', type: same[0].type || '' };
+        return { ok: true, reason: 'element by its name', reply: out };
+      }
+      w = h = POINT_BOX; x = Math.min(1 - w, Math.max(0, x - w / 2)); y = Math.min(1 - h, Math.max(0, y - h / 2));
     }
     // A box that pokes a hair past the screen edge (a taskbar button, a menu
     // at the very top) is the model rounding, not a miss: trim it to the edge.

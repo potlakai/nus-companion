@@ -215,7 +215,7 @@ test('6. continue hands the executor the summary, sources and next step as notes
   assert.match(summaryLine({ name: 'A', goal: '', lastStep: '', nextStep: 'Go' }), /^A: no goal noted\. Next: Go\.$/);
 });
 
-test('7. the Knot\'s thread goes to the open windows that are the project\'s; the rest of the list is not kept', () => {
+test('7. Pip\'s thread goes to the open windows that are the project\'s; the rest of the list is not kept', () => {
   const project = { sources: [{ kind: 'window', value: 'lab 3 outline - Notepad', process: 'Notepad' }, { kind: 'window', value: 'Canvas - Mozilla Firefox', process: 'firefox' }, { kind: 'file', value: 'C:\\x\\Notepad.pdf' }] };
   const rect = { x: 0, y: 0, w: 800, h: 600 };
   const open = [
@@ -296,7 +296,7 @@ test('a finished project says so and asks; it reaches Hands only with something 
   assert.ok(!/'continue ' \+ p\.name/.test(fn));
   assert.equal(isFinished({ state: 'applied', nextStep: '' }), true);
   assert.equal(isFinished({ state: 'applied', nextStep: 'Keep going from the last step' }), false, 'out of steps is not finished');
-  assert.equal(isFinished({ state: 'interrupted', nextStep: 'Carry on from where Nūs closed' }), false);
+  assert.equal(isFinished({ state: 'interrupted', nextStep: 'Carry on from where Just Click closed' }), false);
   assert.equal(isFinished({ state: 'running', nextStep: '' }), false);
 });
 
@@ -785,7 +785,7 @@ test('the routing: no task goes to the last ask, "call this Alice" still routes 
   assert.ok(fn.indexOf('keepFromLastAsk') < fn.indexOf('T.projects.keep(task'), 'a task on record still comes first');
   // Each ask is noted once on the typed path: routeUtterance for the reflex branch, here otherwise.
   assert.match(main, /if \(wasActive \|\| !getReflex\(\)\.enabled\(\) \|\| ownPath\(p\.text\)\) noteAsked\(p\.text\);/);
-  assert.equal((main.match(/\bnoteAsked\(/g) || []).length, 3, 'the function and two calls');
+  assert.equal((main.match(/\bnoteAsked\(/g) || []).length, 4, 'the function and three calls: typed, spoken, about a circle');
   assert.match(main, /recentAsks\.push\(\{ text: t\.slice\(0, 80\), full: t\.slice\(0, 400\), at: Date\.now\(\) \}\);/, 'what "what did I ask" reads back is unchanged');
 });
 

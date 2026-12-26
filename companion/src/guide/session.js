@@ -18,6 +18,12 @@
 // Pure JS with injected dependencies so it can be tested without Electron:
 //   capture()                  -> { dataUrl, width, height, pxWidth, pxHeight, display }
 //   probe                      -> the Windows probe (or null), request/watch/unwatch/available
+//   front()                    -> the window in front where there is no probe (a Mac), or null
+//   reader()                   -> reads controls where there is no probe (a Mac with Accessibility on): uia.list, uia.find, uia.frompoint; or null
+//   clicks()                   -> how many clicks so far, where the click watcher is a guess (a Mac), or absent
+//   closer({ ask, mode, fg, words }) -> { closeUp, reading } or null: the question they are on, large (closer.js)
+//   appState(fg)               -> what the app in front says about itself (src/apps/excel.js):
+//                                 { text, rules, key, content, selection, place(ref, cap) -> rect|null }, or null
 //   llm()                      -> createLLM(settings): { ready, complete({system, turns, imageDataUrl, json}) }
 //   send(channel, payload)     -> to the overlay renderer
 //   screenToDip / dipToScreen  -> Electron screen conversions
@@ -34,10 +40,11 @@
 const { buildPointRequest, parsePointReply, validatePoint, CONF_SURE } = require('./pointing');
 const { guessClick } = require('./click-guess');
 // When the screen cannot be read. A Mac names its own place for the permission (a tester's Mac, 2026-11-15:
-// the Windows line showed there); Windows keeps its line exactly.
+// the Windows line showed there); Windows keeps its line exactly. It leads to our own card, not to System
+// Settings: after an update the switch there can already be on for the older copy, and only Allow clears that.
 const CAPTURE_FAILED_LINE = process.platform === 'darwin'
-  ? 'I could not read the screen. Allow Nus Companion in System Settings, Privacy & Security, Screen & System Audio Recording, then quit me and open me again.'
-  : 'I could not read the screen. On Windows, allow screen capture for Nūs and try again.';
+  ? 'I cannot see your screen yet. In the menu bar, click my icon, choose Mac permissions, and press Allow beside Screen Recording.'
+  : 'I could not read the screen. On Windows, allow screen capture for Just Click and try again.';
 // A capture can fail with something that is not an Error ("capture failed: undefined" on that Mac).
 function whyFailed(e) { if (e == null) return 'no reason given'; if (e instanceof Error) return e.message || e.name; try { return typeof e === 'string' ? e : JSON.stringify(e); } catch (_) { return String(e); } }
 const { normRectFromPhys, physRectFromNorm, physRectToWindow, reconcile, screenChanged, clickHits, iou, tokenOverlap } = require('./verify');
@@ -47,17 +54,20 @@ const { ReplyStream } = require('./reply-stream');
 const { chooseElement } = require('./chooser');
 const { sensitiveTarget, REFUSAL } = require('./sensitive');
 const { regionFor } = require('./region');
-const { plainAskError } = require('../ask-error');
+const { plainAskError, NO_AI_COPY } = require('../ask-error');
 const { buildScreenAnswer, answerMs } = require('./screen-answer');
 const { answerish, handsAskBack, noClickLine } = require('./screen-ask');
-const { resolveMark, sameMark, nearWords, MAX_MARKS } = require('./marks');
+const { placeLabel, resolveMark, sameMark, nearWords, MAX_MARKS } = require('./marks');
 const { difference } = require('./settle');
+const { parseRef } = require('../apps/excel');
 
 const MAX_STEPS = 12;
 const MODEL_TIMEOUT_MS = 75000;   // Claude Code cold start + an image read can take a while
 const SETTLE_MS = 450;          // fixed nap after a click, only when no screen watcher is wired
 const EXPLAIN_MS = 10000;       // an explanation bubble goes away on its own
 const FAST_PREV_MS = 600;       // after the thread moves off a quick pick, a click on the old spot still counts
+const APP_WAIT_MS = 1500;       // how long a step waits for the app's own words after the capture is in
+const APP_POLL_MS = 1500;       // while a step is pointed at: did the sheet change, or the cell get selected?
 const VK_ESCAPE = 27;
 // Drawing on the screen (src/guide/marks.js).
 const DRAW_LIST_BUDGET_MS = 900;  // the control walk for an answer that may draw
@@ -68,9 +78,10 @@ const MARKS_WATCH_MS = 700;       // how often the screen is looked at while mar
 const FOUND_MS = 12000;           // a thing found on the screen stays ringed this long
 const FOUND_FRAME_SHARE = 0.3;    // wider than this share of the screen, it gets a frame, not a ring
 const STEP_FRAME_SHARE = 0.25;    // a walkthrough step this big a share of its window is framed, not ringed
+const CLOSER_WAIT_MS = 2500;      // how long an answer waits for the close-up of the question they are on
+const LABEL_READ_MS = 2500;       // how long a pointer waits for the screen's words when only the model says where it is
 const PAGE_WAIT_MS = 1500;        // how long a drawing answer waits for the window's own words
 const PEN_WAIT_LINE = 'Checking it line by line.';
-const PEN_PUBLIK_MODEL = 'publik-smart';   // a check of someone's work, on publik: the careful tier
 const MARKS_LIGHT = 0.55;        // brightness (0..1) under a mark from which the page counts as light
 const MARKS_MOVED = 8;           // mean gray change (0..255) that means the screen moved (a scroll is 10 to 40)
 // A step may be kept for replay only when the model stood behind it.
@@ -140,6 +151,9 @@ class GuideSession {
 
   active() { return this.state !== 'idle'; }
 
+  // Every model call of a session hangs on this, so winding it back ends the call too.
+  callSignal() { if (!this.calls) this.calls = new AbortController(); return this.calls.signal; }
+
   setState(state) {
     if (this.state === state) return;
     this.state = state;
@@ -183,7 +197,8 @@ class GuideSession {
     s.app = fg ? { title: fg.title || '', process: fg.process || '', hwnd: fg.hwnd } : null;
     s.frame = fg && fg.rect && fg.rect.w > 0 ? fg.rect : null;
     if (s.answer) { await this.answerScreen(gen, { fg, snap }); return; }
-    const wt = fg && this.d.walkthroughs ? this.d.walkthroughs.find({ process: fg.process, title: fg.title, task: s.task }) : null;
+    // A kept walkthrough is replayed by control name, which only the probe can find.
+    const wt = fg && this.controlReader() && this.d.walkthroughs ? this.d.walkthroughs.find({ process: fg.process, title: fg.title, task: s.task }) : null;
     if (wt && wt.steps && wt.steps.length) {
       s.replay = { key: wt.key, steps: wt.steps, index: 0 };
       this.d.log('replay: ' + wt.key + ' (' + wt.steps.length + ' steps)');
@@ -193,12 +208,19 @@ class GuideSession {
     await this.readAndPoint(gen, undefined, null, fg, snap);
   }
 
+  // What can name the controls on this screen: the probe, or a Mac's reader.
+  controlReader() {
+    if (this.d.probe && this.d.probe.available) return this.d.probe;
+    let r = null; try { r = this.d.reader ? this.d.reader() : null; } catch (_) { r = null; }
+    return r && r.available !== false ? r : null;
+  }
+
   async foreground() {
     const probe = this.d.probe && this.d.probe.available ? this.d.probe : null;
-    if (!probe) return null;
+    if (!probe && !this.d.front) return null;
     let fg = null;
     // Our own window is never "the app": the probe walks past it.
-    try { fg = await probe.request('fg', { ignorePid: this.d.selfPid }, 2500); } catch (e) { this.d.log('fg failed: ' + e.message); }
+    try { fg = probe ? await probe.request('fg', { ignorePid: this.d.selfPid }, 2500) : await this.d.front(); } catch (e) { this.d.log('fg failed: ' + e.message); }
     if (fg && fg.pid === this.d.selfPid) fg = null;
     return fg && fg.hwnd ? fg : null;
   }
@@ -209,7 +231,7 @@ class GuideSession {
   async replayStep(gen, fgKnown) {
     const s = this.session;
     if (!s || !s.replay || gen !== this.gen) return;
-    const probe = this.d.probe && this.d.probe.available ? this.d.probe : null;
+    const probe = this.controlReader();
     const saved = s.replay.steps[s.replay.index];
     if (!saved || !saved.target || !saved.target.name || !probe) { await this.replayMiss(gen, saved, fgKnown); return; }
     this.setState('reading');
@@ -221,7 +243,7 @@ class GuideSession {
     let found = null;
     if (fg) {
       try {
-        const r = await probe.request('uia.find', { hwnd: fg.hwnd, name: saved.target.name, type: saved.target.type || '' }, 3000);
+        const r = await probe.request('uia.find', { hwnd: fg.hwnd, pid: fg.pid, name: saved.target.name, type: saved.target.type || '' }, 3000);
         // An exact name or a name that starts with the saved one (80); a mere
         // substring (60) replayed "Save" onto "Save As" with no model call.
         if (r && r.element && r.element.rect && Number(r.score) >= 80) found = r.element;
@@ -249,6 +271,7 @@ class GuideSession {
     if (!this.active()) return;
     this.d.log('dismiss: ' + reason);
     this.gen++;
+    if (this.calls) { this.calls.abort(); this.calls = null; }
     this.clearExplain();
     this.stopWatch();
     this.setState('winding');
@@ -265,6 +288,7 @@ class GuideSession {
     const s = this.session;
     if (seq != null && s && Number(seq) !== s.seq) return;
     this.setState('pointing');
+    this.watchApp();
     if (s && s.T) this.d.log('timing step=' + (s.steps.length + 1) + ' arrive=' + (this.d.now() - s.T.t0) + ' total=' + (s.T.wait + this.d.now() - s.T.t0));
     this.startWatch();
   }
@@ -316,7 +340,7 @@ class GuideSession {
     const gen = this.gen;
     this.stopWatch();
     const t = clicked || s.target || {};
-    s.steps.push({ instruction: t.instruction || '', name: t.name || '', type: t.type || '', automationId: t.automationId || '', boxNorm: t.boxNorm || null, outcome: how === 'click' ? 'clicked' : 'moved on', confirmed: clicked ? 'disagree' : (t.confirmed || 'model') });
+    s.steps.push({ instruction: t.instruction || '', name: t.name || '', type: t.type || '', automationId: t.automationId || '', boxNorm: t.boxNorm || null, outcome: how === 'click' ? 'clicked' : how === 'app' ? 'done' : how === 'stuck' ? 'did not work, they said: "' + String(this.stuckWords || '').slice(0, 80) + '"' : 'moved on', confirmed: clicked ? 'disagree' : (t.confirmed || 'model') });
     // gen only moves on dismiss. The step counter is what tells a model reply
     // that the person has already gone past the step it was for.
     s.epoch += 1;
@@ -326,7 +350,8 @@ class GuideSession {
     this.unringStep('step taken');
     // The last step, taken: done now. (A click on a quick pick the model moved
     // off is another control, so that one still reads the screen.)
-    const last = !!s.lastStep && !clicked && !s.replay;
+    // Where the app can say what is in it, the last step is checked too.
+    const last = !!s.lastStep && !clicked && !s.replay && !s.appState && how !== 'stuck';
     s.lastStep = false;
     if (last) { this.d.log('last step taken (' + how + '): finished without another read'); this.finish(); return; }
     this.setState('reading');
@@ -355,6 +380,24 @@ class GuideSession {
     await this.readAndPoint(gen, how);
   }
 
+  // "I can't find it", "nothing happened" while a step is pointed at: the same goal, another way.
+  stuck(words) {
+    if (this.state !== 'pointing' || !this.session || this.session.replay) return false;
+    this.stuckWords = String(words || '');
+    this.advance('stuck');
+    return true;
+  }
+
+  // What the app in front says about itself, or null. Never throws, never waits long.
+  readApp(fg) {
+    if (!this.d.appState || !fg) return Promise.resolve(null);
+    return Promise.resolve().then(() => this.d.appState(fg)).catch((e) => { this.d.log('app state failed: ' + e.message); return null; });
+  }
+  async appSoon(p) {
+    if (!p) return null;
+    return Promise.race([p, this.d.sleep(APP_WAIT_MS).then(() => null)]);
+  }
+
   newTiming(how) {
     const s = this.session, now = this.d.now();
     return { t0: now, how: how || 'ask', wait: now - (s.clickAt || s.askedAt || now), fg: 0, cap: 0, uia: 0, uiaInfo: '', jev: null, model: null, recon: 0, prefetch: this.d.snapshot ? 'miss' : 'off', provider: '' };
@@ -370,7 +413,7 @@ class GuideSession {
     s.prevTarget = null;
     const T = s.T = this.newTiming(how);
     const now = () => this.d.now();
-    const probe = this.d.probe && this.d.probe.available ? this.d.probe : null;
+    const probe = this.controlReader();
 
     // Jev needs only the control list, so it is asked the moment the list is
     // in, while the screenshot is still being encoded. A fetch in flight delays
@@ -386,7 +429,7 @@ class GuideSession {
 
     // The front window (our own window means the user is talking to the Knot,
     // not to an app), one capture, and the controls Windows knows about.
-    let fg = null, cap = null, listRes = null, fastP = null;
+    let fg = null, cap = null, listRes = null, fastP = null, appP = null;
     if (snap && snap.cap) {
       fg = snap.fg; cap = snap.cap; listRes = snap.list;
       T.prefetch = 'hit(' + snap.age + 'ms)';
@@ -404,9 +447,10 @@ class GuideSession {
       T.fg = now() - tf;
       if (gen !== this.gen) return;
       let listP = null;
+      appP = this.readApp(fg);
       if (probe && fg && fg.hwnd) {
         const tu = now();
-        listP = probe.request('uia.list', { hwnd: fg.hwnd, max: 150, budgetMs: 1200 }, 3000).then((r) => { T.uia = now() - tu; return r; }, (e) => { this.d.log('uia.list failed: ' + e.message); return null; });
+        listP = probe.request('uia.list', { hwnd: fg.hwnd, pid: fg.pid, max: 150, budgetMs: 1200 }, 3000).then((r) => { T.uia = now() - tu; return r; }, (e) => { this.d.log('uia.list failed: ' + e.message); return null; });
         const front = fg;
         fastP = listP.then((r) => askJev(r, front));
       }
@@ -417,6 +461,9 @@ class GuideSession {
       listRes = listP ? await listP : null;
     }
     if (gen !== this.gen) return;
+    const appWas = s.appState;
+    s.appState = cap && cap.dataUrl ? await this.appSoon(appP || this.readApp(fg)) : null;
+    if (gen !== this.gen) return;
     s.app = fg ? { title: fg.title || '', process: fg.process || '', hwnd: fg.hwnd } : null;
     s.frame = fg && fg.rect && fg.rect.w > 0 ? fg.rect : null;
     if (!cap || !cap.dataUrl) { this.explain(CAPTURE_FAILED_LINE); return; }
@@ -425,10 +472,15 @@ class GuideSession {
     // Did the last click change anything? Same screen twice = say so. A change
     // the watcher saw land (a menu that opened and closed again, a page that
     // moved on) counts even when the settled picture looks like the old one.
-    if (how === 'click' && s.hashes && s.moved !== true) {
+    // A cell selected or a value typed moves too few pixels for the picture, but the app itself says so.
+    const appMoved = !!(appWas && s.appState && appWas.key !== s.appState.key);
+    if (how === 'click' && s.hashes && s.moved !== true && !appMoved) {
       const next = this.safeHash(cap, s.target ? s.target.rect : null);
       if (next && !screenChanged(s.hashes, next)) {
         s.unchanged += 1;
+        // The click was counted, so "try it once more" would be wrong: the model hears that it did nothing.
+        if (s.sureClick) { const did = s.steps[s.steps.length - 1]; if (did) did.outcome = 'clicked, but nothing on the screen changed'; }
+        else {
         if (s.unchanged >= 2) { this.explain('That did not seem to take. Try the click once more, or tell me what you see.'); return; }
         // Point at the same control again rather than burning a model call,
         // but only a control the model stood behind.
@@ -438,21 +490,22 @@ class GuideSession {
           this.pointAt(s.target, gen, { again: true });
           return;
         }
+        }
       } else {
         s.unchanged = 0;
       }
     }
 
-    const elements = ((listRes && listRes.elements) || []).filter((e) => e.rect).map((e) => ({ id: e.id, name: e.name, type: e.type, automationId: e.automationId, rect: e.rect, box: (() => { const n = normRectFromPhys(e.rect, cap, originPhys); return [n.x, n.y, n.w, n.h]; })() }));
+    const elements = ((listRes && listRes.elements) || []).filter((e) => e.rect).map((e) => ({ id: e.id, name: e.name, type: e.type, automationId: e.automationId, rect: e.rect, state: e.state, box: (() => { const n = normRectFromPhys(e.rect, cap, originPhys); return [n.x, n.y, n.w, n.h]; })() }));
     // The panes and groups round them, for the region mark when a sentence names an area.
     s.containers = ((listRes && listRes.containers) || []).filter((e) => e && e.rect);
     T.uiaInfo = elements.length + ',' + (listRes && listRes.visited != null ? listRes.visited : '?') + ',' + (listRes && listRes.truncated ? 'trunc' : 'full') + (listRes && listRes.ms != null ? ',' + listRes.ms + 'ms' : '');
 
     // The model: exactly the request it has always been sent.
     const llm = this.d.llm();
-    if (!llm || !llm.ready) { this.explain('No AI is set up yet, so I cannot guide you. Add a free Gemini key or an Anthropic key under Settings > Keys, or sign in to Claude Code. The checklist there tests each one.', { fail: true, provider: '', err: 'No AI is set up' }); return; }
+    if (!llm || !llm.ready) { this.explain(NO_AI_COPY, { fail: true, provider: '', err: 'No AI is set up' }); return; }
     T.provider = llm.provider || '';
-    const req = buildPointRequest({ task: s.task, history: s.steps, window: s.app || { title: '(no app in front)', process: '' }, elements, hint: hint || null, plan: this.planInline(), previous: s.steps.length ? null : this.previousFor(s.task) });
+    const req = buildPointRequest({ task: s.task, history: s.steps, window: s.app || { title: '(no app in front)', process: '' }, elements, hint: hint || null, app: s.appState, plan: this.planInline(), previous: s.steps.length ? null : this.previousFor(s.task) });
     const ctx = { gen, epoch, stepIndex, fg, cap, originPhys, elements, probe, provider: T.provider };
     const t0 = now();
     this.modelsInFlight += 1;
@@ -478,7 +531,7 @@ class GuideSession {
       if (gen !== this.gen || s.epoch !== epoch) return;
       for (const ev of rs.feed(text)) speak(ev);
     };
-    const modelP = withTimeout(llm.complete({ system: req.system, turns: [{ role: 'user', text: req.text }], imageDataUrl: cap.dataUrl, json: false, maxTokens: 400, onDelta }), MODEL_TIMEOUT_MS, 'model')
+    const modelP = withTimeout(llm.complete({ system: req.system, turns: [{ role: 'user', text: req.text }], imageDataUrl: cap.dataUrl, json: false, maxTokens: 400, lookup: !s.steps.length && !s.appState, onDelta, signal: this.callSignal() }), MODEL_TIMEOUT_MS, 'model')
       .then((raw) => {
         if (gen === this.gen && s.epoch === epoch) for (const ev of rs.end()) speak(ev);
         if (said > 0 && gen === this.gen) s.saidStep = epoch;
@@ -554,9 +607,9 @@ class GuideSession {
       this.d.send('guide:hint', { text: PEN_WAIT_LINE, ms: 12000 });
       if (s.source === 'voice') this.d.send('guide:say', { text: PEN_WAIT_LINE, first: true, sessionId: s.id, stream: 'guide:' + s.id });
     }
-    const probe = this.d.probe && this.d.probe.available ? this.d.probe : null;
+    const probe = this.controlReader();
     let listP = drawing && !pen && have.list ? Promise.resolve(have.list) : null;
-    const walk = () => { if (drawing && !pen && !listP && probe && fg && fg.hwnd) listP = probe.request('uia.list', { hwnd: fg.hwnd, max: 150, budgetMs: DRAW_LIST_BUDGET_MS }, 2500).catch((e) => { this.d.log('uia.list failed: ' + e.message); return null; }); };
+    const walk = () => { if (drawing && !pen && !listP && probe && fg && fg.hwnd) listP = probe.request('uia.list', { hwnd: fg.hwnd, pid: fg.pid, max: 150, budgetMs: DRAW_LIST_BUDGET_MS }, 2500).catch((e) => { this.d.log('uia.list failed: ' + e.message); return null; }); };
     if (!cap && have.snap && have.snap.cap) {
       cap = have.snap.cap; fg = have.snap.fg;
       if (drawing && !pen && !listP && have.snap.list) listP = Promise.resolve(have.snap.list);
@@ -573,7 +626,7 @@ class GuideSession {
     if (fg) s.app = { title: fg.title || '', process: fg.process || '', hwnd: fg.hwnd };
     if (!cap || !cap.dataUrl) { this.explain(CAPTURE_FAILED_LINE, { unanswered: true }); return; }
     const llm = this.d.llm();
-    if (!llm || !llm.ready) { this.explain('No AI is set up yet, so I cannot answer. Open Settings to sign in or add a key.', { fail: true, provider: '', err: 'No AI is set up' }); return; }
+    if (!llm || !llm.ready) { this.explain(NO_AI_COPY, { fail: true, provider: '', err: 'No AI is set up' }); return; }
     T.provider = llm.provider || '';
     const originPhys = this.d.dipToScreen({ x: cap.display.bounds.x, y: cap.display.bounds.y });
     const toElements = (res) => ((res && res.elements) || []).filter((e) => e && e.rect).map((e) => ({ id: e.id, name: e.name, type: e.type, automationId: e.automationId, isPassword: e.isPassword === true, rect: e.rect, box: (() => { const n = normRectFromPhys(e.rect, cap, originPhys); return [n.x, n.y, n.w, n.h]; })() }));
@@ -613,7 +666,14 @@ class GuideSession {
       if (gen !== this.gen) return;
       T.page = now() - tp;
     }
-    const req = buildScreenAnswer({ ask: s.task, mode: s.answer || 'ask', window: s.app || {}, draw: drawing, elements: listed, pageText });
+    const appSays = await this.appSoon(this.readApp(fg));
+    if (gen !== this.gen) return;
+    const tl = now();
+    const look = this.d.closer && !appSays && ['ask', 'explain', 'check'].includes(s.answer || 'ask')
+      ? await Promise.race([Promise.resolve().then(() => this.d.closer({ ask: s.task, fg, words: drawing ? wordsP : null })).catch((e) => { this.d.log('closer look: ' + e.message); return null; }), this.d.sleep(CLOSER_WAIT_MS).then(() => null)]) : null;
+    if (gen !== this.gen) return;
+    if (look) T.closer = now() - tl;
+    const req = buildScreenAnswer({ app: appSays, reading: look ? look.reading : '', ask: s.task, mode: s.answer || 'ask', window: s.app || {}, draw: drawing, elements: listed, pageText });
     this.d.log('answer from the screen (' + (s.answer || 'ask') + (have.why ? ', pointer: ' + have.why : '') + (drawing ? ', drawing, ' + (listed ? listed.length + ' controls' : 'no control list') : '') + (s.page ? ', ' + (pageText ? pageText.length + ' chars of the page' : 'no page words') : '') + ')');
     const rs = new ReplyStream({ marks: drawing });
     let said = 0;
@@ -670,14 +730,14 @@ class GuideSession {
     let raw = null, err = null, streamed = false;
     this.modelsInFlight += 1;
     try {
-      raw = await withTimeout(llm.complete({ system: req.system, turns: [{ role: 'user', text: req.text }], imageDataUrl: cap.dataUrl, json: false, maxTokens: req.maxTokens, ...(pen && T.provider === 'publik' ? { model: PEN_PUBLIK_MODEL } : {}), onDelta: (piece) => { streamed = true; for (const ev of rs.feed(piece)) take(ev); } }), MODEL_TIMEOUT_MS, 'model');
+      raw = await withTimeout(llm.complete({ system: req.system, turns: [{ role: 'user', text: req.text }], imageDataUrl: cap.dataUrl, ...(look && look.closeUp ? { closeUp: look.closeUp } : {}), json: false, maxTokens: req.maxTokens, lookup: (s.answer || 'ask') === 'ask' && !pageText && !appSays && !(look && look.reading), signal: this.callSignal(), onDelta: (piece) => { streamed = true; for (const ev of rs.feed(piece)) take(ev); } }), MODEL_TIMEOUT_MS, 'model');
     } catch (e) { err = e; } finally { this.modelsInFlight -= 1; }
     // The walk is awaited even when the answer is not shown: one still queued
     // in the probe would hold up the next thing asked of it.
     if (listP) await listP;
     if (gen !== this.gen || s.epoch !== epoch) return;
     T.model = now() - t0;
-    if (err) { this.d.log('answer failed: ' + err.message); this.explain(plainAskError(T.provider, err), { fail: true, provider: T.provider, err }); return; }
+    if (err) { this.d.log('answer failed: ' + err.message); this.explain(plainAskError(err), { fail: true, provider: T.provider, err }); return; }
     // A brain that does not stream hands the whole reply back at the end.
     // Every sentence of it is taken, in order (before 0.1.38 only the last one
     // reached the voice: the rest were dropped with feed's return value).
@@ -770,7 +830,7 @@ class GuideSession {
     if (m.err) {
       this.d.log('model failed: ' + m.err.message);
       // Provider errors read as a wall of JSON otherwise (src/ask-error.js).
-      return { kind: 'explain', why: 'fail', text: plainAskError(ctx.provider, m.err), provider: ctx.provider, err: m.err };
+      return { kind: 'explain', why: 'fail', text: plainAskError(m.err), provider: ctx.provider, err: m.err };
     }
     const modelMs = m.ms;
     const parsed = parsePointReply(m.raw);
@@ -789,6 +849,19 @@ class GuideSession {
     if (endsHere(reply)) return { kind: 'finish', text: reply.instruction, reply };
     if (!reply.target) return { kind: 'explain', why: 'null', text: reply.instruction + (reply.note ? ' ' + reply.note : ''), reply };
 
+    // A cell named by its address: the grid lists no cells, so the app says where it is.
+    const cell = s && s.appState && reply.target.kind === 'bbox' ? parseRef(reply.target.label) : null;
+    if (cell) {
+      const guess = physRectFromNorm(reply.target, cap, originPhys);
+      let at = null;
+      try { at = s.appState.place ? await s.appState.place(cell.ref, cap) : null; } catch (e) { this.d.log('cell place failed: ' + e.message); }
+      const w = s.frame;
+      if (at && w && (at.x + at.w / 2 < w.x || at.x + at.w / 2 > w.x + w.w || at.y + at.h / 2 < w.y || at.y + at.h / 2 > w.y + w.h)) at = null;
+      this.d.log('cell ' + cell.ref + ': ' + (at ? 'placed by the sheet' : 'the box the model saw'));
+      const rect = at || guess;
+      return { kind: 'point', reply, plan: reply.next && reply.next.length ? reply.next : null, target: { rect, name: cell.ref, type: 'cell', cell: cell.ref, automationId: '', boxNorm: normRectFromPhys(rect, cap, originPhys), instruction: reply.instruction, note: reply.note, verified: !!at && reply.confidence >= CONF_SURE, source: at ? 'cell' : 'bbox', modelMs, confirmed: 'model', id: null } };
+    }
+
     // Reconcile with Windows before anything moves.
     const tr = this.d.now();
     let bboxPhys = null, fromPoint = null, found = null;
@@ -800,7 +873,7 @@ class GuideSession {
         // verified box, so a slow answer is not worth waiting seconds for.
         const [fp, fd] = await Promise.all([
           probe.request('uia.frompoint', { x: cx, y: cy, ignorePid: this.d.selfPid }, 1500).catch(() => null),
-          reply.target.label && fg && fg.hwnd ? probe.request('uia.find', { hwnd: fg.hwnd, name: reply.target.label }, 1500).catch(() => null) : Promise.resolve(null),
+          reply.target.label && fg && fg.hwnd ? probe.request('uia.find', { hwnd: fg.hwnd, pid: fg.pid, name: reply.target.label }, 1500).catch(() => null) : Promise.resolve(null),
         ]);
         fromPoint = fp && fp.element;
         found = fd && fd.element;
@@ -814,8 +887,17 @@ class GuideSession {
         }
       }
     }
+    let hit = reconcile({ target: reply.target, elements, bboxPhys, fromPoint, found, verified: !!probe });
+    // Only the model says where it is: look for its words on the screen.
+    if (hit && hit.source === 'model' && hit.name && this.d.readWords) {
+      const ocr = await Promise.race([Promise.resolve().then(() => this.d.readWords(cap)).catch((e) => { this.d.log('label: no words read (' + e.message + ')'); return null; }), this.d.sleep(LABEL_READ_MS).then(() => null)]);
+      const at = placeLabel(hit.name, bboxPhys, { ocr, cap, originPhys });
+      if (at) {
+        this.d.log('label: "' + hit.name + '" read on the screen ' + Math.round(Math.hypot(at.x + at.w / 2 - bboxPhys.x - bboxPhys.w / 2, at.y + at.h / 2 - bboxPhys.y - bboxPhys.h / 2)) + ' px from the box');
+        hit = { rect: at, name: hit.name, type: '', source: 'label-words', verified: true };
+      }
+    }
     if (s && s.T) s.T.recon = this.d.now() - tr;
-    const hit = reconcile({ target: reply.target, elements, bboxPhys, fromPoint, found, verified: !!probe });
     if (!hit) {
       this.d.log('reconcile failed for ' + JSON.stringify(reply.target));
       return { kind: 'explain', why: 'reconcile', reply, text: 'I think the next step is: ' + reply.instruction + ' But I could not find that control for sure, so I will not point at it.' };
@@ -1064,10 +1146,7 @@ class GuideSession {
     this.stopWatch();
     this.logTiming(opts.end || 'explain', Boolean(opts.fail || opts.unanswered));
     this.setState('explaining');
-    // A failed answer whose cause is the person's own key: the host may add one button (Switch to publik).
-    let extra = [];
-    if (opts.fail && opts.err && typeof this.d.failActions === 'function') { try { extra = this.d.failActions(opts.provider, opts.err) || []; } catch (_) { extra = []; } }
-    const actions = opts.fail ? [{ id: 'settings', label: 'Open Settings', primary: true }, ...extra, { id: 'dismiss', label: 'OK' }] : [{ id: 'dismiss', label: 'OK' }];
+    const actions = opts.fail ? [{ id: 'settings', label: 'Open Settings', primary: true }, { id: 'dismiss', label: 'OK' }] : [{ id: 'dismiss', label: 'OK' }];
     this.d.send('guide:bubble', { text, anchor: 'knot', task: 'ask', kind: opts.fail ? 'error' : '', kicker: opts.fail ? 'could not answer' : (opts.kicker || ''), actions, sessionId: s ? s.id : null, speak: s && s.source === 'voice' && !this.saidThisStep() ? text : undefined });
     this.clearExplain();
     // An answer stays up long enough to read (opts.ms); a step's note does not.
@@ -1090,6 +1169,8 @@ class GuideSession {
     this.remember(s, 'finished');
     const id = s.id;
     setTimeout(() => {
+      // Something newer has started since: its walkthrough is not this one's to end.
+      if (this.session !== s) return;
       this.d.send('guide:done', { sessionId: id, summary: s.task, offerKeep: keepable });
       this.state = 'idle';
       this.session = null;
@@ -1115,11 +1196,35 @@ class GuideSession {
     if (!this.d.guessClicks || !s || !s.target || !s.target.rect || !this.d.cursor || !this.d.watcher || this.state !== 'pointing') return;
     if (s.guessing === s.epoch) return;
     s.guessing = s.epoch;
+    // A drag over cells is one press and one release: the app says when it is done (watchApp).
+    if (s.appState && s.target.cell && s.target.cell.includes(':')) return;
     const gen = this.gen, epoch = s.epoch, rect = s.target.rect;
     const stale = () => gen !== this.gen || this.session !== s || s.epoch !== epoch || this.state !== 'pointing';
-    guessClick({ rect, cursor: () => this.d.dipToScreen(this.d.cursor()), grab: () => this.d.watcher.grab(), isStale: stale })
-      .then((r) => { if (r.clicked && !stale()) { this.d.log('click on target (' + r.why + ')'); this.advance('click'); } })
+    guessClick({ rect, cursor: () => this.d.dipToScreen(this.d.cursor()), grab: () => this.d.watcher.grab(), clicks: this.d.clicks || null, isStale: stale })
+      .then((r) => { if (r.clicked && !stale()) { this.d.log('click on target (' + r.why + ')'); s.sureClick = !!r.sure; this.advance('click'); } })
       .catch((e) => this.d.log('click guess failed: ' + e.message));
+  }
+
+  // A step done on the keyboard has no click to see. Where the app can say what is in it, it is asked
+  // now and then while the step is up: something typed, or the named cell selected, moves the walk on.
+  async watchApp() {
+    const s = this.session;
+    if (!s || !s.appState || !s.target || s.replay || s.appWatched === s.epoch) return;
+    s.appWatched = s.epoch;
+    const gen = this.gen, epoch = s.epoch, was = s.appState, cell = s.target.cell || '';
+    const stale = () => gen !== this.gen || this.session !== s || s.epoch !== epoch || this.state !== 'pointing';
+    let last = was.content;
+    while (!stale()) {
+      await this.d.sleep(APP_POLL_MS);
+      if (stale()) return;
+      const now = await this.readApp(s.app);
+      if (stale()) return;
+      if (!now) continue;
+      // Still typing one cell after another: wait until two reads agree.
+      const typed = now.content !== was.content && now.content === last;
+      last = now.content;
+      if (typed || (cell && now.selection === cell && was.selection !== cell)) { this.d.log('the app says the step is done (' + (typed ? 'its content changed' : cell + ' is selected') + ')'); this.advance('app'); return; }
+    }
   }
 
   stopWatch() {
@@ -1130,4 +1235,4 @@ class GuideSession {
   clearExplain() { if (this.explainTimer) { clearTimeout(this.explainTimer); this.explainTimer = null; } }
 }
 
-module.exports = { GuideSession, MAX_STEPS, SETTLE_MS, SETTLE_AFTER_CLICK_MS, FAST_PREV_MS, endsHere };
+module.exports = { GuideSession, CAPTURE_FAILED_LINE, MAX_STEPS, SETTLE_MS, SETTLE_AFTER_CLICK_MS, FAST_PREV_MS, endsHere };

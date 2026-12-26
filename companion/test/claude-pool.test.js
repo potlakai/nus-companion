@@ -65,12 +65,12 @@ test('userMessage turns a data URL into a base64 image block and keeps text', ()
 
 test('each process runs with the fixed argument set, the system prompt from a file, and the subscription environment', async () => {
   const { pool, spawned } = rig({ prewarm: false });
-  const run = pool.run({ model: 'claude-sonnet-5', effort: 'low', system: 'You are the Knot.', content: 'hi' });
+  const run = pool.run({ model: 'claude-sonnet-5', effort: 'low', system: 'You are Pip.', content: 'hi' });
   const c = spawned[0];
   for (const a of LOCKED_ARGS) assert.ok(c.args.includes(a), 'missing ' + JSON.stringify(a));
   assert.ok(c.args.includes('--input-format') && c.args.includes('stream-json'));
   const i = c.args.indexOf('--system-prompt-file');
-  assert.ok(i > 0); assert.equal(fs.readFileSync(c.args[i + 1], 'utf8'), 'You are the Knot.');
+  assert.ok(i > 0); assert.equal(fs.readFileSync(c.args[i + 1], 'utf8'), 'You are Pip.');
   assert.equal(c.args[c.args.indexOf('--model') + 1], 'claude-sonnet-5');
   assert.equal(c.opts.env.ANTHROPIC_API_KEY, undefined);
   assert.equal(c.opts.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, '1');

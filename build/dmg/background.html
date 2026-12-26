@@ -1,0 +1,26 @@
+<!doctype html>
+<!-- The picture behind the icons in the installer window. After a change, export it again at 660x460
+     (1x and 2x) to build/dmg/background.png and background@2x.png. Pip is companion/renderer/pip art.
+     Finder draws the icon names black or white depending on the Mac's appearance, so they sit on a
+     mid tone that both can be read on. -->
+<meta charset="utf-8">
+<style>
+*{margin:0;box-sizing:border-box}
+body{width:660px;height:460px;background:#1E1E1E;color:#FAEEDA;font-family:Geist,Inter,-apple-system,sans-serif;position:relative;overflow:hidden}
+h1{position:absolute;top:30px;width:100%;text-align:center;font-size:23px;font-weight:650;letter-spacing:-.2px}
+.tile{position:absolute;top:92px;width:176px;height:176px;border-radius:20px;background:#292929;border:1px solid #383838}
+.tile i{position:absolute;left:14px;right:14px;bottom:13px;height:27px;border-radius:9px;background:#857a62}
+.arrow{position:absolute;left:260px;top:150px}
+.steps{position:absolute;left:36px;right:36px;bottom:24px;height:130px;border-radius:20px;background:#292929;border:1px solid #383838;padding:17px 20px 0 128px;font-size:13.5px;line-height:1.5}
+.steps b{display:block;font-size:14.5px;font-weight:650;margin-bottom:3px}
+.steps em{font-style:normal;font-weight:650;color:#FEC63A}
+.steps img{position:absolute;left:14px;bottom:10px;height:108px}
+</style>
+<h1>Drag Just Click onto Applications</h1>
+<div class="tile" style="left:72px"><i></i></div>
+<div class="tile" style="left:412px"><i></i></div>
+<svg class="arrow" width="140" height="60" fill="none" stroke="#FEC63A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 30H116M92 8l24 22-24 22"/></svg>
+<div class="steps"><img src="../../companion/renderer/pip/greeting.png"><b>The first time you open it, macOS will block it</b>
+1. Click <em>Done</em>, not Move to Trash.<br>
+2. Open <em>System Settings</em>, then <em>Privacy &amp; Security</em>.<br>
+3. Scroll down and click <em>Open Anyway</em> next to Just Click.</div>

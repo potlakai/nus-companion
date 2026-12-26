@@ -14,7 +14,7 @@ test('whisper noise tags are stripped and empty utterances dropped', () => {
 });
 
 test('"thanks" and friends wind the thread back; "next" advances; everything else is an ask', () => {
-  for (const s of ['thanks', 'Thank you', 'thanks Nūs', 'wind it up', 'wind up.', 'never mind', 'okay stop', 'that\'s it', 'cancel']) assert.equal(classifyUtterance(s).kind, 'dismiss', s);
+  for (const s of ['thanks', 'Thank you', 'thanks Just Click', 'wind it up', 'wind up.', 'never mind', 'okay stop', 'that\'s it', 'cancel']) assert.equal(classifyUtterance(s).kind, 'dismiss', s);
   for (const s of ['next', 'Next step', 'done', 'okay, what\'s next?']) assert.equal(classifyUtterance(s).kind, 'next', s);
   for (const s of ['help me submit my essay', 'thanks for nothing, where is the settings page', 'next to the button there is a link, what is it']) assert.equal(classifyUtterance(s).kind, 'ask', s);
   assert.equal(classifyUtterance('[BLANK_AUDIO]').kind, 'empty');

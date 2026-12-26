@@ -64,7 +64,7 @@ function noDiaryIn(r, what) {
   const all = JSON.stringify(r);
   assert.ok(!all.includes(PHRASE), what + ': the diary phrase is not in the prompt or anywhere else in the answer');
   assert.ok(!/zebra|robotics|freeze the top row/i.test(all), what + ': no other diary words either');
-  assert.ok(!/THEIR ASKS|asked Nus itself/i.test(all), what + ': and no block that would carry them');
+  assert.ok(!/THEIR ASKS|asked Just Click itself/i.test(all), what + ': and no block that would carry them');
 }
 
 test('with a notes folder and chats, "what was I working on this week" goes to the model without one diary line', async () => {

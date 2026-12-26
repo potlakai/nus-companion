@@ -8,7 +8,6 @@ const assert = require('node:assert/strict');
 const http = require('http');
 const { GuideSession, endsHere } = require('../src/guide/session');
 const { validatePoint } = require('../src/guide/pointing');
-const { streamOpenAI } = require('../src/llm');
 
 test('[DONE] ends the walk only when there is nothing left to click', () => {
   const el = { kind: 'element', id: 2 };
@@ -83,22 +82,3 @@ function sse({ hang }) {
   return new Promise((r) => server.listen(0, '127.0.0.1', () => r(server)));
 }
 
-test('a publik stream that hangs after its text ends with that text', async () => {
-  const server = await sse({ hang: true });
-  try {
-    const t0 = Date.now();
-    const text = await streamOpenAI({ apiKey: 'test', model: 'm', system: 's', turns: [{ role: 'user', text: 'q' }], maxTokens: 50, onToken: () => {}, baseURL: 'http://127.0.0.1:' + server.address().port + '/v1', idleAfterTextMs: 300 });
-    assert.equal(text, 'Click Insert.\n[POINT:3]');
-    assert.ok(Date.now() - t0 < 3000);
-  } finally { server.closeAllConnections(); server.close(); }
-});
-
-test('a normal stream is read to its end, and a stop still stops it', async () => {
-  const server = await sse({ hang: false });
-  const base = 'http://127.0.0.1:' + server.address().port + '/v1';
-  try {
-    assert.equal(await streamOpenAI({ apiKey: 'test', model: 'm', system: 's', turns: [{ role: 'user', text: 'q' }], maxTokens: 50, onToken: () => {}, baseURL: base, idleAfterTextMs: 300 }), 'Click Insert.\n[POINT:3]');
-    const stop = new AbortController(); stop.abort();
-    await assert.rejects(streamOpenAI({ apiKey: 'test', model: 'm', system: 's', turns: [{ role: 'user', text: 'q' }], maxTokens: 50, onToken: () => {}, baseURL: base, signal: stop.signal, idleAfterTextMs: 300 }));
-  } finally { server.closeAllConnections(); server.close(); }
-});

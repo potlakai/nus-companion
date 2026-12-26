@@ -9,7 +9,7 @@ const html = fs.readFileSync(path.join(root, 'renderer', 'index.html'), 'utf8');
 const css = fs.readFileSync(path.join(root, 'renderer', 'styles.css'), 'utf8');
 const js = fs.readFileSync(path.join(root, 'renderer', 'renderer.js'), 'utf8');
 
-test('the persistent companion mark is the animated Nūs Knot', () => {
+test('the persistent companion mark is the animated Just Click Pip', () => {
   assert.match(html, /class="nus-knot"/);
   assert.match(html, /id="knot-bloom"/);
   assert.doesNotMatch(html, /nus-statue-mark\.png/);
@@ -36,11 +36,11 @@ test('call and rehearsal tools only exist in context', () => {
   assert.match(js, /function syncRehearsalCluster/, 'rehearsal tools require a pack or founder mode');
 });
 
-test('the Knot remains wired to live companion state and commands', () => {
+test('Pip remains wired to live companion state and commands', () => {
   assert.match(js, /function syncKnotUi\(\)/);
   assert.match(js, /function toggleCaptureFromUi\(\)/);
   assert.match(js, /runMode\('guide', ''\)/, 'guide is the default verb');
-  assert.match(js, /if \(guideActive\(\)\) dismissGuide\('knot'\);\n\s+else if \(quickOpen\) closeQuickAsk\(\);/, 'the Knot winds the thread back, else opens or closes the quick ask');
+  assert.match(js, /if \(guideActive\(\)\) dismissGuide\('knot'\);\n\s+else if \(quickOpen\) closeQuickAsk\(\);/, 'Pip winds the thread back, else opens or closes the quick ask');
   assert.match(js, /else \{ openQuickAsk\(\); if \(!islandOn && knotMenu && !isShown\(tourEl\)\) knotMenu\.show\('knot'\); \}/, 'idle click = the quick ask and the options together, the sheet stays one click further');
 });
 
@@ -64,7 +64,7 @@ test('the command sheet and original behavior hooks remain present', () => {
 });
 
 // Ported 2026-09-15 from the main tree's 2026-09-10 "Companion disappeared" fixes.
-test('a double-click on the Knot is one activation and never dismisses the composer', () => {
+test('a double-click on Pip is one activation and never dismisses the composer', () => {
   // The second click of a double-click used to close the quick ask the first
   // click had just opened and hand the mouse back to the desktop.
   assert.match(js, /function knotClickRepeated\(e\)/);
@@ -79,7 +79,7 @@ test('the overlay re-asserts always-on-top after a fullscreen app strips it', ()
   const main = fs.readFileSync(path.join(root, 'index.js'), 'utf8');
   assert.match(main, /function reassertTopmost\(\)/);
   assert.match(main, /if \(!win\.isAlwaysOnTop\(\)\) \{ restoreTopmost\('guard'\); return; \} \} catch/, 'only re-assert when the OS bit is gone: an unconditional call strips it (bit on but buried: on-top.test.js)');
-  assert.match(main, /win\.on\('focus', reassertTopmost\)/, 'a Knot click is the moment the bit can be restored');
+  assert.match(main, /win\.on\('focus', reassertTopmost\)/, 'Pip click is the moment the bit can be restored');
   assert.match(main, /TOPMOST_GUARD_TICKS = 16/);
   assert.match(main, /if \(\+\+topmostTick >= TOPMOST_GUARD_TICKS\) \{ topmostTick = 0; reassertTopmost\(\); \}/, 'the guard rides the existing cursor probe timer');
   assert.doesNotMatch(main, /setInterval\([^)]*setAlwaysOnTop\(true\)/, 'never an unconditional periodic setAlwaysOnTop(true)');
@@ -102,7 +102,7 @@ test('a stripped topmost bit is restored through the probe, with Electron as the
   assert.match(ps, /public static extern long GetWindowLongPtrW\(/);
 });
 
-test('touch: the Knot and the pill work from pointer events, a finger drags, a double tap opens the dashboard, and a long press stays open', () => {
+test('touch: Pip and the pill work from pointer events, a finger drags, a double tap opens the dashboard, and a long press stays open', () => {
   const js = fs.readFileSync(path.join(root, 'renderer', 'renderer.js'), 'utf8');
   const css = fs.readFileSync(path.join(root, 'renderer', 'styles.css'), 'utf8');
   assert.match(css, /#orb, #island \{ touch-action: none; \}/, 'without it the browser cancels the pointer a few pixels into a drag');
@@ -347,7 +347,7 @@ test('touch pad wiring: same controls as the hit test, in the page, in main, bef
   assert.equal((padPre.match(/ipcRenderer\.\w+\(/g) || []).length, 1, 'the pad page can say one thing');
 });
 
-test('after a click on the Knot the keys stay on the ask line, and go back to the app when nothing here wants them', () => {
+test('after a click on Pip the keys stay on the ask line, and go back to the app when nothing here wants them', () => {
   const js = fs.readFileSync(path.join(__dirname, '../renderer/renderer.js'), 'utf8');
   const main = fs.readFileSync(path.join(__dirname, '../index.js'), 'utf8');
   // The settled pick stands: one click opens both. Only the keys change.
@@ -358,7 +358,7 @@ test('after a click on the Knot the keys stay on the ask line, and go back to th
   assert.match(close, /releaseKeys\(\);/, 'the ask line closed');
   const dismiss = js.slice(js.indexOf('function dismissGuide(reason)'), js.indexOf('// The consent chip'));
   assert.match(dismiss, /releaseKeys\(\);/, 'a guide dismissed');
-  assert.match(js, /else if \(knotMenu\.source === 'knot'\) releaseKeys\(\);/, 'the Knot menu folded; the pill keeps what it had');
+  assert.match(js, /else if \(knotMenu\.source === 'knot'\) releaseKeys\(\);/, 'Pip menu folded; the pill keeps what it had');
   assert.match(js, /hideTiles\(\); releaseKeys\(\);/, 'the sheet folded');
   assert.match(js.slice(js.indexOf('function endDrag(e)'), js.indexOf("orbEl.addEventListener('pointerup', endDrag)")), /releaseKeys\(\);/, 'a drag ended');
   assert.match(main, /'companion:keys:release', \(\) => \{ if \(win && !win\.isDestroyed\(\) && win\.isFocused\(\)\) \{ try \{ win\.blur\(\);/, 'main hands it back only while it holds it');

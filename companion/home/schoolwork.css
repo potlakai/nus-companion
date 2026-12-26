@@ -1,0 +1,22 @@
+/* Settings, Schoolwork (schoolwork.js). */
+.sw-choices { display: flex; flex: none; margin: 0; padding: 4px; border: 0; border-radius: 26px; background: var(--jc-surface); }
+.settings .sw-choices .sw-choice:not(.check) { position: relative; display: flex; margin: 0; cursor: pointer; }
+.sw-choice span { display: flex; align-items: center; min-height: 36px; padding: 0 14px; border-radius: 18px; font-size: 14px; font-weight: 500; white-space: nowrap; }
+.sw-choice:hover span { background: var(--jc-raised); }
+/* The radio itself covers its words: it is what gets pressed and what gets focus. */
+.sw-choice input { position: absolute; inset: -4px 0; width: 100%; height: auto; min-height: 0; margin: 0; padding: 0; opacity: 0; cursor: pointer; }
+.sw-choice input:checked + span { background: var(--jc-selected); color: var(--jc-on-accent); font-weight: 600; }
+.sw-choice input:focus-visible + span { outline: 2px solid var(--jc-highlight); outline-offset: 2px; }
+.sw-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.sw-title { margin: 24px 0 4px; font-size: 15px; font-weight: 600; }
+.sw-kinds { margin: 12px 0; display: grid; gap: 8px; font-size: 14px; }
+.sw-kinds div { display: grid; grid-template-columns: 104px 1fr; gap: 12px; }
+.sw-kinds dt { margin: 0; font-weight: 600; }
+.sw-kinds dd { margin: 0; color: var(--jc-text-muted); }
+.sw-row .row-text { overflow-wrap: anywhere; }
+.row > .sw-remove { padding: 0 6px; background: transparent; font-size: 14px; color: var(--jc-text-muted); }
+.row > .sw-remove:hover { background: transparent; color: var(--jc-text); text-decoration: underline; }
+.sw-add { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto; gap: 8px; margin: 16px 0 8px; }
+.sw-add .row-error { grid-column: 1 / -1; }
+.sw-how { margin: 0 0 12px; }
+@media (max-width: 820px) { .sw-row { flex-wrap: wrap; } .sw-row .row-text { flex-basis: 100%; } .sw-add { grid-template-columns: 1fr; } }

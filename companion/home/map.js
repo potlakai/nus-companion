@@ -3,7 +3,9 @@
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const api={setPreference:(key,value)=>window.home.mapSet(key,value).catch(()=>{})};
-const TYPE_LABELS={core:'Companion',folder:'Folder',source:'File',routine:'Routine',app:'Keeps',session:'Conversation'};
+const TYPE_LABELS={folder:'Folder',source:'File',routine:'Routine',app:'App',session:'Chat'};
+// Kinds are told apart by icon and word, never by colour.
+const ICONS={'folder': 'M3.5 6.5h6l2 2.5h9v10h-17z', 'source': 'M7 3.5h7l4 4V20.5H7zM14 3.5v4h4', 'routine': 'M5 9a7.5 7.5 0 0 1 13-1.5M19 4v4h-4M19 15a7.5 7.5 0 0 1-13 1.5M5 20v-4h4', 'app': 'M6 4h12v16l-6-4.5L6 20z', 'session': 'M4 5h16v11H10l-4 3.5V16H4z'};
 // A small map shows every node at any zoom; the semantic zoom only thins out big ones.
 const SMALL_MAP=30;
 const state={data:null,map:{positions:{},scale:1,offsetX:0,offsetY:0,viewportLoaded:false}};
@@ -11,7 +13,7 @@ function renderMap() {
   const stage=$('#map-stage'); if(!stage)return;
   let shouldFitViewport=false;
   const nodes=[]; const edges=[];
-  nodes.push({id:'nus',type:'core',label:'Nūs',meta:'Your Companion',status:'ready',tone:'ok'});
+  nodes.push({id:'nus',type:'core',label:'Pip',meta:'',status:'ready',tone:'ok'});
   state.data.folders.forEach(f=>{const id='folder-'+f.id;nodes.push({id,type:'folder',label:f.label,meta:f.files+' files',status:f.enabled?'on':'off',tone:'ok',folderId:f.id});edges.push(['nus',id]);(f.topFiles||[]).forEach(s=>{const sid='file-'+s.id;nodes.push({id:sid,type:'source',label:s.title,meta:'File',status:'indexed',tone:'ok',folderId:f.id});edges.push([id,sid]);});});
   state.data.routines.forEach((r,i)=>{const id='routine-'+i;nodes.push({id,type:'routine',label:r.name,meta:r.steps.length+' steps',status:'saved',tone:'ok',savedAt:r.savedAt});edges.push(['nus',id]);});
   [...new Set(state.data.keeps.map(k=>k.app.process))].forEach((app,i)=>{const id='app-'+i;nodes.push({id,type:'app',label:app,meta:state.data.keeps.filter(k=>k.app.process===app).length+' keeps',status:'kept',tone:'ok',app});edges.push(['nus',id]);});
@@ -44,8 +46,29 @@ function renderMap() {
     }
     state.map.viewportLoaded=true;
   }
-  nodes.forEach((node,index)=>{if(!state.map.positions[node.id]){const ring=node.type==='core'?0:node.type==='folder'?180:330;const siblings=nodes.filter((item)=>item.type===node.type);const at=siblings.findIndex((item)=>item.id===node.id);const offsets={folder:-.8,source:1.9,routine:4.3,app:2.7,session:5,core:0};const angle=(at/Math.max(1,siblings.length))*Math.PI*2+offsets[node.type];state.map.positions[node.id]={x:stage.clientWidth/2+(ring?Math.cos(angle)*ring:0)-85,y:stage.clientHeight/2+(ring?Math.sin(angle)*ring*0.5:0)-41};}});
-  $('#map-nodes').innerHTML=nodes.map((node)=>{const pos=state.map.positions[node.id];return `<article class="map-node ${node.type}" role="button" tabindex="0" aria-label="${esc(node.label)}" data-node="${node.id}" style="left:${pos.x}px;top:${pos.y}px"><div class="node-top"><small>${TYPE_LABELS[node.type]||node.type}</small><b class="node-status ${node.tone}">${esc(node.status)}</b></div><strong>${esc(node.label)}</strong><span>${esc(node.meta)}</span></article>`;}).join('');
+  // First places: Pip in the middle, folders on an inner ring, the rest on an outer one, and never on top
+  // of a card that is already there (one the person dragged, or one from before).
+  const taken=Object.entries(state.map.positions).filter(([id])=>nodes.some(n=>n.id===id)).map(([,p])=>p);
+  const free=p=>taken.every(q=>Math.abs(p.x-q.x)>=NODE_W+14||Math.abs(p.y-q.y)>=NODE_H+14);
+  const put=(id,p)=>{state.map.positions[id]=p;taken.push(p);};
+  const midX=stage.clientWidth/2-NODE_W/2,midY=stage.clientHeight/2-NODE_H/2;
+  for(const node of nodes){
+    if(state.map.positions[node.id])continue;
+    if(node.type==='core'){put(node.id,{x:midX,y:midY});continue;}
+    const inner=node.type==='folder',ring=nodes.filter(n=>n.type!=='core'&&(n.type==='folder')===inner),first=inner?-.5:-1.1;
+    let spot=null;
+    for(let grow=1;!spot;grow+=.2)for(let turn=0;turn<ring.length+8&&!spot;turn++){
+      const angle=first+((ring.indexOf(node)+turn)/Math.max(2,ring.length))*Math.PI*2+(turn>=ring.length?.4*turn:0);
+      const p={x:Math.round(midX+Math.cos(angle)*(inner?270:430)*grow),y:Math.round(midY+Math.sin(angle)*(inner?130:230)*grow)};
+      if(free(p))spot=p;
+    }
+    put(node.id,spot);
+  }
+  $('#map-nodes').innerHTML=nodes.map((node)=>{
+    const pos=state.map.positions[node.id],at=`data-node="${node.id}" style="left:${pos.x}px;top:${pos.y}px"`;
+    if(node.type==='core')return `<article class="map-node core" role="button" tabindex="0" aria-label="Pip. Opens Settings" ${at}><img src="pip-avatar.png" alt="" draggable="false"><strong>Pip</strong>${nodes.length===1?'<span>Add a folder in Files and it joins the map.</span>':''}</article>`;
+    return `<article class="map-node ${node.type}" role="button" tabindex="0" aria-label="${esc(node.label)}, ${TYPE_LABELS[node.type]}" ${at}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICONS[node.type]}"/></svg><div><strong>${esc(node.label)}</strong><span>${TYPE_LABELS[node.type]} · ${esc(node.meta)}</span></div></article>`;
+  }).join('');
   applyMapScale();
   drawMapEdges(edges); bindMapDrag(edges);
   if(shouldFitViewport)fitMapViewport(false,false);
@@ -126,17 +149,23 @@ $('#zoom-in').addEventListener('click',()=>glideMapScale((mapZoomAnim?.target??s
 $('#zoom-out').addEventListener('click',()=>glideMapScale((mapZoomAnim?.target??state.map.scale)-0.1));
 // Where the line from this card's centre toward the other card leaves this card.
 const NODE_W=170,NODE_H=82;
+// Pip in the middle is a circle at the top of its box, with the name under it.
+const CORE_R=50;
+const nodeCentre=p=>({x:p.x+NODE_W/2,y:p.y+(p.core?CORE_R:NODE_H/2)});
+const placed=id=>{const p=state.map.positions[id];return p&&{...p,core:id==='nus'};};
 function edgePoint(from,to){
-  const cx=from.x+NODE_W/2,cy=from.y+NODE_H/2,dx=to.x-from.x,dy=to.y-from.y;
+  const c=nodeCentre(from),d=nodeCentre(to),cx=c.x,cy=c.y,dx=d.x-cx,dy=d.y-cy;
   if(!dx&&!dy)return{x:cx,y:cy};
+  if(from.core){const r=CORE_R/Math.hypot(dx,dy);return{x:Math.round(cx+dx*r),y:Math.round(cy+dy*r)};}
   const t=Math.min(dx?(NODE_W/2)/Math.abs(dx):Infinity,dy?(NODE_H/2)/Math.abs(dy):Infinity);
   return{x:Math.round(cx+dx*t),y:Math.round(cy+dy*t)};
 }
 function drawMapEdges(edges){
   const svg=$('#map-edges');
-  const path=([a,b],cls)=>{const start=state.map.positions[a],end=state.map.positions[b];if(!start||!end||!mapNodeVisible(a)||!mapNodeVisible(b))return'';const p=edgePoint(start,end),q=edgePoint(end,start);return `<path class="${cls}" d="M ${p.x} ${p.y} L ${q.x} ${q.y}"/>`;};
+  const path=([a,b],cls)=>{const start=placed(a),end=placed(b);if(!start||!end||!mapNodeVisible(a)||!mapNodeVisible(b))return'';const p=edgePoint(start,end),q=edgePoint(end,start);return `<path class="${cls}" d="M ${p.x} ${p.y} L ${q.x} ${q.y}"/>`;};
   const simEdges=state.map.simOn?(state.map.graph?.simEdges||[]):[];
   svg.innerHTML=edges.map((edge)=>path(edge,'map-edge')).join('')+simEdges.map((edge)=>path(edge,'map-edge sim')).join('');
+  $('#map-key').hidden=!simEdges.length;
 }
 // Edge redraws are coalesced to one per animation frame: dragging a node fires
 // pointermove far faster than 60Hz and each redraw rebuilds the SVG innerHTML.
@@ -179,12 +208,13 @@ function bindMapDrag(edges){
 }
 function fitMapViewport(persist=true,animate=true){
   const stage=$('#map-stage');
-  const positions=(state.map.graph?.nodes||[]).map(n=>state.map.positions[n.id]).filter(Boolean);
+  const all=state.map.graph?.nodes||[];
+  const positions=all.map(n=>{const p=state.map.positions[n.id];return p&&{x:p.x,y:p.y,h:n.type!=='core'?NODE_H:all.length===1?178:130};}).filter(Boolean);
   if(!positions.length)return;
   const minX=Math.min(...positions.map((p)=>p.x));
   const minY=Math.min(...positions.map((p)=>p.y));
   const maxX=Math.max(...positions.map((p)=>p.x+NODE_W));
-  const maxY=Math.max(...positions.map((p)=>p.y+NODE_H));
+  const maxY=Math.max(...positions.map((p)=>p.y+p.h));
   const width=Math.max(1,maxX-minX),height=Math.max(1,maxY-minY),padding=40;
   const toScale=Math.min(1.2,Math.max(.2,Math.min((stage.clientWidth-padding*2)/width,(stage.clientHeight-padding*2)/height)));
   const toX=(stage.clientWidth-width*toScale)/2-minX*toScale;
@@ -213,7 +243,7 @@ function fitMapViewport(persist=true,animate=true){
 const mapStage=$('#map-stage');
 let mapPan=null;
 mapStage.addEventListener('pointerdown',(event)=>{
-  if(event.button!==0||event.target.closest('.map-node,button'))return;
+  if(event.button!==0||event.target.closest('.map-node,.map-tools'))return;
   event.preventDefault();
   mapStage.setPointerCapture(event.pointerId);
   mapStage.classList.add('dragging');

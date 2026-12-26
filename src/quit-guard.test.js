@@ -96,3 +96,18 @@ test('repeated quit attempts do not stack save-failure prompts', async () => {
   assert.equal(prompts, 2);
   resolvePrompt('stay');
 });
+
+test('an exam closes the app without a question, even over one that is already open', () => {
+  let exam = false, prompts = 0, flushes = 0; const logs = [];
+  const make = (flush) => createQuitGuard({ flush: () => { flushes += 1; return flush(); }, ask: () => { prompts += 1; return new Promise(() => {}); }, retryQuit: () => {}, must: () => exam, log: (m) => logs.push(m) });
+  for (const flush of [() => ({ ok: false, message: 'disk full' }), () => { throw new Error('disk full'); }]) {
+    exam = false; prompts = 0; flushes = 0; logs.length = 0;
+    const guard = make(flush);
+    assert.equal(guard(fakeEvent()), false, 'an ordinary quit still asks');
+    assert.equal(prompts, 1);
+    exam = true;
+    for (let i = 0; i < 2; i++) { const event = fakeEvent(); assert.equal(guard(event), true); assert.equal(event.prevented, false); }
+    assert.equal(prompts, 1); assert.equal(flushes, 2, 'one more try at saving, once');
+    assert.equal(logs.length, 1); assert.match(logs[0], /disk full/);
+  }
+});

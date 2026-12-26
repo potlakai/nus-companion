@@ -97,7 +97,7 @@ test('greeting allowance: every day, outside the weekly count, but never for the
   assert.equal(r.outcome('morning_greeting', 'ignored').quiet, true);
   assert.equal(r.canPop('morning_greeting'), false, 'quiet');
   r.noteEngaged();
-  assert.equal(r.canPop('morning_greeting'), true, 'calling the Knot ends the quiet spell');
+  assert.equal(r.canPop('morning_greeting'), true, 'calling Pip ends the quiet spell');
   done();
 });
 
@@ -247,7 +247,7 @@ test('morning question: after a win, never with a morning routine, twice at most
   b.done(); done();
 });
 
-test('set-up news: once, only for an install that had Nus before this update', () => {
+test('set-up news: once, only for an install that had Just Click before this update', () => {
   // A new install: its first engaged day is not before the day this build first looked.
   const fresh = rig();
   assert.equal(fresh.r.morningNewsDue(), false, 'nothing yet');
@@ -284,7 +284,7 @@ test('host: a described morning is shown as steps before anything runs', () => {
   assert.match(show, /P\.nextQuestion\(S\.plan\)/, 'an unclear step is asked about first');
   assert.match(show, /rt-ms-try[\s\S]{0,120}rt-ms-edit[\s\S]{0,80}rt-ms-skip/, 'Try it, Edit, Skip');
   const tryIt = HOST.slice(HOST.indexOf('async function setupTry('), HOST.indexOf('function setupSave('));
-  assert.match(tryIt, /runSteps\(steps, \{ auto: false \}\)/, 'the trial runs only on the press');
+  assert.match(tryIt, /runSteps\(steps, \{ auto: false, shouldStop: stopped \}\)/, 'the trial runs only on the press');
   const save = HOST.slice(HOST.indexOf('function setupSave('), HOST.indexOf('function setupSchedule('));
   assert.match(save, /S\.results\.filter\(\(r\) => r\.ok\)/, 'only what worked in the trial is kept');
   assert.match(save, /\{ name: 'morning', minSteps: 1 \}/, 'saved with no schedule: when it runs is asked next');
@@ -310,7 +310,7 @@ test('host: the examples are sensible starters, the set-up is offered to updater
 test('host: writing goes only into a fresh Notepad document the run opened, and a failed write is shown, never typed elsewhere', () => {
   const run = HOST.slice(HOST.indexOf('async function runSteps('), HOST.indexOf('async function writeFresh('));
   assert.match(run, /r = await writeFresh\(/, 'the careful writer, not the reflex layer\'s paste');
-  assert.match(run, /if \(!r\.ok\) send\('guide:bubble', \{ text,/, 'shown by the Knot when it could not be written');
+  assert.match(run, /if \(!r\.ok\) send\('guide:bubble', \{ text,/, 'shown by Pip when it could not be written');
   assert.ok(!/keys\.text/.test(run), 'never a paste into whatever window is in front');
   const write = HOST.slice(HOST.indexOf('async function writeFresh('), HOST.indexOf('// -------- the person\'s list'));
   assert.match(write, /Hello\.run\(\{/, 'the first-run hello\'s rules');
@@ -351,8 +351,6 @@ test('list words: show, add, done and move are read by code, and ordinary asks a
 test('host: a diary question counts as recall, and "OK" on a greeting is never sent as use', () => {
   const rec = HOST.slice(HOST.indexOf('async function answerRecall('), HOST.indexOf('function forgetFromWords('));
   assert.match(rec, /r\.kind === 'leftoff' \|\| \(r\.kind === 'recent' && !vaultRoot\(\)\) \? 'recall' : 'memory'/);
-  assert.match(HOST, /noteAsk\('text', 'recall'\); noteWin\('recall'\);/, '"Pick it up" too');
-  assert.match(HOST, /id === 'rt-ok'[\s\S]{0,420}if \(s && !s\.statsHook\) noteHook\('used', s\.hook\);/, 'a tap on OK cannot make a greeted day an engaged day');
 });
 
 test('host: "this page" is kept as the steady end of the title, so the watch still matches tomorrow', () => {
@@ -526,7 +524,7 @@ test('the writer types the person\'s own lines into a fresh Notepad document, an
   assert.equal(r4.outcome, 'interrupted', 'the person touched the keyboard: it stops');
   const first = fakePad();
   await Hello.run({ ...first.deps, pos: { fx: 0.9, fy: 0.9 } });
-  assert.match(first.typed, /I'm N/, 'with no text given it is still the first-run note');
+  assert.match(first.typed, /I'm Pip/, 'with no text given it is still the first-run note');
 });
 
 // ---- the whole path, on the sentence that failed (2026-11-30) ----
@@ -643,7 +641,7 @@ test('list words: "add" misheard, or not heard at all, is still an add when the 
 });
 
 // ---- greeted the moment they are back (asked for 2026-11-30) ----
-test('greeting: said by name when Nus knows it, and never a name with odd characters', () => {
+test('greeting: said by name when Just Click knows it, and never a name with odd characters', () => {
   const { r, done } = rig({ t: new Date(2026, 10, 30, 22, 30, 0).getTime() });
   const g = r.greeting({ routine: { ...ROUTINE, auto: true }, routineWords: 'YouTube and Notepad', name: 'Maya Chen' });
   assert.equal(g.text, 'Evening, Maya. Starting your morning routine: YouTube and Notepad.');
@@ -659,7 +657,7 @@ test('host: the greeting comes when the person is back, after the wait they chos
   assert.match(soon, /\[120, 180\]\.includes\(Number\(s\.greetingDelay\)\)/, 'at once, or after 2 or 3 minutes');
   assert.match(soon, /setTimeout\(attempt, wait \+ GREET_SETTLE_MS\)/);
   assert.match(soon, /shown = rtTryGreeting\(\)/, 'the same rules decide whether there is anything to say');
-  assert.match(soon, /if \(\+\+tries < 6\) greetTimer = setTimeout\(attempt, 10000\)/, 'a few more looks while the Knot comes up, then it stops');
+  assert.match(soon, /if \(\+\+tries < 6\) greetTimer = setTimeout\(attempt, 10000\)/, 'a few more looks while Pip comes up, then it stops');
   const MAIN = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main-companion.js'), 'utf8');
   assert.match(MAIN, /greet\('start'\);/, 'at start-up');
   assert.match(MAIN, /powerMonitor\.on\('resume', \(\) => greet\('wake'\)\); powerMonitor\.on\('unlock-screen', \(\) => greet\('unlock'\)\);/, 'on wake and on unlock');
@@ -754,7 +752,7 @@ test('second review B1: a guess that something is done asks first; only the list
 test('second review B2: a morning that is there is added to, never replaced', () => {
   const rfw = HOST.slice(HOST.indexOf('async function routineFromWords('), HOST.indexOf('async function frontText('));
   assert.match(rfw, /const have = steps\.length \? Routines\.find\(file, 'morning'\) : null;\n\s+if \(have\) \{ try \{ addedTo = Routines\.addSteps\(file, have\.savedAt, steps\); \}/, '"do that every morning"');
-  assert.match(HOST, /if \(have\) saved = Routines\.addSteps\(routinesFile\(\), have\.savedAt, s\.candidate\.steps\) \? Routines\.update\(routinesFile\(\), have\.savedAt, \{ when: 'morning', auto \}\) : null;/, 'the routine Nus noticed');
+  assert.match(HOST, /if \(have\) saved = Routines\.addSteps\(routinesFile\(\), have\.savedAt, s\.candidate\.steps\) \? Routines\.update\(routinesFile\(\), have\.savedAt, \{ when: 'morning', auto \}\) : null;/, 'the routine Just Click noticed');
   // Redoing the set-up keeps the schedule until the person picks again.
   const save = HOST.slice(HOST.indexOf('function setupSave('), HOST.indexOf('function setupSchedule('));
   assert.match(save, /Object\.assign\(\{ name: 'morning', minSteps: 1 \}, old \? \{ when: 'morning', auto: old\.auto === true \} : \{\}\)/);
@@ -814,7 +812,7 @@ function updater() {
 }
 const savedState = (g) => { try { return JSON.parse(fs.readFileSync(path.join(g.dir, 'retention.json'), 'utf8')); } catch (_) { return {}; } };
 
-test('what is new: owed to an install that had Nus before, never to a new one, however late its first quiet moment comes', () => {
+test('what is new: owed to an install that had Just Click before, never to a new one, however late its first quiet moment comes', () => {
   const a = updater();
   assert.equal(a.r.whatsNewDue(NEWS), true, 'owed');
   assert.equal(a.r.whatsNewDue(''), false);
@@ -897,7 +895,7 @@ test('what is new: outside the weekly count and the holdout, but never in a quie
   assert.equal(q.r.quiet(), true);
   assert.equal(q.r.whatsNewDue(NEWS), false, 'it comes unasked, so not now');
   q.r.noteEngaged();
-  assert.equal(q.r.whatsNewDue(NEWS), true, 'after the person calls the Knot, it does');
+  assert.equal(q.r.whatsNewDue(NEWS), true, 'after the person calls Pip, it does');
   x.done(); q.done();
 });
 
@@ -922,9 +920,9 @@ test('host: what is new is decided at start-up, comes first, keeps its lines, an
   assert.ok(!W.WHATS_NEW_REST.join(' ').includes('morning'), 'the morning is one line, left out when quick commands are off');
   assert.ok(!/\u2014/.test(all), 'no long dash');
   assert.ok(all.length < 520, 'a card, not a page');
-  assert.equal(W.WHATS_NEW_URL, 'https://potlakai.github.io/nus/new/');
+  assert.equal(W.WHATS_NEW_URL, 'https://github.com/higamer312/JustDoit/releases');
   assert.ok(W.WHATS_NEW_MS >= 120000, 'long enough to read');
-  const card = HOST.slice(HOST.indexOf('function rtTryWhatsNew('), HOST.indexOf('// Once, for an install that had Nus before this update'));
+  const card = HOST.slice(HOST.indexOf('function rtTryWhatsNew('), HOST.indexOf('// Once, for an install that had Just Click before this update'));
   assert.match(card, /if \(!R\.whatsNewDue\(WHATS_NEW_ID\)\) return false;/);
   assert.match(card, /concat\(quick \? \[WHATS_NEW_MORNING\] : \[\], WHATS_NEW_REST\)\.join\('\\n'\)/);
   assert.match(card, /const canSetUp = quick && !has;/, 'the set-up is one press away when there is no morning yet');

@@ -6,12 +6,12 @@ const root = path.resolve(__dirname, '../..');
 const read = f => fs.readFileSync(path.join(root, f), 'utf8');
 
 test('island mode is a setting, off by default, switched from the tray and Home', () => {
-  assert.match(read('companion/src/store.js'), /knotIsland: false/, 'the free Knot stays the default');
+  assert.match(read('companion/src/store.js'), /knotIsland: false/, 'the free Pip stays the default');
   const main = read('companion/index.js');
   assert.match(main, /function islandOn\(\) \{ return store\.getSettings\(\)\.knotIsland === true/);
   assert.match(main, /label: 'Island mode \(top bar\)', type: 'checkbox', checked: islandOn\(\)/, 'the tray has the switch');
-  assert.match(main, /hasOwnProperty\.call\(patch, 'knotIsland'\)\) \{ send\('knot:island', \{ on: islandOn\(\) \}\)/, 'a patch tells the Knot at once');
-  assert.match(main, /if \(!islandOn\(\)\) send\('knot:pos', knotPosPayload\(\)\)/, 'turning it off sends the Knot back to its saved spot');
+  assert.match(main, /hasOwnProperty\.call\(patch, 'knotIsland'\)\) \{ send\('knot:island', \{ on: islandOn\(\) \}\)/, 'a patch tells Pip at once');
+  assert.match(main, /if \(!islandOn\(\)\) send\('knot:pos', knotPosPayload\(\)\)/, 'turning it off sends Pip back to its saved spot');
   assert.match(main, /send\('knot:island', \{ on: islandOn\(\) \}\);\s*send\('capture:policy'/, 'a fresh page starts in the right mode');
   assert.match(main, /'knotHidden', 'knotIsland', 'hands'\]/, 'the overlay may set it');
   assert.match(read('src/main-companion.js'), /'hands', 'knotIsland'\]\) if \(typeof patch\[key\] === 'boolean'\)/, 'Home may set it');
@@ -22,11 +22,11 @@ test('island mode is a setting, off by default, switched from the tray and Home'
   assert.match(home, /'knot-island':\['knotIsland',e=>e\.checked\]/, 'Home sets it');
 });
 
-test('docked, the Knot rides the right end of a pill at the top centre and never wanders', () => {
+test('docked, Pip rides the right end of a pill at the top centre and never wanders', () => {
   const r = read('companion/renderer/renderer.js');
   assert.match(r, /const ISLAND = KSPEC\.character\.island;/, 'the pill takes its numbers from the spec');
   assert.match(read('companion/renderer/knot-spec.js'), /island: \{\s*top: 8, h: 40, pad: 4, idle: 48, scale: \.41, drop: 10,/, '8 px below the top edge, 40 px tall, 48 wide idle');
-  assert.match(r, /function islandKnotX\(width\) \{ return Math\.round\(window\.innerWidth \/ 2 \+ width \/ 2\) - ISLAND\.pad - ISLAND\.h \/ 2; \}/, 'the Knot sits inside the right end');
+  assert.match(r, /function islandKnotX\(width\) \{ return Math\.round\(window\.innerWidth \/ 2 \+ width \/ 2\) - ISLAND\.pad - ISLAND\.h \/ 2; \}/, 'Pip sits inside the right end');
   assert.match(r, /if \(islandOn && !opts\.dock\) \{ dockKnot\(opts\); return; \}/, 'every placement docks while it is on');
   assert.match(r, /if \(islandOn\) \{ dockKnot\(\); done\(\); return false; \}/, 'no skating while docked');
   assert.match(r, /if \(!knotPos \|\| islandOn\) return null;/, 'no stepping aside while docked');
@@ -42,13 +42,13 @@ test('docked, the Knot rides the right end of a pill at the top centre and never
 test('words go into the pill, cards drop below it, and the pill is masked out of screenshots', () => {
   const r = read('companion/renderer/renderer.js');
   assert.match(r, /if \(islandOn\) \{ islandLine\(p\.text, Number\(p\.ms\) \|\| 7000\);/, 'the live You: line and the first sentence land in the pill');
-  assert.match(r, /else if \(handsState\.active\) \{ word = handsState\.waiting \? 'Hands is waiting for you' : 'Hands is working'; tone = 'hands'; \}/, 'Hands at work reads Hands is working, or waiting for you on a card');
-  assert.match(r, /function placeSlot\(el\) \{\s*if \(islandOn\) \{/, 'cards by the Knot drop below the pill');
+  assert.match(r, /else if \(handsState\.active\) \{ word = handsState\.waiting \? 'Pip needs a yes' : 'Pip is working'; tone = 'hands'; \}/, 'Hands at work reads Pip is working, or waiting for you on a card');
+  assert.match(r, /function placeSlot\(el\) \{\s*if \(islandOn\) \{/, 'cards by Pip drop below the pill');
   assert.match(r, /el\.style\.top = \(b\.bottom \+ ISLAND\.drop\) \+ 'px';/);
   assert.match(r, /el\.style\.left = Math\.max\(8, Math\.round\(\(W - bw\) \/ 2\)\) \+ 'px';/, 'the card sits on the screen\'s centre line, under the pill');
   assert.match(r, /function reportHintRect\(\) \{\s*if \(islandOn\) \{ reportIslandRect\(\); return; \}/, 'the pill reports through the hint mask slot');
   assert.match(r, /nus\.assignmentPainted\(\{ hint: rect \}\)/);
-  assert.doesNotMatch(r, /island[^\n]*eye/i, 'no eyes on the Knot, ever');
+  assert.doesNotMatch(r, /island[^\n]*eye/i, 'no eyes on Pip, ever');
 });
 
 test('the thread leaves from the seam at any drawn size', () => {
@@ -64,14 +64,14 @@ test('Hands just does it: no card naming what it touches, no thread to a whole w
   assert.match(r, /pendingBubble = silent \? null : \{/);
 });
 
-test('the state word sits at the left with one accent, the Knot at the right, on Clicky\'s timing (renders-0115, O2 B fast)', () => {
+test('the state word sits at the left with one accent, Pip at the right, on Clicky\'s timing (renders-0115, O2 B fast)', () => {
   const r = read('companion/renderer/renderer.js'), css = read('companion/renderer/styles.css'), spec = read('companion/renderer/knot-spec.js');
   const html = r.match(/islandEl\.innerHTML = '([^']+)'/)[1];
-  assert.ok(html.indexOf('isl-text') < html.indexOf('isl-slot'), 'words first, the Knot slot last');
+  assert.ok(html.indexOf('isl-text') < html.indexOf('isl-slot'), 'words first, Pip slot last');
   assert.ok(html.indexOf('isl-dot') < html.indexOf('isl-word'), 'the accent dot sits before the word');
   assert.match(html, /isl-esc[^<]*<kbd>Esc<\/kbd>to stop/, 'Esc to stop lives in the pill');
   assert.match(css, /#island\.hands-live \.isl-esc \{ display: flex; \}/, 'shown only while Hands has the mouse');
-  assert.match(r, /listening: 'Listening, release to send', transcribing: 'Thinking'/, 'the four words from the picks');
+  assert.match(r, /listening: 'Listening', transcribing: 'Thinking'/, 'the four words from the picks');
   assert.match(r, /else if \(speakingNow\) \{ word = 'Speaking'; tone = 'speaking'; \}/);
   assert.match(r, /if \(pttHeld \|\| guideState === 'listening' \|\| state === 'listening'\) \{ word = ISLAND_WORDS\.listening; tone = 'listening'; \}/, 'the held key outranks everything');
   assert.match(spec, /open: \{ over: 1\.07, snap: \.017, settle: \.07 \}/, '70 ms open with one frame past the target');
@@ -79,8 +79,8 @@ test('the state word sits at the left with one accent, the Knot at the right, on
   assert.match(r, /kind: to <= ISLAND\.idle && from > ISLAND\.idle \? 'close' : 'move'/, 'only the return to idle bounces');
   assert.match(r, /orbEl\.style\.transform = 'translate\(' \+ \(islandKnotX\(w\) - base\)\.toFixed\(2\) \+ 'px,0\)';/, 'the orb rides a transform while the pill moves');
   for (const tone of ['listening', 'thinking', 'speaking', 'reading', 'hands']) assert.match(css, new RegExp("#island\\[data-state='" + tone + "'\\] \\{ --isl-acc: "), tone + ' has an accent');
-  assert.match(css, /#island\[data-state='speaking'\] \{ --isl-acc: 89,185,255;/, 'speaking is the Knot\'s blue');
-  assert.match(css, /#island\[data-state='hands'\] \{ --isl-acc: 255,199,106;/, 'Hands is work, so it wears thinking\'s amber, not the render\'s teal');
+  assert.match(css, /#island\[data-state='speaking'\] \{ --isl-acc: 131,191,255;/, 'speaking is Pip\'s blue');
+  assert.match(css, /#island\[data-state='hands'\] \{ --isl-acc: 254,198,58;/, 'Hands is work, so it wears thinking\'s amber, not the render\'s teal');
   assert.doesNotMatch(css.slice(css.indexOf('Island mode')), /teal|#69E2CF/i, 'no fourth colour in the pill');
   assert.match(css, /#island\[data-state\]:not\(\[data-state='idle'\]\) \.isl-dot \{ display: block; \}/);
   assert.match(css, /#island \{\s*position: fixed; top: 8px; left: 50%; translate: -50% 0;/, 'centred, growing both ways');

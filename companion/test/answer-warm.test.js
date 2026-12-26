@@ -14,7 +14,7 @@ const slice = (from, to) => { const a = main.indexOf(from), b = main.indexOf(to,
 const prompts = slice('function guideSystemPrompt(', 'function companionGuideContext(');
 const warm = slice('function warmGuideBrain()', 'let lastDesktopWarm') + slice('let recallWarmedAt = 0;', '// A memory ask');
 const answer = slice('async function answerPlain(', '// -------- rewrite the selection');
-const MEM = 'What Nūs knows: name Pranav.';
+const MEM = 'What Just Click knows: name Pranav.';
 
 function sandbox(standalone, hands) {
   const warmed = [];
@@ -35,7 +35,7 @@ test('a standalone plain answer carries the memory block once', () => {
   // answerPlain's prompt, then the standalone wrapper's guideSystemPrompt on top.
   const sent = vm.runInNewContext('guideSystemPrompt(answerSystem(ANSWER_SYSTEM))', ctx);
   assert.equal(count(sent, MEM), 1);
-  assert.match(sent, /^ANSWER\n\nAPP GUIDE\n\nWhat Nūs knows/);
+  assert.match(sent, /^ANSWER\n\nAPP GUIDE\n\nWhat Just Click knows/);
   assert.match(answer, /const system = answerSystem\(opts\.system \|\| ANSWER_SYSTEM\);/);
   assert.doesNotMatch(answer, /\+ memoryBlock\(\)/);
   // The ledger row says whether a warm spare answered.

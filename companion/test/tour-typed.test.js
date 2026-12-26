@@ -29,7 +29,7 @@ test('the typed cards wait for what they ask for, whether or not a microphone wo
   assert.equal(T.hearFor(T.STEP.questions), 'q1');
   assert.equal(T.hearFor(T.STEP.mic), null);
   const key = T.card(T.STEP.key, { caps: typedCaps });
-  assert.deepEqual(key.input, { action: 'tour-name', placeholder: 'Your name', label: 'Continue' });
+  assert.deepEqual(key.input, { action: 'tour-name', placeholder: 'Your name' });
   assert.match(key.body, /type your name/);
   const q = T.card(T.STEP.questions, { caps: typedCaps });
   assert.equal(q.input.action, 'tour-answer');
@@ -53,8 +53,8 @@ test('wiring: the typed name counts, moves on, and no card can hold the tour', (
   assert.match(idx, /if \(action === 'tour-name' && tour\.step === S\.key\) \{ tourHeard\(text, 'typed'\); return; \}/);
   const heard = idx.slice(idx.indexOf('function tourHeard('), idx.indexOf('function tourHome('));
   assert.match(heard, /const name = typed \? Tour\.typedName\(t\) : Tour\.nameFrom\(t\);/);
-  assert.match(heard, /if \(!name\) \{[^\n]*actions: Tour\.continueActions\(false\)/, 'not a name: Continue still works');
-  assert.match(heard, /if \(typed\) \{ const T = tour, step = T\.step; setTimeout\(\(\) => \{ if \(tour === T && T\.step === step\) tourNext\(\); \}, 1500\); \}/, 'a typed name moves on by itself');
+  assert.match(heard, /if \(!name\) \{[^\n]*actions: Tour\.keyActions\(tour\.caps, false\)/, 'not a name: Continue still works');
+  assert.match(heard, /if \(typed\) \{ const T = tour, step = T\.step; said\.then\(\(whole\) => \{ if \(whole && tour === T && T\.step === step\) tourNext\(\); \}\); \}/, 'a typed name moves on by itself, once its line was heard');
   assert.match(idx, /tourUnstick\(card\);\n\}/, 'every card arms the Continue that lights by itself');
   assert.match(idx, /send\('tour:update', \{ actions: Tour\.unstuck\(card\.actions\) \}\)/);
   assert.match(idx, /if \(action === 'tour-answer' && tour\.step === S\.questions && \/\^q\[123\]\$\/\.test\(String\(tour\.hear\)\)\) \{ tourHeard\(text, 'typed'\); return; \}/);
@@ -68,7 +68,7 @@ test('the microphone card says what it saw in route.log, so a tester can send it
   assert.match(r, /nus\.log\('tour mic: ' \+ kind \+ ' after '/);
 });
 
-test('the hello line is spoken, in Fable, and the log says how (Pranav\'s try of 0.1.20: not heard)', () => {
+test('the hello line is spoken, in our voice, and the log says how (Pranav\'s try of 0.1.20: not heard)', () => {
   const idx = read('companion/index.js'), r = read('companion/renderer/renderer.js');
   // The Knot's window learns the voice state whenever it loads; it missed the one announcement.
   const load = idx.slice(idx.indexOf("win.webContents.on('did-finish-load', () => {"), idx.indexOf("win.webContents.on('did-finish-load', () => {") + 600);
@@ -81,8 +81,8 @@ test('the hello line is spoken, in Fable, and the log says how (Pranav\'s try of
   assert.match(hello, /getVoice\(\)\.synth\(Tour\.HELLO_LINE\)\)\.then\(\(a\) => \{ getLines\(\)\.put\(Tour\.HELLO_LINE, a\);/, 'the line is made in Fable while the note is typed');
   assert.ok(hello.indexOf('getVoice().synth(Tour.HELLO_LINE)') < hello.indexOf('Hello.run('), 'started before the typing');
   // The renderer reports how each card's line was said, and that goes in route.log.
-  assert.match(r, /vlog\('voice: said in Fable: "'/);
-  assert.match(r, /vlog\('voice: said in the Windows voice \('/);
+  assert.match(r, /vlog\('voice: said in our voice: "'/);
+  assert.match(r, /vlog\('voice: said in the system voice \('/);
   assert.match(r, /vlog\('voice: not said \('/);
   assert.match(r, /function vlog\(m\) \{ try \{ if \(nus\.log\) nus\.log\(m\); \} catch/, 'a log line never stops the speech');
   assert.match(idx, /voice: \(said\|not said\)\)\/\.test\(String\(msg \|\| ''\)\)\) routeLog/);
@@ -90,7 +90,7 @@ test('the hello line is spoken, in Fable, and the log says how (Pranav\'s try of
 
 test('the name card always offers typing, even with a working microphone, and a typed name corrects a misheard one', () => {
   const spoken = T.card(T.STEP.key, { caps: Object.assign({}, typedCaps, { whisper: true }) });
-  assert.deepEqual(spoken.input, { action: 'tour-name', placeholder: 'Or type your name', label: 'Continue' });
+  assert.deepEqual(spoken.input, { action: 'tour-name', placeholder: 'Or type your name' });
   assert.equal(spoken.chip, 'My name is ...', 'speaking stays the main way');
   const idx = read('companion/index.js');
   assert.match(idx, /' Not quite\? Say it again, or type it below\.'/);

@@ -103,7 +103,7 @@ function rig(replies, opts = {}) {
 // companion:guide:ask's first lines in index.js, for the two Hands actions.
 const wire = (r, a) => { if (a.action === 'hands-yes') return r.agent.answer(true); if (a.action === 'hands-no') return r.agent.answer(false); throw new Error('not the consent path: ' + a.action); };
 
-test('4. a needs-you card resolves through the same consent path as the Knot\'s card', async () => {
+test('4. a needs-you card resolves through the same consent path as Pip\'s card', async () => {
   const main = read('companion/index.js');
   assert.match(main, /if \(p && p\.action === 'hands-yes'\) \{ if \(agent\) agent\.answer\(true\); return; \}\n\s*if \(p && p\.action === 'hands-no'\) \{ if \(agent\) agent\.answer\(false\); return; \}/, 'the handler both cards reach');
   for (const [pick, state, clicks] of [[0, 'applied', 1], [1, 'cancelled', 0]]) {
@@ -115,7 +115,7 @@ test('4. a needs-you card resolves through the same consent path as the Knot\'s 
     assert.equal(P.wordFor(card.state), 'Needs you');
     const knot = r.sent.filter(([c]) => c === 'guide:bubble').pop()[1];
     const buttons = P.actionsFor(card);
-    assert.deepEqual(buttons.map((b) => b.action), knot.actions.map((a) => a.id), 'the same ids as the Knot\'s own card');
+    assert.deepEqual(buttons.map((b) => b.action), knot.actions.map((a) => a.id), 'the same ids as Pip\'s own card');
     assert.deepEqual(buttons.map((b) => b.label), ['Yes', 'Not now'], 'with Not now');
     assert.equal(r.pending.current() != null, true, 'one pending card in the agent\'s store');
     assert.equal(wire(r, buttons[pick]), true);
@@ -175,7 +175,7 @@ test('6. the panel unfolds, lists, opens one task, follows up, and Esc goes back
   const doc = fakeDoc(), host = doc.createElement('div'), sent = [];
   let layouts = 0;
   const panel = P.create({ doc, host, send: (p) => sent.push(p), onLayout: () => { layouts++; }, now: () => NOW });
-  assert.equal(panel.available(), false, 'nothing listed: the Knot\'s click stays what it was');
+  assert.equal(panel.available(), false, 'nothing listed: Pip\'s click stays what it was');
   panel.onEvent({ type: 'sync', enabled: true, name: 'Maya', tasks: [task('running', { id: 'r', goal: 'Lab report outline', progress: { n: 1, total: null, line: 'Reading your notes' } }), task('needs_input', { id: 'n', goal: 'Reply to Prof. Rivera', question: { id: 'c1', kind: 'consent', text: 'Click "Send"?', options: [{ id: 'hands-yes', label: 'Yes', primary: true }, { id: 'hands-no', label: 'Not now' }] } })] });
   assert.equal(panel.available(), true);
   panel.toggle();
@@ -187,7 +187,7 @@ test('6. the panel unfolds, lists, opens one task, follows up, and Esc goes back
   assert.match(text, /Maya/); assert.match(text, /1 working, 1 needs you/); assert.match(text, /Needs you/); assert.match(text, /Reading your notes/); assert.match(text, /to follow up/);
   const first = panel.el.find((x) => x.className === 'tp-card');
   assert.equal(first.dataset.id, 'n', 'needs you first');
-  assert.ok(first.classList.contains('needs'), 'wearing the Knot\'s line');
+  assert.ok(first.classList.contains('needs'), 'wearing Pip\'s line');
   // Yes on the card goes out as the Knot's own action.
   const yes = first.find((x) => x.tag === 'button' && x.textContent === 'Yes');
   yes.listeners.click({ stopPropagation() {} });
@@ -232,16 +232,16 @@ test('7. built on the pill: one element, the same words and timing, no model cal
   assert.match(r, /window\.NusTaskPanel\.create\(\{\s*doc: document,\s*host: islandEl,/, 'it lives inside the pill');
   assert.match(r, /islandGrowTo\(taskPanel && taskPanel\.open \? ISLAND\.panel : heldWidth\(islandNaturalWidth\(\)\)\)/, 'through the pill\'s own move, so its timing');
   assert.match(read('companion/renderer/knot-spec.js'), /panel: 460,/);
-  assert.match(r, /listening: 'Listening, release to send', transcribing: 'Thinking'/, 'its words unchanged');
-  assert.match(r, /if \(islandOn && taskPanel && taskPanel\.available\(\)\) \{ taskPanel\.toggle\(\); return; \}/, 'the Knot in the pill unfolds it');
+  assert.match(r, /listening: 'Listening', transcribing: 'Thinking'/, 'its words unchanged');
+  assert.match(r, /if \(islandOn && taskPanel && taskPanel\.available\(\)\) \{ taskPanel\.toggle\(\); return; \}/, 'Pip in the pill unfolds it');
   assert.doesNotMatch(panel, /innerHTML|insertAdjacentHTML|outerHTML/, 'a task\'s words never go in as markup');
   assert.doesNotMatch(panel, /nus\.|ipcRenderer|fetch\(|llm|complete\(/, 'no model and no channel of its own');
-  assert.match(r, /send: \(p\) => nus\.guideAsk\(p && p\.action === 'task-panel' \? \{ action: 'task-panel', open: !!p\.open \|\| !!\(knotMenu && knotMenu\.open\) \} : p\)/, 'its buttons go out on the Knot\'s channel');
+  assert.match(r, /send: \(p\) => nus\.guideAsk\(p && p\.action === 'task-panel' \? \{ action: 'task-panel', open: !!p\.open \|\| !!\(knotMenu && knotMenu\.open\) \} : p\)/, 'its buttons go out on Pip\'s channel');
   assert.match(read('companion/renderer/index.html'), /<script src="task-panel\.js\?v=knot-day1"><\/script>/);
   assert.match(css, /#island \.tp \{[^}]*pointer-events: auto;/, 'the open list takes the mouse');
   assert.match(css, /#island \{\s*position: fixed; top: 8px;[^}]*pointer-events: none;/, 'the closed pill still never does');
   assert.match(r, /el\.closest\('#knot-shell, #island \.tp,/, 'and the hit test knows it');
-  assert.match(css, /#island \.tp-card\.needs \{[^}]*border: 2px solid #fff;[^}]*box-shadow: 0 0 0 2\.8px rgb\(13,15,25\);/, 'the Knot\'s line, the same as its bubbles');
+  assert.match(css, /#island \.tp-card\.needs \{[^}]*border: 2px solid #FAEEDA;[^}]*box-shadow: 0 0 0 2\.8px rgb\(30,30,30\);/, 'Pip\'s line, the same as its bubbles');
   assert.doesNotMatch(css.slice(css.indexOf('The task list: the pill')), /rotate\(/, 'cards sit straight');
   // Esc: the panel first, from any window, then Hands.
   assert.match(main, /if \(tasksPanelOpen\) \{ send\('tasks:event', \{ type: 'esc' \}\); return; \} if \(agent/);
@@ -314,7 +314,7 @@ test('the fold is wired: every cursor tick, and the pointer leaving the window',
   assert.match(main, /send\('cursor:away', \{\}\)/);
 });
 
-test('the hover: 400 ms on the free Knot opens it, a second away closes it, Esc keeps it shut until the pointer comes back', () => {
+test('the hover: 400 ms on the free Pip opens it, a second away closes it, Esc keeps it shut until the pointer comes back', () => {
   const timers = [];
   const setTimer = (fn, ms) => { const t = { fn, ms }; timers.push(t); return t; };
   const clearTimer = (t) => { const i = timers.indexOf(t); if (i >= 0) timers.splice(i, 1); };
@@ -329,7 +329,7 @@ test('the hover: 400 ms on the free Knot opens it, a second away closes it, Esc 
   assert.equal(open, false);
   h.pointer(true);
   may = false; timers.shift().fn();
-  assert.equal(open, false, 'something else is by the Knot');
+  assert.equal(open, false, 'something else is by Pip');
   may = true; h.pointer(true); timers.shift().fn();
   assert.equal(open, true);
   h.pointer(false);
@@ -346,12 +346,12 @@ test('the hover: 400 ms on the free Knot opens it, a second away closes it, Esc 
   assert.equal(open, true);
   open = false; h.shut();
   h.pointer(true);
-  assert.equal(timers.length, 0, 'still on the Knot, it stays shut');
+  assert.equal(timers.length, 0, 'still on Pip, it stays shut');
   h.pointer(false); h.pointer(true);
   assert.equal(timers.length, 1);
 });
 
-test('the hover panel sits beside the Knot in whichever corner, on the screen', () => {
+test('the hover panel sits beside Pip in whichever corner, on the screen', () => {
   const view = { w: 1600, h: 900 }, box = { w: 460, h: 300 };
   const knot = (left, top) => ({ left, top, right: left + 80, bottom: top + 80 });
   assert.deepEqual(P.besideKnot(knot(1480, 780), box, view), { left: 1010, top: 560, side: 'right' });
@@ -365,13 +365,13 @@ test('the hover panel sits beside the Knot in whichever corner, on the screen', 
 
 test('the hover panel is the same panel: one implementation, its events, its mask, and no hover in the pill', () => {
   const r = read('companion/renderer/renderer.js'), main = read('companion/index.js'), css = read('companion/renderer/styles.css'), pill = read('companion/renderer/pill.css');
-  assert.equal((r.match(/window\.NusTaskPanel\.create\(/g) || []).length, 2, 'the pill and the free Knot');
+  assert.equal((r.match(/window\.NusTaskPanel\.create\(/g) || []).length, 2, 'the pill and the free Pip');
   assert.ok(!/tp-card|tp-greeting/.test(r), 'the page builds no cards of its own');
   assert.match(r, /if \(knotPanel\) knotPanel\.onEvent\(p\);/);
   assert.match(r, /dwellMs: window\.NusTaskPanel\.HOVER_OPEN_MS/);
   assert.match(r, /return !islandOn && knotPanel\.available\(\)/, 'free only, and with something to show');
   assert.match(r, /!handsMoving && !!\(el && el\.closest && el\.closest\('#orb, #knot-panel'\)\)/, 'not on the Hands cursor');
-  assert.match(r, /el\.closest\('#island\.live, #island \.tp, #knot-panel, #knot-menu'\)/, 'it takes the mouse');
+  assert.match(r, /el\.closest\('#island\.live, #island \.tp, #knot-panel, #knot-menu, #stop-now'\)/, 'it takes the mouse');
   assert.match(r, /if \(p && p\.type === 'esc' && knotPanel && knotPanelBack\(\)\) return;/, 'Esc from any window');
   assert.match(r, /orbPointerType === 'touch' && knotPanel/, 'one tap on touch');
   assert.match(r, /nus\.assignmentPainted\(\{ panel: rect \}\)/);
@@ -384,7 +384,7 @@ test('the hover panel is the same panel: one implementation, its events, its mas
   assert.match(pill, /prefers-reduced-motion: reduce\) \{ #knot-panel\.unfolded \{ animation: none; \}/);
 });
 
-test('the free Knot panel opens with nothing listed and with the Task list off; the pill panel does not', () => {
+test('the free Pip panel opens with nothing listed and with the Task list off; the pill panel does not', () => {
   const doc = fakeDoc(), host = doc.createElement('div'), sent = [];
   const panel = P.create({ doc, host, send: (p) => sent.push(p), onLayout: () => {}, now: () => NOW, emptyOk: true });
   assert.equal(panel.available(), true, 'before anything has synced');
@@ -411,7 +411,7 @@ test('the free Knot panel opens with nothing listed and with the Task list off; 
   pill.onEvent({ type: 'sync', enabled: false, tasks: [] });
   assert.equal(pill.open, false);
   const r = read('companion/renderer/renderer.js');
-  assert.match(r, /host: knotPanelEl,\s*emptyOk: true,/, 'only the Knot panel');
+  assert.match(r, /host: knotPanelEl,\s*emptyOk: true,/, 'only Pip panel');
   assert.doesNotMatch(r.slice(r.indexOf('const taskPanel = window.NusTaskPanel'), r.indexOf('const knotPanelEl')), /emptyOk/);
   // On a touchscreen one tap with nothing listed stays the ask line.
   assert.match(r, /orbPointerType === 'touch' && knotPanel && \(knotPanel\.open \|\| \(knotPanel\.hasListed\(\) && knotPanelMayOpen\(\)\)\)/);

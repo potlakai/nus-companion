@@ -14,7 +14,7 @@
 
 const { norm } = require('./marks');
 
-const LEAD = "^\\s*(?:(?:hey|hi|ok|okay|so|um+|uh+|please|nus|nūs|just|now|well|alright|yo|quick(?:ly)?|real quick|and|also|actually|can you|could you|would you|will you|i want you to|i need you to|go ahead and|try to|help me)[\\s,]+)*";
+const LEAD = "^\\s*(?:(?:hey|hi|ok|okay|so|um+|uh+|please|nus|pip|just click|nūs|just|now|well|alright|yo|quick(?:ly)?|real quick|and|also|actually|can you|could you|would you|will you|i want you to|i need you to|go ahead and|try to|help me)[\\s,]+)*";
 // Asking where a thing is, or to have it found or marked. Never "where do I",
 // "how do I", "find out", "find a way": those are tasks and questions.
 const VERB = new RegExp(LEAD + "(?:where(?:'s| is| are| was| were)|where can i (?:find|see)|find(?: me)?|show me(?: where)?|point (?:at|to|out)|circle|ring|highlight|underline|mark|locate|spot|look for|do you see|can you see)\\s+(?!out\\b|a way\\b|time\\b)(.+?)\\s*$", 'i');

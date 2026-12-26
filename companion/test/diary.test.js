@@ -489,7 +489,7 @@ test('askText: a question is one ask all the way through, typing words or not', 
   assert.deepEqual(askText('What is this? Type my address is 12 Main Street'), { text: 'What is this', typed: true });
 });
 
-test('typedFor: when Nus typed for an ask whose words did not say so, none of its words are kept', () => {
+test('typedFor: when Just Click typed for an ask whose words did not say so, none of its words are kept', () => {
   const { d, make, raw, clock, done } = rig({ t: at(11, 24, 10) });
   d.note({ kind: 'ask', text: 'open canvas' });
   clock.t += 5000;

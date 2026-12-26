@@ -9,11 +9,11 @@ const root = path.resolve(__dirname, '../..');
 const read = f => fs.readFileSync(path.join(root, f), 'utf8');
 const spec = require('../renderer/knot-spec.js');
 
-test('four edge strips, painted once, in one cool blue; only opacity moves', () => {
+test('four edge strips, painted once, in one brand gold; only opacity moves', () => {
   const css = read('companion/renderer/styles.css');
   assert.match(css, /#hands-glow \{ position: fixed; inset: 0; z-index: 0; display: none; pointer-events: none; contain: strict; \}/, 'full screen, under everything, never takes the mouse');
   assert.match(css, /#hands-glow i \{ position: absolute; display: block; opacity: 0; will-change: opacity; \}/, 'each strip its own layer');
-  for (const side of ['top', 'bottom', 'left', 'right']) assert.match(css, new RegExp('#hands-glow \\.' + side + '\\s+\\{[^}]*rgba\\(104,150,255,\\.58\\)'), side + ' strip in the one blue');
+  for (const side of ['top', 'bottom', 'left', 'right']) assert.match(css, new RegExp('#hands-glow \\.' + side + '\\s+\\{[^}]*rgba\\(254,198,58,\\.58\\)'), side + ' strip in the one gold');
   assert.doesNotMatch(css.slice(css.indexOf('Hands edge glow'), css.indexOf('Island mode')).replace(/\/\*[\s\S]*?\*\//g, ''), /@keyframes|animation|transition/, 'no CSS animation and nothing fades');
   assert.deepEqual(spec.character.glow, { color: [104, 150, 255], edge: 130, period: 3.2, low: .72, high: 1, half: .5, fps: 12 });
 });

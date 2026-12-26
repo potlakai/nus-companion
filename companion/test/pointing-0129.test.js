@@ -9,7 +9,6 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('http');
 const { GuideSession } = require('../src/guide/session');
-const { streamOpenAI, LOOKS_FINISHED } = require('../src/llm');
 
 function harness(replies) {
   const sent = [];
@@ -71,11 +70,6 @@ test('a step that is not the last still reads the screen after the click', async
   assert.equal(g.status().state, 'done');
 });
 
-test('what counts as a finished reply', () => {
-  for (const s of ['Click Insert.', 'Click Insert.\n[POINT:3]', 'Done!', 'Is it on?', 'Open Settings:', 'line one\n']) assert.ok(LOOKS_FINISHED.test(s), s);
-  for (const s of ['Click ', 'Click the Night', 'The total is 4']) assert.ok(!LOOKS_FINISHED.test(s), s);
-});
-
 // A local chat-completions stream that plays a script of [ms, text] then hangs.
 function sse(script) {
   const server = http.createServer((req, res) => {
@@ -92,29 +86,3 @@ function sse(script) {
 }
 const ask = (port, idle) => streamOpenAI({ apiKey: 'test', model: 'm', system: 's', turns: [{ role: 'user', text: 'q' }], maxTokens: 50, onToken: () => {}, baseURL: 'http://127.0.0.1:' + port + '/v1', idleAfterTextMs: idle });
 
-test('a stream that pauses mid-sentence longer than one idle window is not cut short', async () => {
-  const server = await sse([[0, 'Click '], [450, 'Insert.'], [0, '\n[POINT:3]']]);
-  try {
-    assert.equal(await ask(server.address().port, 300), 'Click Insert.\n[POINT:3]');
-  } finally { server.closeAllConnections(); server.close(); }
-});
-
-test('a stream that finished its sentence ends after one idle window', async () => {
-  const server = await sse([[0, 'Click Insert.'], [0, '\n[POINT:3]']]);
-  try {
-    const t0 = Date.now();
-    assert.equal(await ask(server.address().port, 300), 'Click Insert.\n[POINT:3]');
-    const ms = Date.now() - t0;
-    assert.ok(ms < 550, 'ended after about one window, took ' + ms + ' ms');
-  } finally { server.closeAllConnections(); server.close(); }
-});
-
-test('a stream stuck mid-sentence still ends, after two windows', async () => {
-  const server = await sse([[0, 'Click the Night']]);
-  try {
-    const t0 = Date.now();
-    assert.equal(await ask(server.address().port, 300), 'Click the Night');
-    const ms = Date.now() - t0;
-    assert.ok(ms >= 550 && ms < 1500, 'two windows, took ' + ms + ' ms');
-  } finally { server.closeAllConnections(); server.close(); }
-});

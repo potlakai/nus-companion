@@ -24,7 +24,7 @@ function normalize(text) {
     .replace(/[’‘]/g, "'")
     .replace(SUMMARIZE_SPELLINGS, 'summarize')
     // "Great this." is how the speech model wrote "Grade this" (live 2026-11-23, twice).
-    .replace(/^(\s*(?:(?:ok|okay|so|please|hey|nus)[\s,]+)*)great (this|it|that|my [\w']+)\b/i, '$1grade $2')
+    .replace(/^(\s*(?:(?:ok|okay|so|please|hey|nus|pip|just click)[\s,]+)*)great (this|it|that|my [\w']+)\b/i, '$1grade $2')
     .replace(/\bwaht\b/gi, 'what').replace(/\bwhats\b/gi, "what's").replace(/\bthats\b/gi, "that's")
     .replace(/\b(?:rn|pls|plz)\b/gi, '')
     .replace(/\bu\b/gi, 'you')
@@ -33,7 +33,7 @@ function normalize(text) {
 }
 
 // Words in front that carry nothing: "okay", "can you", "I want you to", "for fun".
-const LEAD = "^\\s*(?:(?:hey|hi|ok|okay|so|um+|uh+|please|nus|nūs|just|now|well|alright|yo|for fun|quick(?:ly)?|real quick|and|also|actually|can you|could you|would you|will you|i want you to|i need you to|i'd like you to|go ahead and|try to|help me)[\\s,]+)*";
+const LEAD = "^\\s*(?:(?:hey|hi|ok|okay|so|um+|uh+|please|nus|pip|just click|nūs|just|now|well|alright|yo|for fun|quick(?:ly)?|real quick|and|also|actually|can you|could you|would you|will you|i want you to|i need you to|i'd like you to|go ahead and|try to|help me)[\\s,]+)*";
 // Asks about where or how to click, and asks that go on to act: never a screen answer.
 const HOW_WHERE = /\b(?:how (?:do|can|would|should|to)|how'd i|where(?:'s| is| are| do| can| should)?|show me|click|tap|press|walk me|point (?:at|to|me)|guide me|teach me|which (?:button|menu|tab|option|setting)|take me to|find (?:the|my) (?:button|setting|option|menu))\b/i;
 const THEN_ACT = /\b(?:and|then|,)\s+(?:then\s+)?(?:send|email|e-mail|mail|post|submit|save|type|write|paste|put|open|share|reply|text|message|dm|copy|add|attach|upload|print|delete)\b/i;
@@ -105,7 +105,7 @@ function answerish(text) {
 }
 
 // Too little to act on: "help", "can you help me", "do the thing", "um so like".
-const VAGUE = /^\s*(?:(?:hey|ok|okay|so|um+|uh+|hmm+|well|like|yeah|please|nus)[\s,]+)*(?:help(?: me)?(?: out)?|can you help(?: me)?(?: out)?|could you help(?: me)?|i need (?:some )?help|do (?:the|that|this) thing|do something|(?:um+|uh+|hmm+|so|like|well|yeah)(?:[\s,]+(?:um+|uh+|hmm+|so|like|well|yeah))*)[\s.,!?]*$/i;
+const VAGUE = /^\s*(?:(?:hey|ok|okay|so|um+|uh+|hmm+|well|like|yeah|please|nus|pip|just click)[\s,]+)*(?:help(?: me)?(?: out)?|can you help(?: me)?(?: out)?|could you help(?: me)?|i need (?:some )?help|do (?:the|that|this) thing|do something|(?:um+|uh+|hmm+|so|like|well|yeah)(?:[\s,]+(?:um+|uh+|hmm+|so|like|well|yeah))*)[\s.,!?]*$/i;
 function vagueAsk(text) { return VAGUE.test(String(text || '')); }
 const CLARIFY_LINE = 'What do you need? Say it in a few words, like "summarize this" or "where is Save".';
 

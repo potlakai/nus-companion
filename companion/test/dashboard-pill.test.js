@@ -56,11 +56,11 @@ test('the menu and the dashboard offer one list; the voice is the dashboard\'s a
   const menu = Q.switchesFor('menu').map((o) => o.id), dash = Q.switchesFor('dashboard').map((o) => o.id);
   assert.deepEqual(menu, ['hands', 'tasks', 'hide', 'sounds', 'openMic']);
   assert.deepEqual(dash, [...menu, 'voice']);
-  assert.deepEqual(Q.HOME.choices.map((c) => c.label), ['Free', 'Island']);
+  assert.deepEqual(Q.HOME.choices.map((c) => c.label), ['Floating', 'Island']);
   assert.deepEqual(Q.homePatch(true), { knotIsland: true });
   assert.deepEqual(Q.homePatch(false), { knotIsland: false });
   const opt = (id) => Q.SWITCHES.find((o) => o.id === id);
-  assert.deepEqual(Q.patchFor(opt('voice'), true), { voice: 'fable' });
+  assert.deepEqual(Q.patchFor(opt('voice'), true), { voice: '' });
   assert.deepEqual(Q.patchFor(opt('voice'), false), { voice: 'system' });
   assert.deepEqual(Q.patchFor(opt('hide'), true), { hideFromCapture: true });
 });
@@ -83,7 +83,7 @@ test('the settings mirror: any door reaches both windows, through the doors that
   assert.match(main, /send\('settings:changed', \{ \.\.\.s, _standalone: true[^\n]*\n[^\n]*\n\s*if \(hooks\.onSettingsChanged\) hooks\.onSettingsChanged\(\);/, 'the overlay, then the dashboard, from one function');
   assert.match(main, /companionIpc\.handle\('companion:settings:set', \(_e, patch\) => applySettingsPatch\(overlayPatch\(patch\)\)\);/, 'the pill writes through the overlay\'s door');
   assert.match(desk, /companion\.setSettings\(clean\);/, 'the dashboard writes through its own, which ends in the same function');
-  assert.match(desk, /onSettingsChanged: \(\) => \{ send\('home:settings', publicSettings\(\)\); scheduleSync\(\); \}/, 'keys never go along: publicSettings leaves them out');
+  assert.match(desk, /onSettingsChanged: \(\) => \{ send\('home:settings', publicSettings\(\)\); \}/, 'keys never go along: publicSettings leaves them out');
   assert.match(read('companion/home/preload.js'), /'home:settings','home:tasks','home:knot'/);
   assert.match(home, /api\.on\('home:settings',mirrorSettings\)/);
   for (const key of ['hands', 'tasks', 'hideFromCapture', 'sounds', 'openMic', 'knotIsland']) {
@@ -119,12 +119,12 @@ test('the menu has home first, the switches, the dashboard and quit; home is one
   m.show('knot');
   await new Promise((r) => setImmediate(r));
   const buttons = m.el.all().filter((n) => n.tag === 'button').map((b) => b.textContent);
-  assert.deepEqual(buttons, ['Free', 'Island', 'Hands', 'Task list', 'Hide from sharing', 'Sound cues', 'Open mic', 'Open the dashboard', 'Quit Nūs']);
+  assert.deepEqual(buttons, ['Floating', 'Island', 'Hands', 'Task list', 'Hide from sharing', 'Sound cues', 'Open mic', 'Open the dashboard', 'Quit Just Click']);
   const seg = m.el.children[0];
   seg.children.find((b) => b.textContent === 'Island').click();
   assert.deepEqual(writes, [{ knotIsland: true }], 'one tap');
   assert.equal(m.open, true, 'it stays, so going back is one more tap');
-  m.el.children[0].children.find((b) => b.textContent === 'Free').click();
+  m.el.children[0].children.find((b) => b.textContent === 'Floating').click();
   assert.deepEqual(writes[1], { knotIsland: false });
   m.el.children.find((c) => c.dataset.action === 'menu-dashboard').click();
   assert.deepEqual(acts, ['menu-dashboard']);
@@ -134,14 +134,14 @@ test('the menu has home first, the switches, the dashboard and quit; home is one
 
 test('the menu opens where the brief says, and Esc and the mouse leaving close it', () => {
   const r = read('companion/renderer/renderer.js'), main = read('companion/index.js');
-  assert.match(r, /else \{ openQuickAsk\(\); if \(!islandOn && knotMenu && !isShown\(tourEl\)\) knotMenu\.show\('knot'\); \}/, 'a click on the free Knot: the ask line and the options together');
+  assert.match(r, /else \{ openQuickAsk\(\); if \(!islandOn && knotMenu && !isShown\(tourEl\)\) knotMenu\.show\('knot'\); \}/, 'a click on the free Pip: the ask line and the options together');
   assert.match(r, /islandEl\.addEventListener\('contextmenu', menuFromPill\);/, 'a right click on the pill');
   assert.match(r, /const LONG_PRESS_MS = 500;/, 'a long press on the pill');
-  assert.match(r, /orbEl\.addEventListener\('contextmenu'/, 'a right click on the Knot, wherever it lives');
+  assert.match(r, /orbEl\.addEventListener\('contextmenu'/, 'a right click on Pip, wherever it lives');
   assert.match(r, /if \(p && p\.type === 'esc' && knotMenu && knotMenu\.open\) \{ knotMenu\.close\(\); return; \}/, 'Esc closes it before anything else');
   assert.match(main, /p\.action === 'menu-dashboard'\) \{ if \(hooks\.showDesktop\) hooks\.showDesktop\(\); return; \}/);
   // 0.1.38: userQuit() tells the host the reason (quit) and then calls app.quit().
-  assert.match(main, /p\.action === 'menu-quit'\) \{ userQuit\(\); return; \}/);
+  assert.match(main, /p\.action === 'menu-quit'\) \{ app\.quit\(\); return; \}/);
   assert.equal(Menu.LEAVE_MS, 6000);
 });
 
@@ -150,38 +150,38 @@ test('the menu opens where the brief says, and Esc and the mouse leaving close i
 const running = (over) => Object.assign({ id: 'b', state: 'running', executor: 'hands', goal: 'To-do list in Notepad', progress: { n: 4, total: null, line: 'Typing into "Untitled - Notepad"' } }, over);
 
 test('during a Hands task: the word, the step, Esc to stop, and no invented bar', () => {
-  const v = Pill.dress({ word: 'Hands is working', tone: 'hands', hands: { active: true }, tasks: [running()], now: 0 });
-  assert.deepEqual(v, { word: 'Hands is working', tone: 'hands', step: 'Typing into "Untitled - Notepad"', bar: null, esc: true, count: '' });
+  const v = Pill.dress({ word: 'Pip is working', tone: 'hands', hands: { active: true }, tasks: [running()], now: 0 });
+  assert.deepEqual(v, { word: 'Pip is working', tone: 'hands', step: 'Typing into "Untitled - Notepad"', bar: null, esc: true, count: '' });
 });
 
 test('a bar only when the steps are really known', () => {
   const v = Pill.dress({ word: '', tone: 'idle', hands: {}, tasks: [running({ executor: 'code', progress: { n: 3, total: 4, line: 'Pulling the methods' } })], now: 0 });
-  assert.equal(v.word, 'Working');
+  assert.equal(v.word, 'Step 3 of 4');
   assert.equal(v.bar, 0.75);
   assert.equal(v.esc, false, 'Esc stops Hands; another executor has not said it can');
 });
 
 test('with the task list off, Hands still shows its word and Esc, with no step', () => {
-  const v = Pill.dress({ word: 'Hands is working', tone: 'hands', hands: { active: true }, tasks: [], now: 0 });
+  const v = Pill.dress({ word: 'Pip is working', tone: 'hands', hands: { active: true }, tasks: [], now: 0 });
   assert.equal(v.step, '');
   assert.equal(v.esc, true);
 });
 
 test('needs you: the white ring, the task\'s name on the pill, the question on the card', () => {
   const needs = running({ state: 'needs_input', question: { text: 'Close Notepad without saving?', options: [] } });
-  const v = Pill.dress({ word: 'Hands is waiting for you', tone: 'hands', hands: { active: true, waiting: true }, tasks: [needs], now: 0 });
+  const v = Pill.dress({ word: 'Pip needs a yes', tone: 'hands', hands: { active: true, waiting: true }, tasks: [needs], now: 0 });
   assert.equal(v.tone, 'needs');
-  assert.equal(v.word, 'Hands is waiting for you');
+  assert.equal(v.word, 'Pip needs a yes');
   assert.equal(v.step, 'To-do list in Notepad', 'the words never appear twice');
   assert.equal(v.esc, false);
   // Out of steps, the mouse already given back: still a card that waits.
   assert.equal(Pill.dress({ word: '', tone: 'idle', hands: {}, tasks: [needs], now: 0 }).tone, 'needs');
-  assert.match(read('companion/renderer/pill.css'), /#island\[data-state='needs'\] \{ --isl-acc: 255,255,255;/);
+  assert.match(read('companion/renderer/pill.css'), /#island\[data-state='needs'\] \{ --isl-acc: 250,238,218;/);
 });
 
 test('your own key outranks a task', () => {
-  const v = Pill.dress({ word: 'Listening, release to send', tone: 'listening', hands: { active: true }, tasks: [running()], now: 0 });
-  assert.equal(v.word, 'Listening, release to send');
+  const v = Pill.dress({ word: 'Listening', tone: 'listening', hands: { active: true }, tasks: [running()], now: 0 });
+  assert.equal(v.word, 'Listening');
   assert.equal(v.step, '');
 });
 
@@ -234,16 +234,16 @@ test('whatever the pill hands down sits on the screen\'s centre line', () => {
   const r = read('companion/renderer/renderer.js');
   const slot = r.slice(r.indexOf('function placeSlot(el)'), r.indexOf('function placeByKnot(el)'));
   assert.match(slot, /Math\.round\(\(W - bw\) \/ 2\)/, 'the cards');
-  assert.doesNotMatch(slot.slice(0, slot.indexOf('const a = knotAnchor()')), /b\.right/, 'not hung from the Knot');
+  assert.doesNotMatch(slot.slice(0, slot.indexOf('const a = knotAnchor()')), /b\.right/, 'not hung from Pip');
   const menu = r.slice(r.indexOf('function placeMenu(el, source)'), r.indexOf('const knotMenu = window.NusKnotMenu'));
   assert.match(menu, /clampX\(Math\.round\(\(W - mw\) \/ 2\)\)/, 'the menu');
 });
 
 // ---- the free Knot's pill -----------------------------------------------------
 
-test('with the Knot free, the pill comes for a task and goes after it', () => {
+test('with Pip free, the pill comes for a task and goes after it', () => {
   const base = { island: false, hands: {}, tasks: [], flash: null, panelOpen: false, now: 10 };
-  assert.equal(Pill.wanted(base), false, 'an ordinary ask keeps the free Knot alone');
+  assert.equal(Pill.wanted(base), false, 'an ordinary ask keeps the free Pip alone');
   assert.equal(Pill.wanted({ ...base, island: true }), true);
   assert.equal(Pill.wanted({ ...base, hands: { active: true } }), true);
   assert.equal(Pill.wanted({ ...base, tasks: [running()] }), true);
@@ -253,9 +253,9 @@ test('with the Knot free, the pill comes for a task and goes after it', () => {
   assert.equal(Pill.wanted({ ...base, flash: { until: 5 } }), false);
   const css = read('companion/renderer/pill.css');
   assert.match(css, /body\.pill-free #island \{ display: flex; \}/);
-  assert.match(css, /body\.pill-free #island \.isl-slot \{ display: none; \}/, 'no Knot riding it: the Knot is free');
+  assert.match(css, /body\.pill-free #island \.isl-slot \{ display: none; \}/, 'no Pip riding it: Pip is free');
   const r = read('companion/renderer/renderer.js');
-  assert.match(r, /if \(islandOn\) orbEl\.style\.transform = /, 'the free Knot stays where it is');
+  assert.match(r, /if \(islandOn\) orbEl\.style\.transform = /, 'the free Pip stays where it is');
   assert.match(r, /const rect = \(islandOn \|\| pillFree\) && r\.width \?/, 'masked out of what the model reads, in free mode too');
   assert.match(r, /if \(pillFree\) \{ reportIslandRect\(\); return; \}/);
 });
@@ -309,12 +309,12 @@ function homeRig(over = {}) {
   const doc = fakeDoc(), calls = [], opened = [];
   for (const id of ['#d-greet', '#d-count', '#d-key', '#d-show-knot', '#d-pill', '#d-word', '#d-step', '#d-esc', '#d-bar', '#d-now', '#d-projects', '#d-asks', '#d-quick', '#d-all-asks']) doc.byId.set(id, doc.createElement('div'));
   doc.byId.get('#d-bar').appendChild(doc.createElement('i'));
-  const settings = Object.assign({ hands: true, tasks: true, sounds: true, knotIsland: false, voice: 'fable' }, over.settings);
+  const settings = Object.assign({ hands: true, tasks: true, sounds: true, knotIsland: false, voice: 'supertonic-male-3' }, over.settings);
   const api = {
     settingsGet: async () => settings,
     settingsSet: async (p) => { calls.push(['set', p]); return settings; },
     status: async () => ({ ptt: { accelerator: 'Control+Alt' }, visible: true, captureForcedOff: false }),
-    voiceStatus: async () => over.voice || ({ voice: 'fable', installed: true }),
+    voiceStatus: async () => over.voice || ({ voice: 'supertonic-male-3', installed: true }),
     knotWord: async () => over.word || ({ word: '', tone: 'idle' }),
     sessions: async () => [{ id: 7, title: 'Where is dark mode', started_at: new Date().toISOString() }],
     tasksList: async () => ({ enabled: over.enabled !== false, name: 'Maya', tasks: over.tasks || [], projects: over.projects || [] }),
@@ -357,8 +357,8 @@ test('the home view follows the task events and the pill\'s word as they come', 
   assert.equal(r.$('#d-now').children[0].dataset.id, 'b');
   r.h.onTask({ type: 'step', task: running({ createdAt: '1', progress: { n: 5, line: 'Pressing Enter' } }) });
   assert.match(r.$('#d-now').children[0].textContent, /Pressing Enter/);
-  r.h.onKnot({ word: 'Hands is working', tone: 'hands', step: 'Pressing Enter', bar: null, esc: true, accent: '1,2,3' });
-  assert.equal(r.$('#d-word').textContent, 'Hands is working');
+  r.h.onKnot({ word: 'Pip is working', tone: 'hands', step: 'Pressing Enter', bar: null, esc: true, accent: '1,2,3' });
+  assert.equal(r.$('#d-word').textContent, 'Pip is working');
   assert.equal(r.$('#d-pill').dataset.state, 'hands');
   assert.equal(r.$('#d-pill').style['--isl-acc'], '1,2,3');
   assert.equal(r.$('#d-esc').hidden, false);
@@ -414,7 +414,7 @@ test('the quick row flips through the door, follows the mirror, and the voice ne
   await r.h.refresh();
   const quick = r.$('#d-quick');
   const tog = (id) => quick.children.find((c) => c.dataset.option === id);
-  assert.deepEqual(quick.children.map((c) => c.textContent), ['FreeIsland', 'Hands', 'Task list', 'Hide from sharing', 'Sound cues', 'Open mic', 'Fable voice', 'Settings']);
+  assert.deepEqual(quick.children.map((c) => c.textContent), ['FloatingIsland', 'Hands', 'Task list', 'Hide from sharing', 'Sound cues', 'Open mic', 'Pip\'s voice', 'Settings']);
   tog('hands').click();
   assert.deepEqual(r.calls[0], ['set', { hands: false }]);
   quick.children[0].children[1].click();
@@ -442,23 +442,24 @@ test('with the task list off the home view says so and offers the switch', async
   assert.equal(r.$('#d-count').textContent, 'Nothing running');
 });
 
-test('the page: the live view first, the rail kept, and nothing calls itself Home', () => {
+test('the page: the live view first, and four sections in the rail', () => {
   const html = read('companion/home/index.html'), home = read('companion/home/home.js');
   const rail = html.slice(html.indexOf('<nav'), html.indexOf('</nav>'));
-  assert.deepEqual([...rail.matchAll(/data-view="(\w+)"/g)].map((m) => m[1]), ['start', 'mynus', 'saved', 'map', 'folders', 'settings', 'feedback']);
-  assert.match(rail, />Dashboard<\/button>/);
-  assert.doesNotMatch(html.replace(/<!--[\s\S]*?-->/g, ''), />[^<]*\bHome\b[^<]*</, 'the window is the dashboard');
+  assert.deepEqual([...rail.matchAll(/data-view="(\w+)"/g)].map((m) => m[1]), ['start', 'saved', 'folders', 'settings']);
+  assert.deepEqual([...rail.matchAll(/>(\w+)<\/button>/g)].map((m) => m[1]), ['Home', 'Saved', 'Files', 'Settings']);
+  // My week opens from Home and the map from Saved, so neither is lost.
+  assert.match(html, /<button type="button" id="d-week"/); assert.match(html, /<section id="view-saved"[\s\S]*id="map-stage"[\s\S]*id="view-folders"/);
   // Night (0.1.16): the rail carries the site's NŪS wordmark.
-  assert.match(html, /<h1>NŪS<\/h1>/);
+  assert.match(html, /<h1><img class="wordmark" src="wordmark\.png" alt="Just Click" \/><\/h1>/);
   assert.match(html, /<link rel="stylesheet" href="now\.css" \/>/);
   assert.match(home, /await setView\('start'\);\}\);/, 'every window opens on it');
-  assert.match(home, /\$\('#tour-card'\)\.hidden=!\(st&&\(st\.show\|\|st\.running\)\)/, 'the tour is one line until it is done');
+  assert.match(home, /\$\('#tour-card'\)\.hidden=!\(st&&\(st\.show\|\|st\.running\)\)/, 'the introduction shows until it is done');
 });
 
 test('the dashboard\'s task door takes only a card\'s actions', () => {
   const main = read('companion/index.js');
   assert.match(main, /if \(!\/\^task-\[a-z-\]\+\$\/\.test\(action\) \|\| action === 'task-panel'\) return false;/);
-  assert.match(main, /if \(action === 'hands-yes' \|\| action === 'hands-no'\) \{ if \(agent\) agent\.answer\(action === 'hands-yes'\); return true; \}/, 'the same consent path as the Knot\'s card');
+  assert.match(main, /if \(action === 'hands-yes' \|\| action === 'hands-no'\) \{ if \(agent\) agent\.answer\(action === 'hands-yes'\); return true; \}/, 'the same consent path as Pip\'s card');
   assert.match(main, /const on = tasksOn\(\);\s*if \(!on\) return \{ enabled: false,/, 'with the switch off nothing is booted for it');
   const dash = main.slice(main.indexOf('function dashboardTasks()'), main.indexOf('function dashboardTaskAction'));
   assert.doesNotMatch(dash, /sources|decisions/, 'a project\'s windows and answers stay in main');
@@ -468,8 +469,8 @@ test('no em dash in anything new', () => {
   for (const f of ['companion/home/now.js', 'companion/home/now.css', 'companion/renderer/pill.js', 'companion/renderer/pill.css', 'companion/renderer/knot-menu.js', 'companion/renderer/quick-options.js']) assert.doesNotMatch(read(f), /—/, f);
 });
 
-test('in the pill the Knot\'s own layer lets the words have the mouse', () => {
+test('in the pill Pip\'s own layer lets the words have the mouse', () => {
   const css = read('companion/renderer/pill.css');
-  assert.match(css, /body\.island #toolbar, body\.island #knot-shell \{ pointer-events: none; \}/, 'that layer is wider than the Knot and lies over the pill');
-  assert.match(css, /body\.island #orb \{ pointer-events: auto; \}/, 'the Knot itself still takes the mouse');
+  assert.match(css, /body\.island #toolbar, body\.island #knot-shell \{ pointer-events: none; \}/, 'that layer is wider than Pip and lies over the pill');
+  assert.match(css, /body\.island #orb \{ pointer-events: auto; \}/, 'Pip itself still takes the mouse');
 });

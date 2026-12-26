@@ -102,7 +102,7 @@ test('3. a failed run and a run that reaches review each write their row, once',
   assert.deepEqual(r.ledger.read().map((x) => x.outcome), ['error', 'review']);
 });
 
-test('4. the bench reads the rows from the scratch profile and gets medians; Home and Activity do not count them', async () => {
+test('4. task rows give medians to the bench, and Home and Activity do not count them', async () => {
   const r = rig();
   for (const [step, cancel] of [[800, 100], [1200, 300], [4000, 200]]) {
     const id = r.sup.submit({ request: 'x', executor: 'fake' });
@@ -116,10 +116,6 @@ test('4. the bench reads the rows from the scratch profile and gets medians; Hom
     await p;
     await settle();
   }
-  const session = fs.readFileSync(path.join(root, 'scripts', 'bench', 'lib', 'session.cjs'), 'utf8');
-  assert.match(session, /function taskRows\(profile\) \{ return ledgerRows\(profile\)\.filter\(\(r\) => r\.feature === 'task'\); \}/);
-  assert.match(session, /module\.exports = \{[^}]*taskRows/);
-  assert.match(session, /path\.join\(profile, 'companion', 'usage\.jsonl'\)/, 'the same file the ledger writes in the app');
   const t = taskTimings(r.ledger.read());
   assert.equal(t.runs, 3);
   assert.deepEqual(t.firstProgress, { n: 3, medianMs: 1200, maxMs: 4000 });
@@ -131,6 +127,15 @@ test('4. the bench reads the rows from the scratch profile and gets medians; Hom
   const v = activityView(r.ledger.read(), { now: r.clock.t });
   assert.equal(v.today.requests, 1); assert.equal(v.rows.length, 1); assert.equal(v.rows[0].feature, 'Hands');
   assert.deepEqual(taskTimings([]).cancel, { n: 0, medianMs: null, maxMs: null });
+});
+
+// The bench helper is an upstream tool and is not part of this repo.
+const benchSession = path.join(root, 'scripts', 'bench', 'lib', 'session.cjs');
+test('4b. the bench reads task rows from the same usage file the app writes', { skip: fs.existsSync(benchSession) ? false : 'scripts/bench is not in this repo' }, () => {
+  const session = fs.readFileSync(benchSession, 'utf8');
+  assert.match(session, /function taskRows\(profile\) \{ return ledgerRows\(profile\)\.filter\(\(r\) => r\.feature === 'task'\); \}/);
+  assert.match(session, /module\.exports = \{[^}]*taskRows/);
+  assert.match(session, /path\.join\(profile, 'companion', 'usage\.jsonl'\)/, 'the same file the ledger writes in the app');
 });
 
 test('5. a ledger that throws never breaks a task; with no ledger nothing changes', async () => {

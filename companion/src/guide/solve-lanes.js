@@ -1,8 +1,18 @@
 'use strict';
 const { partialReply, parseFast, FAST_SYSTEM, normalizeAnswer } = require('./solve-stream');
 const { buildSolveRequest, parseSolveReply } = require('./solve');
-const { transient } = require('./hedge');
 const jev = require('../reflex/jev');
+
+// Worth another try: the service is busy or the connection dropped. Not worth it: out of quota,
+// rate limited, signed out, a bad request, a blocked prompt.
+function transient(err) {
+  if (!err) return false;
+  const msg = String(err.message || err);
+  const status = Number(err.status || err.code || (err.error && err.error.code));
+  if (status === 429 || /\b429\b|quota|rate.?limit|resource_exhausted|billing/i.test(msg)) return false;
+  if ([408, 425, 500, 502, 503, 504, 529].includes(status)) return true;
+  return /\b(503|502|504|529)\b|unavailable|overloaded|high demand|timed? ?out|econnreset|etimedout|socket hang up|fetch failed|network|empty reply/i.test(msg);
+}
 
 function abortError() { const e = new Error('solve cancelled'); e.name = 'AbortError'; return e; }
 
@@ -64,7 +74,7 @@ async function equivalent(a, b, { client = jev, timeoutMs = 1200 } = {}) {
   } catch (_) { return false; } finally { clearTimeout(timer); }
 }
 
-async function runLanes({ call, input, cap, signal, fastModel, checkerModel = 'claude-sonnet-5', hedgeAfterMs = 4000, now = Date.now, onFirstToken = () => {}, onFast = () => {}, onSteps = () => {}, onChecked = () => {}, compare = equivalent }) {
+async function runLanes({ call, input, cap, signal, fastModel, checkerModel = 'careful', hedgeAfterMs = 4000, now = Date.now, onFirstToken = () => {}, onFast = () => {}, onSteps = () => {}, onChecked = () => {}, compare = equivalent }) {
   const t0 = now();
   const timing = { fastFirstTokenMs: null, fastAnswerMs: null, checkerFirstStepMs: null, checkerMs: null, agreed: null, fastModel, checkerModel };
   const req = buildSolveRequest(input);

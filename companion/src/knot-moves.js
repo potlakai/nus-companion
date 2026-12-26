@@ -13,7 +13,7 @@ const SELF = /\b(?:knot|yourself|you|over|corner|side)\b/;
 const CORNER = /\b(top|upper|bottom|lower)[\s-]*(left|right)\b/;
 const BACK = /^(?:(?:ok(?:ay)?|please|now|knot)[,.!]?\s+)*(?:(?:go|come|move|get|head)\s+(?:back\s+)?home|(?:go|come|move|get|head)\s+back(?:\s+to\s+(?:your|the)\s+(?:spot|corner|place|home))?|back\s+to\s+(?:your|the)\s+(?:spot|corner|place))[.!?\s]*$/;
 
-const BARE_MOVE = /^(?:(?:ok(?:ay)?|please|now|hey|so|and|then|can you|could you|would you|nus|n[uū]s)[,.!]?\s+)*(?:move|go|scoot|hop|skate|slide|head|shift)\s+(?:over\s+|up\s+|down\s+)?(?:to|into)\s+(?:the\s+)?(?:top|upper|bottom|lower)[\s-]*(?:left|right)(?:\s+(?:corner|side))?(?:\s+(?:please|now))?[.!?\s]*$/;
+const BARE_MOVE = /^(?:(?:ok(?:ay)?|please|now|hey|so|and|then|can you|could you|would you|nus|pip|just click|n[uū]s)[,.!]?\s+)*(?:move|go|scoot|hop|skate|slide|head|shift)\s+(?:over\s+|up\s+|down\s+)?(?:to|into)\s+(?:the\s+)?(?:top|upper|bottom|lower)[\s-]*(?:left|right)(?:\s+(?:corner|side))?(?:\s+(?:please|now))?[.!?\s]*$/;
 
 function clean(text) { return String(text || '').toLowerCase().replace(/[’']/g, '').trim(); }
 
@@ -33,7 +33,7 @@ function knotMoveCommand(text) {
 // "Make yourself smaller", "get bigger", "shrink", "back to your normal size".
 // Three sizes; smaller and bigger step one size, normal resets.
 // -> { size: 'smaller' | 'bigger' | 'normal' } | null
-const LEAD = '^(?:(?:ok(?:ay)?|please|now|hey|so|and|then|can you|could you|would you|knot|nus|n[uū]s)[,.!]?\\s+)*';
+const LEAD = '^(?:(?:ok(?:ay)?|please|now|hey|so|and|then|can you|could you|would you|knot|nus|pip|just click|n[uū]s)[,.!]?\\s+)*';
 const SMALLER = '(?:smaller|tinier|small|little|shorter)';
 const BIGGER = '(?:bigger|larger|big|large)';
 const NORMAL = '(?:normal|regular|default|usual|original|standard)';

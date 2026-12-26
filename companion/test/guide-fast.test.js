@@ -47,8 +47,8 @@ function harness(replies, opts = {}) {
   const g = new GuideSession({
     capture: async () => CAP,
     probe,
-    // The streaming callback is a fresh closure per step; the prompts kept here are what the model is asked.
-    llm: () => ({ ready: true, provider: 'gemini', async complete(args) { const { onDelta, ...asked } = args; prompts.push(asked); const r = replies.shift(); if (r && r.promise) return r.promise; if (r instanceof Error) throw r; return typeof r === 'string' ? r : JSON.stringify(r); } }),
+    // The streaming callback and the stop signal are fresh per step or session; the prompts kept here are what the model is asked.
+    llm: () => ({ ready: true, provider: 'gemini', async complete(args) { const { onDelta, signal, ...asked } = args; prompts.push(asked); const r = replies.shift(); if (r && r.promise) return r.promise; if (r instanceof Error) throw r; return typeof r === 'string' ? r : JSON.stringify(r); } }),
     send: (ch, p) => sent.push([ch, p]),
     screenToDip: (p) => p, dipToScreen: (p) => p,
     winBounds: () => ({ x: 0, y: 0, width: 1920, height: 1040 }),
@@ -184,7 +184,7 @@ test('snapshot rules: fresh is used, older needs the same window, stale is dropp
   assert.equal(await s.take({}), null, 'too old');
 
   // Our own window in front: a capture, no walk.
-  calls.length = 0; fgNow = { hwnd: 1, title: 'Nūs', process: 'electron', pid: 999 };
+  calls.length = 0; fgNow = { hwnd: 1, title: 'Just Click', process: 'electron', pid: 999 };
   s = make(); s.kick('t');
   got = await s.take({});
   assert.equal(got.fg, null);

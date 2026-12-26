@@ -9,7 +9,6 @@ const path = require('path');
 const crypto = require('crypto');
 const Dictate = require('../src/dictate');
 const { wer, total, words } = require('../src/voice/wer');
-const { createStats, FEATURES, STEPS } = require('../src/stats');
 const Tour = require('../src/tour');
 const { createChordTracker } = require('../src/voice/ptt-chord');
 
@@ -102,10 +101,10 @@ test('an app that says nothing still gets dictation; a browser is asked once mor
   assert.equal(Dictate.focusTakesText(null).text, 'unknown', 'the probe did not answer in time');
   assert.equal(Dictate.focusTakesText({ ours: true }).text, 'ours');
   assert.deepEqual(['yes', 'unknown', 'no', 'ours'].map((t) => Dictate.gateOpens({ text: t }, false)), [true, true, false, false]);
-  assert.equal(Dictate.gateOpens({ text: 'ours' }, true), true, 'the tour card is a Nūs window in front: its practice line still works');
+  assert.equal(Dictate.gateOpens({ text: 'ours' }, true), true, 'the tour card is a Just Click window in front: its practice line still works');
 });
 
-test('index.js asks before anything wakes: no mic, no Knot and no hint until the focus takes text', () => {
+test('index.js asks before anything wakes: no mic, no Pip and no hint until the focus takes text', () => {
   const gate = dictBlock.slice(dictBlock.indexOf('async function dictGate'), dictBlock.indexOf('function dictStart'));
   assert.match(gate, /probe\.request\('focus\.text', \{ ignorePid: process\.pid \}, DICT_GATE_MS\)/);
   assert.match(gate, /if \(dict\.gate !== g\) return;/, 'let go before the answer: nothing happens');
@@ -142,6 +141,22 @@ test('the Settings switch wins either way; unset follows the install half', () =
   assert.equal(Dictate.why({ dictation: false }, onId), 'setting');
 });
 
+test('dictation leaves out ums and doubled small words, and nothing else', () => {
+  const same = ['Uh-huh, that is right. Uh-oh.', 'She had had enough, and I know that that works very very well.', 'I went to UM and the ER.',
+    'Umbrella and uhlan and album.', 'Vitamin A a day.', 'Plan A. A dog.', 'The theory of the thesis.'];
+  for (const t of same) assert.equal(Dictate.tidy(t), t);
+  const cut = {
+    'Um, I think the the answer is, uh, four.': 'I think the answer is four.',
+    'Uh, um, so we start. Uh what next?': 'So we start. What next?',
+    'It is 5, uh, 6.': 'It is 5, 6.',
+    'I know, uh I do.': 'I know, I do.',
+    'I I want to to go to a a shop.': 'I want to go to a shop.',
+    'The erm cell': 'The cell',
+    'Um.': ''
+  };
+  for (const [said, typed] of Object.entries(cut)) assert.equal(Dictate.tidy(said), typed);
+});
+
 test('the words: tidied, nothing when there are none, a space when they follow the last dictation into the same window', () => {
   assert.equal(Dictate.tidy('  Hello   there. '), 'Hello there.');
   assert.equal(Dictate.tidy(' ... '), '');
@@ -154,21 +169,12 @@ test('the words: tidied, nothing when there are none, a space when they follow t
   assert.equal(Dictate.textToPaste('Second line.', t, { hwnd: 42, at: now - Dictate.JOIN_MS - 1 }, now), 'Second line.', 'a while later starts clean');
 });
 
-test('the window the words go to: the front one, or the one behind Nūs', () => {
+test('the window the words go to: the front one, or the one behind Just Click', () => {
   const self = 100;
-  assert.deepEqual(Dictate.pickTarget({ hwnd: 5, pid: 9, process: 'notepad' }, { hwnd: 6, pid: 8 }, self), { hwnd: 5, process: 'notepad', title: '', behindSelf: false });
-  assert.equal(Dictate.pickTarget({ hwnd: 5, pid: self }, { hwnd: 6, pid: 8, process: 'firefox' }, self).hwnd, 6, 'a Nūs card in front: the window behind it');
+  assert.deepEqual(Dictate.pickTarget({ hwnd: 5, pid: 9, process: 'notepad' }, { hwnd: 6, pid: 8 }, self), { hwnd: 5, pid: 9, process: 'notepad', title: '', behindSelf: false });
+  assert.equal(Dictate.pickTarget({ hwnd: 5, pid: self }, { hwnd: 6, pid: 8, process: 'firefox' }, self).hwnd, 6, 'a Just Click card in front: the window behind it');
   assert.equal(Dictate.pickTarget({ hwnd: 5, pid: self }, null, self), null);
   assert.equal(Dictate.pickTarget(null, null, self), null);
-});
-
-test('how a dictation ended, in the stats words', () => {
-  assert.equal(Dictate.outcomeOf({ text: 'Hi.', paste: { ok: true, how: 'paste' } }), 'ok');
-  assert.equal(Dictate.outcomeOf({ text: 'Hi.', paste: { ok: true, how: 'sendkeys' } }), 'ok');
-  assert.equal(Dictate.outcomeOf({ text: 'Hi.', paste: { ok: true, how: 'none' } }), 'failed', 'a multi-line paste that could not be confirmed did not go in');
-  assert.equal(Dictate.outcomeOf({ text: 'Hi.', paste: { ok: false, error: 'the keys would have gone to Nus itself' } }), 'failed');
-  assert.equal(Dictate.outcomeOf({ text: '', paste: null }), 'failed');
-  assert.equal(Dictate.outcomeOf({ cancelled: true }), 'cancelled');
 });
 
 test('the check log line keeps the raw words and timings, nothing else about the person', () => {
@@ -198,32 +204,6 @@ function statsRig() {
     fetch: async (url, init) => { calls.push(JSON.parse(init.body)); return { status: 204 }; }, now: () => Date.parse('2026-11-23T10:00:00Z'), setInterval: () => ({ unref() {} }), clearInterval() {}, idleSeconds: () => 0 });
   return { stats, calls, done: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
-
-test('a dictation is an ask row named dictation, spoken; never a first ask, never a first win', async () => {
-  assert.ok(FEATURES.includes('dictation'));
-  assert.ok(STEPS.includes('tour_dictate'));
-  const r = statsRig();
-  await r.stats.dictation('ok');
-  await r.stats.dictation('failed');
-  await r.stats.dictation('whatever');
-  assert.deepEqual(r.calls.map((c) => c.name), ['ask', 'ask', 'ask']);
-  assert.deepEqual(r.calls.map((c) => c.props), [{ mode: 'voice', feature: 'dictation', outcome: 'ok' }, { mode: 'voice', feature: 'dictation', outcome: 'failed' }, { mode: 'voice', feature: 'dictation', outcome: 'ok' }]);
-  await r.stats.ask('voice', 'guide');
-  assert.equal(r.calls[3].name, 'first_ask', 'the first ask is still the first real ask to the Knot');
-  assert.equal(r.stats.status().asked, true);
-  r.done();
-});
-
-test('the host counts a dictation as engaged, under its own hook, and never through noteAsk or noteWin', () => {
-  const note = dictBlock.slice(dictBlock.indexOf('function noteDictation'), dictBlock.indexOf('function dictStart'));
-  assert.match(note, /noteEngaged\(\)/);
-  assert.match(note, /hooks\.onDictation/);
-  assert.doesNotMatch(dictBlock, /noteAsk\(|noteWin\(/, 'not an ask to the Knot, not a first win, no reaction prompt');
-  const main = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main-companion.js'), 'utf8');
-  assert.match(main, /onDictation: outcome => stats\.dictation\(outcome\)/);
-  assert.match(main, /installId: \(\) => stats\.installId\(\)/);
-  assert.match(main, /if \(typeof patch\.dictation === 'boolean'\) clean\.dictation = patch\.dictation;/, 'the dashboard switch reaches the store');
-});
 
 test('the whole path stays on this computer: Parakeet or whisper, the Hands paste, no model, no cloud speech', () => {
   assert.match(dictBlock, /getParakeet\(\)/);
@@ -258,7 +238,7 @@ test('a tap, a cancel and silence type nothing; the words go to the window from 
   assert.match(ps.slice(retype, retype + 600), /\$how = 'paste'/);
   assert.match(stop, /'copy-rewrite'/, 'words that could not go in are shown with Copy');
   assert.match(src, /if \(dict\.held\) \{ dict\.chunks\.push\(Buffer\.from\(arrayBuffer\)\); return; \}/, 'dictated audio never reaches the talk key ears');
-  assert.match(src, /\(!companionVoiceEnabled \|\| ptt\.held \|\| ptt\.dictating\)\) data = \{ \.\.\.data, speak: undefined \}/, 'the Knot does not speak into an open dictation mic');
+  assert.match(src, /\(!companionVoiceEnabled \|\| ptt\.held \|\| ptt\.dictating\)\) data = \{ \.\.\.data, speak: undefined \}/, 'Pip does not speak into an open dictation mic');
   assert.match(dictBlock, /ptt\.dictating = true;/);
   assert.match(dictBlock, /ptt\.dictating = false;/);
 });
@@ -269,15 +249,14 @@ test('the tour card: once, after the talk key card, on its step number, practice
   assert.equal(c.of, Tour.OF);
   assert.equal(c.kind, 'dictate');
   assert.deepEqual(c.keys, ['Ctrl', 'Win']);
-  assert.match(c.body, /like Notepad or a search box/, 'no hello ran (Quick tour, or the hello was off): no claim that Nūs opened Notepad');
+  assert.match(c.body, /like Notepad or a search box/, 'no hello ran (Quick tour, or the hello was off): no claim that Just Click opened Notepad');
   assert.match(Tour.dictateCard({ caps: { helloTyped: true } }).body, /the Notepad I opened/);
   assert.match(Tour.dictateCard({ caps: { helloTyped: false } }).body, /like Notepad or a search box/);
-  assert.match(c.chip, /This is my first note with Nūs\./);
+  assert.match(c.chip, /This is my first note with Just Click\./);
   assert.ok(Tour.stuck(c.actions), 'Continue waits for a try, and lights by itself after UNSTICK_MS like every card');
-  assert.ok(Tour.cachedLines().includes(c.spoken), 'its line is made ahead, like every tour line');
-  assert.ok(Tour.cachedLines().includes(Tour.DICTATE_DONE_LINE));
-  assert.match(src, /if \(tour\.step === Tour\.STEP\.key && !tour\.dictateShown && dictationOn\(\)\) \{ tourDictateCard\(\); return; \}/);
-  assert.match(src, /noteStep\('tour_dictate'\)/);
+  assert.ok(Tour.cachedLines(false).includes(c.spoken), 'its line is made ahead, like every tour line');
+  assert.ok(Tour.cachedLines(false).includes(Tour.DICTATE_DONE_LINE));
+  assert.match(src, /if \(tour\.step === Tour\.STEP\.key && !tour\.dictateShown && !IS_MAC && dictationOn\(\)\) \{ tourDictateCard\(\); return; \}/);
 });
 
 test('the dashboard has the switch and paints it from the effective state', () => {
@@ -285,7 +264,8 @@ test('the dashboard has the switch and paints it from the effective state', () =
   const js = fs.readFileSync(path.join(__dirname, '..', 'home', 'home.js'), 'utf8');
   assert.match(html, /<input id="dictation" type="checkbox">Dictation/);
   assert.match(js, /'dictation':\['dictation',e=>e\.checked\]/);
-  assert.match(js, /\$\('#dictation'\)\.checked=!!\(s\._dictation&&s\._dictation\.on\)/);
+  assert.match(js, /paintDictation\(s\._dictation,/);
+  assert.match(js, /box\.checked = !!\(d && d\.on\)/);
 });
 
 test('the transcript check script scores a log against the sentences', () => {

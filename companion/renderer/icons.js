@@ -23,7 +23,7 @@
     'stop-square': '<rect x="5" y="5" width="14" height="14" rx="3.5"/>'
   };
   // Nūs logo: the Nūs statue mark (renderer/logo.png), served from the app bundle.
-  const LOGO = '<img src="logo.png" width="SIZE" height="SIZE" alt="Nūs" style="border-radius:50%;display:block" />';
+  const LOGO = '<img src="logo.png" width="SIZE" height="SIZE" alt="Just Click" style="border-radius:50%;display:block" />';
 
   function icon(name, opts) {
     opts = opts || {};

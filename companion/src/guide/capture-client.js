@@ -1,6 +1,7 @@
 'use strict';
 const path = require('path');
 const { spawn } = require('node:child_process');
+const { track } = require('../../../src/children');
 const { modelCapture } = require('./capture-model');
 
 function createCaptureClient({ nativeImage, launch = spawn, executable = process.execPath, log = () => {}, timeoutMs = 10000 }) {
@@ -10,7 +11,7 @@ function createCaptureClient({ nativeImage, launch = spawn, executable = process
   function ensure() {
     if (child) return child;
     const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
-    const c = launch(executable, [path.join(__dirname, 'capture-worker.js')], { env, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe', 'ipc'], serialization: 'advanced' });
+    const c = track(launch(executable, [path.join(__dirname, 'capture-worker.js')], { env, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe', 'ipc'], serialization: 'advanced' }));
     child = c;
     c.stderr?.on('data', b => log('capture worker: ' + String(b).trim().slice(0, 250)));
     c.on('error', e => { if (child === c) { child = null; failAll(e); } });

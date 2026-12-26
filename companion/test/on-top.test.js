@@ -22,7 +22,7 @@ function rig(answers, opts = {}) {
   return { guard, asked, logged, later: (ms) => { t += ms; } };
 }
 
-test('a Knot with nothing over it is left alone and nothing is logged', async () => {
+test('Pip with nothing over it is left alone and nothing is logged', async () => {
   const r = rig([{ ok: true, above: 0, topmost: true, raised: false }]);
   await r.guard.tick();
   assert.deepEqual(r.asked, [{ raise: true, unless: 0 }]);
@@ -30,16 +30,16 @@ test('a Knot with nothing over it is left alone and nothing is logged', async ()
   assert.deepEqual(r.guard.status(), { checks: 1, lifts: 0, outranked: 0 });
 });
 
-test('the 2026-11-20 case: flag still on, eleven windows over the Knot, lifted and logged once', async () => {
+test('the 2026-11-20 case: flag still on, eleven windows over Pip, lifted and logged once', async () => {
   const r = rig([{ ok: true, above: 11, first: 500, firstClass: 'Chrome_WidgetWin_1', topmost: true, raised: true, left: 0, leftFirst: 0 }]);
   await r.guard.tick();
-  assert.deepEqual(r.logged, ['the Knot was under 11 windows with its on-top flag still on (first: Chrome_WidgetWin_1); lifted']);
+  assert.deepEqual(r.logged, ['Pip was under 11 windows with its on-top flag still on (first: Chrome_WidgetWin_1); lifted']);
   assert.equal(r.guard.status().lifts, 1);
 });
 
 test('the line never carries a window title, only how many and the first one\'s class', () => {
-  assert.equal(line({ above: 1, topmost: true, firstClass: 'CabinetWClass', firstTitle: 'private folder name' }), 'the Knot was under 1 window with its on-top flag still on (first: CabinetWClass)');
-  assert.equal(line({ above: 2, topmost: false }), 'the Knot was under 2 windows with its on-top flag off');
+  assert.equal(line({ above: 1, topmost: true, firstClass: 'CabinetWClass', firstTitle: 'private folder name' }), 'Pip was under 1 window with its on-top flag still on (first: CabinetWClass)');
+  assert.equal(line({ above: 2, topmost: false }), 'Pip was under 2 windows with its on-top flag off');
 });
 
 test('it asks at most once per interval, and never twice at the same time', async () => {
@@ -69,14 +69,14 @@ test('a window the lift cannot pass is not lifted against again while it is the 
   ]);
   await r.guard.tick();
   assert.equal(r.guard.status().outranked, 77);
-  assert.deepEqual(r.logged, ['the Knot was under 1 window with its on-top flag still on (first: Shell_Band); lifted, 1 still over it']);
+  assert.deepEqual(r.logged, ['Pip was under 1 window with its on-top flag still on (first: Shell_Band); lifted, 1 still over it']);
   r.later(CHECK_EVERY_MS);
   await r.guard.tick();
   assert.deepEqual(r.asked[1], { raise: true, unless: 77 }, 'the probe is told which window not to fight');
   assert.equal(r.logged.length, 1, 'and it is not logged again');
   r.later(CHECK_EVERY_MS);
   await r.guard.tick();
-  assert.equal(r.guard.status().outranked, 0, 'gone from over the Knot: forgotten');
+  assert.equal(r.guard.status().outranked, 0, 'gone from over Pip: forgotten');
   r.later(CHECK_EVERY_MS);
   await r.guard.tick();
   assert.deepEqual(r.asked[3], { raise: true, unless: 0 });
@@ -100,7 +100,7 @@ test('the probe answers win.covered: counts ordinary windows over a window and l
   assert.match(op, /0x0001 -bor 0x0002 -bor 0x0010/, 'no size, no move, no activate');
   const fn = ps.slice(ps.indexOf('public static long[] Covering'), ps.indexOf('public static string Title'));
   assert.match(fn, /IsIconic\(h\)/, 'minimised windows cover nothing');
-  assert.match(fn, /& 8\) != 0\) continue/, 'topmost windows may be over the Knot');
+  assert.match(fn, /& 8\) != 0\) continue/, 'topmost windows may be over Pip');
   assert.match(fn, /DwmGetWindowAttribute\(h, 14/, 'cloaked windows (another desktop, a suspended app) cover nothing');
 });
 

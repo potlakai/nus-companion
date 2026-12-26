@@ -136,13 +136,15 @@ function createExecutor({ probe, hands, shell, log, vaultDir, notesFile, spawnFn
   }
 
   // -> the first answer that refused (a Mac without its Accessibility permission), or null.
-  async function chords(list) {
-    for (const combo of list) { const r = await keys.request('keys.chord', { keys: combo }, 1500); if (r && r.refused) return r; await sleep(30); }
+  async function chords(list, stopped) {
+    for (const combo of list) { if (stopped()) return null; const r = await keys.request('keys.chord', { keys: combo }, 1500); if (r && r.refused) return r; await sleep(30); }
     return null;
   }
 
-  async function run(d) {
+  // stopped: true once the person said stop, asked again after the look at the front window.
+  async function run(d, stopped = () => false) {
     const before = await fg();
+    if (stopped()) return { ok: false, error: 'stopped' };
     const beforeHwnd = before ? before.hwnd : 0;
     // The focus guard is on and this is what it keeps the person off.
     if (refuseSite && (d.intent === 'open_app' || d.intent === 'open_site')) {
@@ -175,11 +177,11 @@ function createExecutor({ probe, hands, shell, log, vaultDir, notesFile, spawnFn
       default:
         if (VOLUME_KEYS.has(d.intent)) {
           const n = volumePresses(d.clause);
-          const no = await chords(Array.from({ length: n }, () => CHORDS[d.intent][0]));
+          const no = await chords(Array.from({ length: n }, () => CHORDS[d.intent][0]), stopped);
           if (no) return { ok: false, refused: no.refused };
           return { ok: true, presses: n };
         }
-        if (CHORDS[d.intent]) { const no = await chords(CHORDS[d.intent]); return no ? { ok: false, refused: no.refused } : { ok: true }; }
+        if (CHORDS[d.intent]) { const no = await chords(CHORDS[d.intent], stopped); return no ? { ok: false, refused: no.refused } : { ok: true }; }
         say('[reflex] no executor for ' + d.intent);
         return { ok: false, error: 'unhandled' };
     }

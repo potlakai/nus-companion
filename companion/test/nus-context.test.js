@@ -5,13 +5,13 @@ const os = require('os');
 const path = require('path');
 const { loadNusContext, appendNusContext } = require('../src/nus-context');
 
-test('loads a versioned Nūs snapshot', () => {
+test('loads a versioned Just Click snapshot', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nus-context-'));
   const file = path.join(dir, 'context.json');
-  fs.writeFileSync(file, JSON.stringify({ schema_version: 1, product: 'Nūs', tasks: [] }));
+  fs.writeFileSync(file, JSON.stringify({ schema_version: 1, product: 'Just Click', tasks: [] }));
   const result = loadNusContext(file);
   assert.equal(result.ok, true);
-  assert.equal(result.context.product, 'Nūs');
+  assert.equal(result.context.product, 'Just Click');
 });
 
 test('frames shared context as reference data', () => {

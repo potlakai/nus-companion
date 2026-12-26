@@ -13,6 +13,7 @@ const path = require('path');
 const fs = require('fs');
 const { EventEmitter } = require('events');
 const childProcess = require('child_process');
+const { track } = require('../../../src/children');
 
 const PING_TIMEOUT_MS = 15000;
 // A start answers its first ping in about a second on a quiet PC. Signing in to
@@ -117,11 +118,11 @@ function createProbe(opts = {}) {
     if (!exe && !script) { state.lastError = 'probe.ps1 missing'; log(state.lastError); return; }
     try {
       child = exe
-        ? spawn(exe, [], { stdio: ['pipe', 'pipe', 'pipe'] })
-        : spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script], {
+        ? track(spawn(exe, [], { stdio: ['pipe', 'pipe', 'pipe'] }))
+        : track(spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script], {
           windowsHide: true,
           stdio: ['pipe', 'pipe', 'pipe'],
-        });
+        }));
     } catch (e) {
       state.lastError = 'spawn failed: ' + e.message;
       log(state.lastError);

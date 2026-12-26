@@ -36,20 +36,22 @@ function chordHeld(flags, mods) {
 }
 
 const MASK = FLAG.shift | FLAG.control | FLAG.alt | FLAG.command;
-const SCRIPT = [
+const scriptFor = (maxS) => [
   'ObjC.import("AppKit");',
   'var t0 = Date.now(), last = -1;',
-  'while (Date.now() - t0 < ' + MAX_S * 1000 + ') {',
+  'while (Date.now() - t0 < ' + maxS * 1000 + ') {',
   '  var m = $.NSEvent.modifierFlags & ' + MASK + ';',
   '  if (m !== last) { last = m; console.log("f " + m); }',
   '  delay(' + POLL_S + ');',
   '}',
 ].join('\n');
+const SCRIPT = scriptFor(MAX_S);
 
 // Calls onChange(held: boolean) on each change of whether the chord is down, the first reading
-// included. Returns { stop() }. onError(message) if osascript cannot run; the caller then keeps
+// included. maxS: how long the longest press may last (dictation allows more than the talk key).
+// Returns { stop() }. onError(message) if osascript cannot run; the caller then keeps
 // the press-again toggle.
-function watchChordRelease({ mods, onChange, onError, spawn } = {}) {
+function watchChordRelease({ mods, onChange, onError, spawn, maxS = MAX_S } = {}) {
   const run = typeof spawn === 'function' ? spawn : childProcess.spawn;
   let child = null;
   let stopped = false;
@@ -60,7 +62,7 @@ function watchChordRelease({ mods, onChange, onError, spawn } = {}) {
     if (child) { try { child.kill(); } catch (_) { /* already gone */ } child = null; }
   }
   try {
-    child = run('/usr/bin/osascript', ['-l', 'JavaScript', '-e', SCRIPT], { stdio: ['ignore', 'ignore', 'pipe'] });
+    child = run('/usr/bin/osascript', ['-l', 'JavaScript', '-e', scriptFor(maxS)], { stdio: ['ignore', 'ignore', 'pipe'] });
   } catch (e) {
     if (onError) onError(e.message);
     return { stop };

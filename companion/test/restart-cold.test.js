@@ -16,7 +16,7 @@ const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
 
 const { createProbe, PING_TRIES_MS } = require('../src/win/probe');
-const { createVoice, download } = require('../src/voice/index');
+const { createVoice, download, MODELS, VOICES, DEFAULT_VOICE } = require('../src/voice/index');
 const { createParakeet, pressLoads, PARAKEET_IDLE_UNLOAD_MS } = require('../src/voice/parakeet');
 
 const read = (rel) => fs.readFileSync(path.join(__dirname, '..', rel), 'utf8').replace(/\r\n/g, '\n');
@@ -83,16 +83,16 @@ test('a probe that never answers is given up on after the last try, not restarte
 });
 
 // ---- the voice --------------------------------------------------------------------
-test('a press loads Fable again whenever Fable is the voice, picked by hand or not', () => {
+test('a press loads our voice again whenever it is the voice, picked by hand or not', () => {
   const root = tmp('voice');
-  const model = path.join(root, 'bundled', 'kokoro-multi-lang-v1_0');
+  const model = path.join(root, 'bundled', MODELS[VOICES[DEFAULT_VOICE].model].folder);
   fs.mkdirSync(model, { recursive: true });
-  fs.writeFileSync(path.join(model, 'voices.bin'), 'x'); fs.writeFileSync(path.join(model, 'model.onnx'), 'x');
+  for (const f of MODELS[VOICES[DEFAULT_VOICE].model].files) fs.writeFileSync(path.join(model, f), 'x');
   const voiceFor = (s) => createVoice({ userData: path.join(root, 'profile'), settings: { get: () => s }, bundled: [path.join(root, 'bundled')] }).status();
   // What warmGuideBrain asks before it loads it.
   const loads = (st) => st.installed && st.voice !== 'system' && !st.ready;
-  assert.equal(loads(voiceFor({})), true, 'no choice made: Fable, so it is loaded again');
-  assert.equal(loads(voiceFor({ voice: 'fable' })), true);
+  assert.equal(loads(voiceFor({})), true, 'no choice made: ours, so it is loaded again');
+  assert.equal(loads(voiceFor({ voice: DEFAULT_VOICE })), true);
   assert.equal(loads(voiceFor({ voice: 'system' })), false, 'the Windows voice chosen: nothing to load');
   const main = read('index.js');
   const warm = main.slice(main.indexOf('function warmGuideBrain()'), main.indexOf('function warmGuideBrain()') + 900);

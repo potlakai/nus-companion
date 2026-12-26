@@ -39,8 +39,8 @@ function createRecall({ chats, vault, vaultRoot = () => '', diary = null, now = 
   }
   function diaryRecent(a) { try { return diary ? diary.answerRecent({ sinceMs: a.sinceMs, label: a.label }) : null; } catch (_) { return null; } }
   const say = (kind, text, show) => ({ kind, mode: 'say', say: text, show: show || text });
-  const NO_CHATS = 'No chats are imported yet. On the dashboard, under What Nūs knows about you, press Import chats.';
-  const NO_VAULT = 'No notes folder is set. On the dashboard, under What Nūs knows about you, choose your notes folder.';
+  const NO_CHATS = 'No chats are imported yet. On the dashboard, under What Just Click knows about you, press Import chats.';
+  const NO_VAULT = 'No notes folder is set. On the dashboard, under What Just Click knows about you, choose your notes folder.';
 
   // The notes index, built if there is none yet (the first notes ask waits
   // for it); an existing one is refreshed in the background, not waited on.

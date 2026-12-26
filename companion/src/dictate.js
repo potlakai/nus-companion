@@ -23,6 +23,10 @@ const VK = { control: 17, lcontrol: 162, rcontrol: 163, alt: 18, lalt: 164, ralt
 const WIN_VKS = [VK.lwin, VK.rwin];
 const DICTATE_KEYS = 'Control+Win';
 const DICTATE_KEYCAPS = ['Ctrl', 'Win'];
+// A Mac has no Win key and no probe to watch two modifiers held alone, so there it is an ordinary
+// global shortcut: the talk key's Option+Shift with D for dictation. macOS uses neither of these
+// itself (support.apple.com/102650); the second is for a Mac where another app holds the first.
+const MAC_DICTATE_KEYS = ['Alt+Shift+D', 'Control+Shift+D'];
 // The split: half of installs, from the install id, so the server can work out
 // the same half from the install_id it already stores (no new prop is sent).
 // SQL twin: get_byte(sha256(convert_to(install_id || '|dictate-0137', 'UTF8')), 0) % 2 = 0.
@@ -121,16 +125,66 @@ function focusTakesText(f, opts) {
   if (web && second && !blind) return { text: 'no', why: 'no box in focus (' + type + ')' };
   return { text: 'unknown', why: type || 'no focus', retry: web && !second };
 }
+// The same question on a Mac, from the Swift helper's 'ax.focused' (role and frame, never the text).
+// Only plain controls are a no: web apps and Electron describe their boxes loosely, and here the
+// person pressed three keys on purpose, so anything unclear goes ahead.
+const MAC_TEXT_ROLES = ['AXTextField', 'AXTextArea', 'AXComboBox', 'AXSearchField'];
+const MAC_NEVER_ROLES = ['AXButton', 'AXCheckBox', 'AXRadioButton', 'AXPopUpButton', 'AXMenuButton', 'AXMenuItem', 'AXMenuBarItem', 'AXSlider', 'AXImage', 'AXLink'];
+function macFocusTakesText(r, selfPid) {
+  if (!r || typeof r !== 'object') return { text: 'unknown', why: 'no answer' };
+  const el = r.element;
+  if (r.secureInput || (el && el.isPassword)) return { text: 'no', why: 'password' };
+  if (!el) return { text: 'unknown', why: 'no focus' };
+  if (selfPid && Number(el.pid) === Number(selfPid)) return { text: 'ours', why: 'nus in front' };
+  if (MAC_TEXT_ROLES.includes(el.role)) return { text: 'yes', why: el.role };
+  if (MAC_NEVER_ROLES.includes(el.role)) return { text: 'no', why: el.role };
+  return { text: 'unknown', why: el.role || 'no role' };
+}
+// The Mac helper types nothing while a key is down, and letting go of Option ends a dictation with
+// Shift often still held. So a refusal before the first character is asked again for a moment.
+async function pasteWhenLetGo(request, { stillOn = () => true, waitMs = 150, maxMs = 4000, now = () => Date.now(), wait = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+  const until = now() + maxMs;
+  for (;;) {
+    const r = await request();
+    if (!(r && r.stopped === 'person' && !r.chars) || now() >= until) return r;
+    await wait(waitMs);
+    if (!stillOn()) return { ok: false, how: 'none', error: 'stopped' };
+  }
+}
 // Does this verdict start a dictation? tourDictating: the tour's dictation card is up.
 function gateOpens(verdict, tourDictating) {
   const t = verdict && verdict.text;
   return t === 'yes' || t === 'unknown' || (t === 'ours' && Boolean(tourDictating));
 }
 
-// Parakeet writes sentences with their own capitals and full stops; this only
-// tidies the edges. '' when there is nothing worth putting in.
+// The sounds people make while thinking, and a small word said twice in a row,
+// left out by rule: no AI, no download, no wait. Only what is never meant is
+// touched. "uh-huh" and "uh-oh" are words, "UM" and "ER" are names, and doubles
+// such as "had had", "that that" and "very very" can be right, so all of those stay.
+const FILLER = '(?:[Uu]+[mh]+m*|[Ee]rm+)';
+const FILLER_START = new RegExp('(^|[.!?]\\s+)' + FILLER + '(?![\\p{L}\\p{N}\'’-])(?:\\s*(?:,|\\.{2,}|…))*\\s*(\\p{L})?', 'gu');
+const FILLER_MID = new RegExp('(\\s*,)?\\s+' + FILLER + '(?![\\p{L}\\p{N}\'’-])(?:\\s*(?:,|\\.{2,}|…))?', 'gu');
+const DOUBLED = /(?<![\p{L}\p{N}'’-])(i|an|the|and|of|to|we|my|it's|i'm)(?:,?\s+\1)+(?![\p{L}\p{N}'’-])/giu;
+function dropFillers(text) {
+  let t = String(text || '');
+  // "Um, uh, so" takes more than one pass: each filler can uncover the next.
+  for (let was = null; was !== t;) {
+    was = t;
+    t = t.replace(FILLER_START, (_, before, next) => before + (next ? next.toUpperCase() : ''));
+  }
+  // "is, uh, four" loses both commas; "5, uh, 6" is a list and keeps one.
+  t = t.replace(FILLER_MID, (m, comma, at, all) => {
+    const both = comma && /[,.…]$/.test(m);
+    const digits = /\d$/.test(all.slice(0, at)) || /^\s*\d/.test(all.slice(at + m.length));
+    return comma && (!both || digits) ? ',' : '';
+  });
+  return t.replace(DOUBLED, '$1').replace(/(?<![\p{L}\p{N}'’-])a(?:,?\s+a)+(?![\p{L}\p{N}'’-])/gu, 'a');
+}
+
+// The speech models write sentences with their own capitals and full stops; this
+// drops the fillers and tidies the edges. '' when there is nothing worth putting in.
 function tidy(text) {
-  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  const t = dropFillers(text).replace(/\s+/g, ' ').trim();
   if (!t || !/[\p{L}\p{N}]/u.test(t)) return '';
   return t;
 }
@@ -146,8 +200,8 @@ function textToPaste(text, target, prev, now) {
 // that was Nūs itself (a tour card, the dashboard), the window behind it.
 // fg: the probe's answer for the front window, behind: its answer ignoring our pid.
 function pickTarget(fg, behind, selfPid) {
-  if (fg && fg.hwnd && Number(fg.pid) !== Number(selfPid)) return { hwnd: fg.hwnd, process: fg.process || '', title: fg.title || '', behindSelf: false };
-  if (behind && behind.hwnd && Number(behind.pid) !== Number(selfPid)) return { hwnd: behind.hwnd, process: behind.process || '', title: behind.title || '', behindSelf: true };
+  if (fg && fg.hwnd && Number(fg.pid) !== Number(selfPid)) return { hwnd: fg.hwnd, pid: fg.pid, process: fg.process || '', title: fg.title || '', behindSelf: false };
+  if (behind && behind.hwnd && Number(behind.pid) !== Number(selfPid)) return { hwnd: behind.hwnd, pid: behind.pid, process: behind.process || '', title: behind.title || '', behindSelf: true };
   return null;
 }
 
@@ -172,4 +226,4 @@ function checkLine(d) {
   });
 }
 
-module.exports = { VK, WIN_VKS, DICTATE_KEYS, DICTATE_KEYCAPS, ARM_SALT, TAP_MS, MAX_MS, JOIN_MS, armOf, enabled, why, createDictateChord, focusTakesText, gateOpens, tidy, textToPaste, pickTarget, outcomeOf, checkLine };
+module.exports = { VK, WIN_VKS, DICTATE_KEYS, DICTATE_KEYCAPS, MAC_DICTATE_KEYS, ARM_SALT, TAP_MS, MAX_MS, JOIN_MS, armOf, enabled, why, createDictateChord, focusTakesText, macFocusTakesText, pasteWhenLetGo, gateOpens, dropFillers, tidy, textToPaste, pickTarget, outcomeOf, checkLine };

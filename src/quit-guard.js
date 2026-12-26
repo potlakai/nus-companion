@@ -1,9 +1,19 @@
-function createQuitGuard({ flush, ask, retryQuit }) {
+// must(): this quit cannot wait for an answer (an exam is starting). One try at saving, no question.
+function createQuitGuard({ flush, ask, retryQuit, must = () => false, log = () => {} }) {
   let allowUnsavedQuit = false;
   let promptOpen = false;
+  let triedForExam = false;
 
   return function guardQuit(event) {
     if (allowUnsavedQuit) return true;
+    if (must()) {
+      if (triedForExam) return true;
+      triedForExam = true;
+      let saved;
+      try { saved = flush(); } catch (error) { saved = { ok: false, message: error?.message }; }
+      if (!saved?.ok) log('closing for an exam, and the last changes could not be saved: ' + (saved?.message || 'unknown'));
+      return true;
+    }
     if (promptOpen) {
       event?.preventDefault?.();
       return false;
@@ -16,7 +26,7 @@ function createQuitGuard({ flush, ask, retryQuit }) {
       outcome = {
         ok: false,
         kind: 'integrity',
-        message: error?.message || 'Nūs could not save your latest changes.',
+        message: error?.message || 'Just Click could not save your latest changes.',
       };
     }
 

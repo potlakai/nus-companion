@@ -145,7 +145,7 @@ test('a game: swishes score 2, three in a row is on fire at double, and the hoop
   h.play.start({ x: 1700, y: 900 });
   assert.equal(h.count('start'), 1);
   assert.equal(h.count('hoopIn'), 1);
-  assert.ok(h.st.hoop.x < B.w / 2, 'first hoop is on the far side from the Knot');
+  assert.ok(h.st.hoop.x < B.w / 2, 'first hoop is on the far side from Pip');
   assert.equal(h.st.hoop.side, -1, 'and its board is on the outside');
   const first = h.st.hoop.baseX;
   for (let n = 1; n <= 3; n++) { h.swish(); h.run(900); assert.equal(h.st.makes, n); }
@@ -198,7 +198,7 @@ test('a catch mid-air is no miss, and a still release just drops it', () => {
   h.play.stop('user');
 });
 
-test('stop says why and where the Knot was; untouched, the game ends by itself', () => {
+test('stop says why and where Pip was; untouched, the game ends by itself', () => {
   const h = harness();
   h.play.start({ x: 960, y: 540 });
   const at = h.play.stop('task');
@@ -252,7 +252,7 @@ test('the sound: a no-op without audio, and it never throws', () => {
   const snd = PlaySound.create({ enabled: () => true });
   for (const type of ['start', 'floor', 'rim', 'board', 'catch', 'throw', 'make', 'record', 'hoopIn', 'miss', 'stop']) snd.event({ type, impact: 900, speed: 1200, streak: 3, kind: 'swish', fireStart: true });
   assert.equal(snd.state, 'none');
-  assert.equal(PlaySound.PENT[0], 62, 'in the Knot\'s key, D');
+  assert.equal(PlaySound.PENT[0], 62, 'in Pip\'s key, D');
 });
 
 test('one game, started on purpose: the menu row, the tray item, and a task always wins', () => {
@@ -260,13 +260,13 @@ test('one game, started on purpose: the menu row, the tray item, and a task alwa
   const menu = read('../renderer/knot-menu.js');
   assert.match(menu, /canPlay && canPlay\(\)/);
   assert.match(menu, /'Shoot hoops'/);
-  assert.match(read('../index.js'), /'Shoot hoops with the Knot', click: \(\) => send\('play:start'/);
+  assert.match(read('../index.js'), /'Shoot hoops with Pip', click: \(\) => send\('play:start'/);
   assert.match(read('../preload.js'), /'play:start'/);
   const html = read('../renderer/index.html');
   for (const f of ['play-sound.js', 'play-fx.js', 'play.js', 'play.css']) assert.ok(html.includes(f), f);
   const r = read('../renderer/renderer.js');
   for (const where of ["if (play && play.active && (guideState || busy || acking || listening)) stopPlay('task');", "if (pttHeld && play && play.active) stopPlay('task');", "nus.on('tour:card', () => stopPlay('task'));"]) assert.ok(r.includes(where), where);
-  assert.match(r, /openQuickAsk\(about, feedback, contact\) \{\n    if \(play && play\.active\) stopPlay\('task'\);/);
+  assert.match(r, /openQuickAsk\(about\) \{\n    if \(play && play\.active\) stopPlay\('task'\);/);
   assert.match(r, /function playBlocker\(\) \{[\s\S]*?islandOn[\s\S]*?reducedMotion\(\)[\s\S]*?guideActive\(\) \|\| busy \|\| pttHeld/);
   // Sound follows the Knot's own rules: off with Sound cues, the mic or its voice.
   assert.match(r, /enabled: \(\) => cues\.isEnabled\(\) && !pttHeld && !speakingNow && !captureOn\(\)/);

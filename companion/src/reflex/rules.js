@@ -9,7 +9,7 @@
 // handed to the thinking model or dropped, never fired.
 const { soundsLike } = require('./soundslike');
 
-const POLITE = '(?:(?:hey|ok|okay|so|um|uh|please|nus|can you|could you|would you|lets|let\'s|now|just|and|then)[\\s,]+)*';
+const POLITE = '(?:(?:hey|ok|okay|so|um|uh|please|nus|pip|just click|can you|could you|would you|lets|let\'s|now|just|and|then)[\\s,]+)*';
 const lead = (body) => new RegExp('^' + POLITE + '(?:' + body + ')\\b', 'i');
 
 // Order matters: the first rule that matches names the intent.
@@ -127,7 +127,7 @@ const SCREEN_WORDS = /\b(this|these|those|here|there|screen|window|page|tab|app|
 // "Summarize the French Revolution" is a general question too (2026-11-11); a
 // summary of the screen ("summarize this") is caught before this by
 // src/guide/screen-ask.js and never reaches it.
-const GENERAL_LEADS = /^\s*(?:(?:hey|ok|okay|so|um|uh|please|nus|no|yes|wait|actually|well|hmm+|and|but|also|can you|could you)[\s,]+)*(what('s| is| are| was| were)|what [a-z]+ (?:did|does|do|is|are|was|were|will|would|can|should)|who|when|why|define|tell me (a|about)|explain|summari[sz]e|sum up|recap|describe|give me (?:a |the )?(?:summary|rundown|overview)|how (many|much|far|long|old|does|do)|translate|convert|calculate|is|are|can|could|should|would|does|do)\b/i;
+const GENERAL_LEADS = /^\s*(?:(?:hey|ok|okay|so|um|uh|please|nus|pip|just click|no|yes|wait|actually|well|hmm+|and|but|also|can you|could you)[\s,]+)*(what('s| is| are| was| were)|what [a-z]+ (?:did|does|do|is|are|was|were|will|would|can|should)|who|when|why|define|tell me (a|about)|explain|summari[sz]e|sum up|recap|describe|give me (?:a |the )?(?:summary|rundown|overview)|how (many|much|far|long|old|does|do)|translate|convert|calculate|is|are|can|could|should|would|does|do)\b/i;
 // "What's due this week", "when is Lab 3 due", "any deadlines tomorrow": the
 // desktop app's dates answer it (src/this-week.js), not the screen. Unless
 // the ask is about what is on the screen ("what's due on this page").
@@ -143,8 +143,8 @@ const SELF_ASK = /\b(?:do i|am i|did i|have i|is my|are my|was my|were my|what'?
 const SCREEN_NOUNS = /\b(screen|window|page|tab|app|button|menu|icon|field|file|folder|document|error|setting|settings|dialog|popup|toolbar|sidebar)\b/i;
 // "How do I insert a table" and "where do I click" are how-tos on the screen,
 // not questions about the person.
-const SELF_HOWTO = /^\s*(?:(?:hey|ok|okay|so|um|uh|please|nus)[\s,]+)*how\b|\bwhere (?:do|can|should) i (?!live|work|study|stay|sit|park)\b|\bhow (?:do|can|should) i\b|\b(?:what|where|which|how) (?:do|can|should|would) i (?:turn|click|press|open|close|find|go|get|change|set|enable|disable|install|type|put|add|remove|use|make|switch|save|send|start|stop)\b/i;
-function asksAboutSelf(text) { const t = String(text || ''); return SELF_ASK.test(t) && !SCREEN_NOUNS.test(t) && !SELF_HOWTO.test(t) && /^\s*(?:(?:hey|ok|okay|so|um|uh|please|nus)[\s,]+)*(?:what|which|where|who|when|do|am|did|have|is|are)\b/i.test(t); }
+const SELF_HOWTO = /^\s*(?:(?:hey|ok|okay|so|um|uh|please|nus|pip|just click)[\s,]+)*how\b|\bwhere (?:do|can|should) i (?!live|work|study|stay|sit|park)\b|\bhow (?:do|can|should) i\b|\b(?:what|where|which|how) (?:do|can|should|would) i (?:turn|click|press|open|close|find|go|get|change|set|enable|disable|install|type|put|add|remove|use|make|switch|save|send|start|stop)\b/i;
+function asksAboutSelf(text) { const t = String(text || ''); return SELF_ASK.test(t) && !SCREEN_NOUNS.test(t) && !SELF_HOWTO.test(t) && /^\s*(?:(?:hey|ok|okay|so|um|uh|please|nus|pip|just click)[\s,]+)*(?:what|which|where|who|when|do|am|did|have|is|are)\b/i.test(t); }
 function needsScreen(text) {
   const t = String(text || '').trim();
   if (!t) return true;
@@ -162,7 +162,7 @@ function needsScreen(text) {
 const TASK_VERB = '(?:open|go to|navigate to|click|tap|press|select|choose|pick|type|write|enter|fill(?: in| out)?|scroll|find|search|look up|look for|play|pause|send|email|e-mail|mail|text|message|dm|reply|post|submit|turn in|hand in|book|order|add|remove|delete|close|save|download|upload|attach|drag|move|rename|sort|filter|apply|sign in|log in|check|compare|read|summari[sz]e|grab|copy|paste|share|watch|list|tidy|clean up|organi[sz]e|set|turn on|turn off|switch|mute|unmute)';
 // Polite openers before the verb: "Hello Nūs, can you email ..." (live
 // 2026-10-13 that form missed the task rules and went to the reflex layer).
-const TASK_LEAD = '(?:(?:hey|hi|hello|yo|ok|okay|so|um|uh|please|nus|nūs|news|can you|could you|would you|will you|can u|lets|let\'s|now|just|go ahead and|i want you to|i need you to|i\'d like you to)[\\s,]+)*';
+const TASK_LEAD = '(?:(?:hey|hi|hello|yo|ok|okay|so|um|uh|please|nus|pip|just click|nūs|news|can you|could you|would you|will you|can u|lets|let\'s|now|just|go ahead and|i want you to|i need you to|i\'d like you to)[\\s,]+)*';
 const TASK_RE = new RegExp('^\\s*' + TASK_LEAD + TASK_VERB + '\\b', 'i');
 // Sending something to someone is always Hands' job: the reflex layer has no
 // such action, so a "can you email ..." must never be left to it.
@@ -208,7 +208,7 @@ function multistep(text) { const t = String(text || ''); return THEN_ACT.test(t)
 // tab on Notepad and type ...": live 2026-10-11 the ask arrived as "...and
 // type" with the list cut off), and, with Hands on, for any task at all: Hands
 // takes seconds anyway, so the whole sentence can wait for the key to come up.
-const CARRIES_TEXT_RE = /^(?:(?:hey|ok|okay|so|um|uh|please|nus|can you|could you|would you|lets|let's|now|just|and|then)[\s,]+)*(?:remember|remind me|(?:add|make|take) (?:a |another )?(?:quick )?note|note(?: down)?|type|write|enter|search|google|look up|look for)\b/i;
+const CARRIES_TEXT_RE = /^(?:(?:hey|ok|okay|so|um|uh|please|nus|pip|just click|can you|could you|would you|lets|let's|now|just|and|then)[\s,]+)*(?:remember|remind me|(?:add|make|take) (?:a |another )?(?:quick )?note|note(?: down)?|type|write|enter|search|google|look up|look for)\b/i;
 const TEXT_LATER_RE = /\b(?:and|then|,)\s*(?:also\s+|please\s+|just\s+)?(?:type|write|enter|put|say|add|note|remember|search|google|look up)\b|\b(?:(?:to-?do|shopping|grocery|reading) list|a (?:new )?(?:note|list|message|email|reply|comment|post)|(?:that|which) says|saying|called|named|titled)\b/i;
 function carriesText(text, { hands = false } = {}) {
   const t = String(text || '').trim();
@@ -281,7 +281,7 @@ function namesTarget(text, apps = []) {
 // "open notepad", "launch chrome": one verb and an app name, nothing more.
 // The reflex layer does that in well under a second; Hands would take a
 // screenshot first. Everything else that names an app is Hands' job.
-const LAUNCH_ONLY = /^(?:(?:hey|ok|okay|so|um|uh|please|nus|can you|could you|would you|lets|let's|now|just|and|then)[\s,]+)*(?:open(?: up)?|launch|start|switch to|bring up|pull up|go to)\s+(?:the\s+|my\s+)?([a-z][a-z0-9 .+'-]{1,40}?)[.!?]*$/i;
+const LAUNCH_ONLY = /^(?:(?:hey|ok|okay|so|um|uh|please|nus|pip|just click|can you|could you|would you|lets|let's|now|just|and|then)[\s,]+)*(?:open(?: up)?|launch|start|switch to|bring up|pull up|go to)\s+(?:the\s+|my\s+)?([a-z][a-z0-9 .+'-]{1,40}?)[.!?]*$/i;
 function bareLaunch(text, apps = []) {
   const m = LAUNCH_ONLY.exec(String(text || '').trim());
   if (!m) return false;
@@ -295,7 +295,7 @@ function bareLaunch(text, apps = []) {
 // The app name is what the launch clause names, so the window can be brought
 // to the front if the app starts minimized or behind (live 2026-10-11: Word
 // opened in the background and the guide read the chat window instead).
-const LAUNCH_THEN = /^\s*(?:(?:hey|ok|okay|so|um|uh|please|nus|can you|could you|would you|lets|let's|now|just)[\s,]+)*(?:open(?: up)?|launch|start|go to|bring up|pull up)\s+(?:the\s+|my\s+)?([^,.]{1,40}?)\s+(?:and|then|,)\b/i;
+const LAUNCH_THEN = /^\s*(?:(?:hey|ok|okay|so|um|uh|please|nus|pip|just click|can you|could you|would you|lets|let's|now|just)[\s,]+)*(?:open(?: up)?|launch|start|go to|bring up|pull up)\s+(?:the\s+|my\s+)?([^,.]{1,40}?)\s+(?:and|then|,)\b/i;
 function launchClause(text) {
   const m = LAUNCH_THEN.exec(String(text || ''));
   if (!m) return null;
@@ -306,7 +306,7 @@ function launchClause(text) {
 // "Hello Nūs" (whisper writes it NuS, Nus, Nu's, News, new s): a greeting on
 // its own gets a hello back; a greeting in front of an ask is stripped so the
 // ask routes as usual. -> { rest } (rest '' for a bare greeting) or null.
-const NUS_NAME = "(?:n[uū]s|nu's|news|new s|noose|nous)";
+const NUS_NAME = "(?:pip|just click|n[uū]s|nu's|news|new s|noose|nous)";
 const GREETING_RE = new RegExp("^\\s*(?:(?:hey|hi|hello|yo|hiya|good (?:morning|afternoon|evening))[\\s,]+(?:there[\\s,]+)?" + NUS_NAME + "|" + NUS_NAME + "[\\s,]+(?:hey|hi|hello))\\b[\\s,.!?]*(.*)$", 'i');
 function greeting(text) {
   const m = GREETING_RE.exec(String(text || ''));
@@ -332,7 +332,7 @@ function handsTakes(text, { hands = false, apps = [] } = {}) {
 // not one), and a bare "fix this" is not either: it could mean code or a
 // setting. Matched before the reflex layer, whose "write ..." rule would
 // otherwise type the words out.
-const REWRITE_LEAD = '^\\s*(?:(?:hey|ok|okay|so|um|uh|please|nus|can you|could you|would you|will you|just|now|go ahead and)[\\s,]+)*';
+const REWRITE_LEAD = '^\\s*(?:(?:hey|ok|okay|so|um|uh|please|nus|pip|just click|can you|could you|would you|will you|just|now|go ahead and)[\\s,]+)*';
 const REWRITE_TAIL = '(?:[\\s,]+(?:please|for me|thanks|thank you|real quick|quickly|a bit|a little))*[\\s.!?]*$';
 const REWRITE_OBJ = '(?:this|that|it|these|the (?:selected |highlighted )?(?:text|words|paragraph|sentence|part)|the selection|what i (?:selected|highlighted|wrote|typed)|my (?:text|writing|message|email|paragraph|draft|sentence|reply|essay|answer|post|note|words)|this (?:text|message|email|paragraph|draft|sentence|reply|part|bit|line|section|essay|answer|post|note))';
 const O = '(?:\\s+' + REWRITE_OBJ + ')';
@@ -385,10 +385,10 @@ function rewriteAsk(text) {
 const PAGE_THING = '(?:this|that|it|the|my)\\s+(?:web ?page|page|site|website|article|doc|document|pdf|file|email|message|post|thread|assignment|instructions|prompt|syllabus|reading|chapter|paper|essay|text|announcement|rubric|screen|tab)';
 const PAGE_OBJ = '(?:' + PAGE_THING + '|this|that|it)';
 const PAGE_RULES = [
-  ['summarize', new RegExp('^\\s*(?:(?:hey|ok|okay|so|please|nus|can you|could you|would you|just)[\\s,]+)*(?:summari[sz]e|sum up|give me (?:a |the )?(?:summary|gist|tl;?dr|rundown|main points|key points)(?: of)?|tl;?dr|recap|break down)\\s*' + PAGE_OBJ + '?(?:\\s+for me)?[\\s.!?]*$', 'i')],
-  ['summarize', new RegExp('^\\s*(?:(?:hey|ok|okay|so|please|nus)[\\s,]+)*what(?:\'s| is| are)\\s+(?:' + PAGE_THING + '|this|it)\\s+(?:about|saying)\\s*\\??$', 'i')],
-  ['summarize', new RegExp('^\\s*(?:(?:hey|ok|okay|so|please|nus)[\\s,]+)*what(?:\'s| are)\\s+the\\s+(?:main|key)\\s+(?:points|ideas|takeaways)(?:\\s+(?:of|in|on)\\s+' + PAGE_OBJ + ')?\\s*\\??$', 'i')],
-  ['read', new RegExp('^\\s*(?:(?:hey|ok|okay|so|please|nus|can you|could you|would you|just)[\\s,]+)*read\\s+(?:me\\s+)?(?:' + PAGE_THING + '|this|that|it)(?:\\s+(?:to|for|out to)\\s+me|\\s+out(?:\\s+loud)?|\\s+aloud)?[\\s.!?]*$', 'i')],
+  ['summarize', new RegExp('^\\s*(?:(?:hey|ok|okay|so|please|nus|pip|just click|can you|could you|would you|just)[\\s,]+)*(?:summari[sz]e|sum up|give me (?:a |the )?(?:summary|gist|tl;?dr|rundown|main points|key points)(?: of)?|tl;?dr|recap|break down)\\s*' + PAGE_OBJ + '?(?:\\s+for me)?[\\s.!?]*$', 'i')],
+  ['summarize', new RegExp('^\\s*(?:(?:hey|ok|okay|so|please|nus|pip|just click)[\\s,]+)*what(?:\'s| is| are)\\s+(?:' + PAGE_THING + '|this|it)\\s+(?:about|saying)\\s*\\??$', 'i')],
+  ['summarize', new RegExp('^\\s*(?:(?:hey|ok|okay|so|please|nus|pip|just click)[\\s,]+)*what(?:\'s| are)\\s+the\\s+(?:main|key)\\s+(?:points|ideas|takeaways)(?:\\s+(?:of|in|on)\\s+' + PAGE_OBJ + ')?\\s*\\??$', 'i')],
+  ['read', new RegExp('^\\s*(?:(?:hey|ok|okay|so|please|nus|pip|just click|can you|could you|would you|just)[\\s,]+)*read\\s+(?:me\\s+)?(?:' + PAGE_THING + '|this|that|it)(?:\\s+(?:to|for|out to)\\s+me|\\s+out(?:\\s+loud)?|\\s+aloud)?[\\s.!?]*$', 'i')],
   ['ask', new RegExp('\\bwhat\\s+(?:does|do)\\s+(?:' + PAGE_THING + '|this|it)\\s+say\\b', 'i')],
   ['ask', new RegExp('\\b(?:according to|in|on)\\s+' + PAGE_THING + '\\b.{0,80}\\?|\\b(?:does|do)\\s+' + PAGE_THING + '\\s+(?:say|mention|talk about|cover)\\b', 'i')],
 ];

@@ -41,11 +41,12 @@ test('a Mac does not offer the feed guard (it needs the Windows probe)', () => {
 // hold and let go, like Windows; a quick tap still toggles.
 test('a Mac that can hear is told to hold the keys and let go, never to press them again', () => {
   const caps = { mac: true, macTyped: false, whisper: true, source: true, keyReady: true, ptt: 'Control+Alt+Space' };
-  for (const step of [T.STEP.key, T.STEP.questions, T.STEP.guide, T.STEP.done]) {
+  for (const step of [T.STEP.key, T.STEP.guide, T.STEP.done]) {
     const c = T.card(step, { caps });
     assert.match(c.body, /\bhold\b/i, 'card ' + step);
     assert.doesNotMatch(c.body + ' ' + c.spoken + ' ' + (c.status || ''), /press (them|the keys) again|again to send/i, 'card ' + step);
   }
+  assert.match(T.card(T.STEP.done, { caps }).ways[0].text, /let go/);
   assert.deepEqual(T.card(T.STEP.key, { caps }).keys, ['Control', 'Option', 'Space']);
   assert.match(T.card(T.STEP.key, { caps }).body, /microphone/);
 });

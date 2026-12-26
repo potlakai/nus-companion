@@ -1,5 +1,5 @@
 // Simple JSON-file settings store (avoids native modules so `npm install` stays clean).
-// Settings hold API keys and the user's résumé, so the file is encrypted at rest
+// Settings hold things the person told the app, so the file is encrypted at rest
 // with the OS keychain (DPAPI on Windows, Keychain on macOS) via safeStorage.
 // Falls back to plaintext only where no system encryption exists (some Linux).
 const fs = require('fs');
@@ -11,19 +11,19 @@ const { app, safeStorage } = require('electron');
 // migrates that file here (decrypt + re-encrypt is transparent because DPAPI
 // keys are per-user, not per-app). The old file is left in place untouched.
 const FILE = path.join(app.getPath('userData'), 'companion-settings.json');
+// The last good file, kept before each save so a torn or empty file can fall back to it.
+const BACKUP = FILE + '.bak';
 const LEGACY_FILE = path.join(app.getPath('appData'), 'jarvis-copilot', 'jarvis-copilot-data.json');
 
 const DEFAULTS = {
-  provider: 'gemini',
+  // What Pip runs on: 'claude', 'codex' or 'opencode' (src/plans/catalog.js); '' until one is picked.
+  plan: '',
   smart: false,
   resumeContext: '',
   // Briefing packs built by the vault's scripts/build_briefing.py. Absolute paths.
   // packPath feeds the live meeting modes, sparPath feeds rehearsal.
   packPath: '',
   sparPath: '',
-  // Full-vault fallback through the Nūs server (claude -p). 13 to 30 seconds,
-  // so it is a between-calls tool and never a live one.
-  deepQueryUrl: 'http://127.0.0.1:8765/api/ask',
   // Read replies aloud. On for rehearsal, off during a real call.
   speakReplies: false,
   // Explicit opt-in. When false, the Companion can show that Nūs is linked but
@@ -36,6 +36,8 @@ const DEFAULTS = {
   // assist = "What should I do?"; ptt = hold to talk to the Knot.
   // ptt default since 2026-11-02: hold Ctrl and Alt, no third key.
   shortcuts: { assist: 'CommandOrControl+Return', ptt: 'Control+Alt' },
+  // Mac: press the talk key once to start and again to send, instead of holding it.
+  pttOnce: false,
   // Persist transcripts into the desktop app's history. On by default: the
   // transcript is the useful artifact and it is small.
   persistTranscripts: true,
@@ -73,20 +75,19 @@ const DEFAULTS = {
   // the dashboard always shows. Off by default since 2026-11-03: a first recording
   // of the Knot showed nothing. The tour's screen sharing card offers the switch.
   hideFromCapture: false,
-  // Messages from Nūs (companion/src/channel.js): the Knot saying a new version is
-  // ready, and short notes from the signed channel file, at most one a day. Off
-  // keeps the bubble quiet; the dashboard card still shows a new version.
-  channelMessages: true,
   // Short tonal cues (acknowledge, done, error, sleep). Never while the mic is live.
   sounds: true,
   // Draw on the screen (0.1.38, companion/src/guide/marks.js): an answer about
   // the screen underlines, circles and frames what it is talking about, on the
   // words and controls Windows itself reports. Off, answers are words only.
   drawOnScreen: true,
-  // Anonymous usage stats (companion/src/stats.js, contract in the vault's
-  // growth-os/TELEMETRY-CONTRACT.md). Default on; the Settings switch turns it
-  // off, which sends one stats_off and then nothing. Never coursework or text.
-  sendStats: true,
+  // Look things up online (companion/src/lookup.js): a question that needs a fact the AI is not
+  // sure of sends a few search words, shown as they go. On by default (2026-12-25).
+  webLookups: true,
+  // Ask GitHub once a day whether a new version is out (src/update).
+  updateChecks: true,
+  // Close when LockDown Browser opens (src/win/examguard.js).
+  examShutoff: true,
   // The diary (companion/src/diary.js, 2026-11-27): what the person asked and
   // what the Knot did for them, kept on this computer only, so it can pick up
   // where they left off and notice a routine. Off, nothing is written; what is
@@ -141,54 +142,13 @@ const DEFAULTS = {
   // Date (YYYY-MM-DD) the proactive daily line was last shown, so it fires
   // once per day and never nags.
   lastDailyLine: '',
-  // The Companion runs independently of the dashboard: closing the desktop
-  // window leaves it on screen, and it comes back on the next launch. Turning
-  // it off from the desktop Knot pane is the only thing that removes it, and
-  // that choice persists until the user turns it back on.
+  // Schoolwork (src/tutor/rules.js): school level, the rule for each class, reading aloud, text size.
+  tutor: { ...require('./tutor/rules').DEFAULTS },
+  // The off switch (menu bar icon, or Settings). Off stays off across launches
+  // until the person turns it back on. pausedUntil: off, but only until then (ms).
   companionEnabled: true,
-  apiKeys: { openai: '', anthropic: '', gemini: '', nvidia: '', typesafe: '' },
-  models: {
-    openai: { fast: 'gpt-4o-mini', smart: 'gpt-4o' },
-    anthropic: { fast: 'claude-haiku-4-5', smart: 'claude-sonnet-5' },
-    // 2026-09-15: gemini-2.5-* returns 404 "no longer available to new users".
-    gemini: { fast: 'gemini-3.6-flash', smart: 'gemini-3.6-pro' },
-    // 2026-11-22 (a user report: Gemini and Nvidia keys both failed): Nvidia
-    // ended the Llama 3.2 vision models, the 90b on 2026-11-16 (410 Gone, "reached its end of
-    // life"), the 11b before it, so every ask on an Nvidia key failed. Nemotron 3.5 Super VL is
-    // Nvidia's own vision model (GA 2026-10-15, no end date listed); both tiers use it. It thinks
-    // by default, so llm.js sends reasoning_effort "none" with it (nvidiaArgs).
-    nvidia: { fast: 'nvidia/nemotron-3.5-super-vl-120b-a12b', smart: 'nvidia/nemotron-3.5-super-vl-120b-a12b' }
-  }
+  pausedUntil: 0,
 };
-
-// Model IDs age out, and a saved settings file beats DEFAULTS on merge (save()
-// writes the whole object, so every user who ever opened Settings has a models
-// block on disk). Without this, an upgrading user stays pinned to a model that
-// no longer exists and every Companion answer fails with a 404. Retired IDs are
-// rewritten to the current default for that provider and tier, once, on load.
-const RETIRED_MODELS = {
-  anthropic: {
-    'claude-3-5-haiku-latest': 'claude-haiku-4-5',
-    'claude-3-5-sonnet-latest': 'claude-sonnet-5',
-  },
-  nvidia: {
-    'meta/llama-3.2-11b-vision-instruct': 'nvidia/nemotron-3.5-super-vl-120b-a12b',
-    'meta/llama-3.2-90b-vision-instruct': 'nvidia/nemotron-3.5-super-vl-120b-a12b',
-  },
-};
-
-function retireDeadModels(settings) {
-  let changed = false;
-  for (const provider of Object.keys(RETIRED_MODELS)) {
-    const tiers = settings.models && settings.models[provider];
-    if (!tiers) continue;
-    for (const tier of ['fast', 'smart']) {
-      const replacement = RETIRED_MODELS[provider][tiers[tier]];
-      if (replacement) { tiers[tier] = replacement; changed = true; }
-    }
-  }
-  return changed;
-}
 
 let data = null;
 let standalone = false;
@@ -201,6 +161,20 @@ let saveError = '';
 let unreadableKept = false;
 let savedOnce = false;
 let plainNoted = false;
+// An encrypted file the system would not open. It can be for a moment only (a Mac that
+// is mostly asleep refuses the Keychain), so it is tried again, and what was changed
+// meanwhile is kept to go on top of it.
+let locked = false;
+let retrySave = false;
+let pending = {};
+let lastTry = 0;
+const RETRY_MS = 5000;
+// True once an encrypted file was read or written in this run: plain text is never
+// written over it, even if the file is removed or the Keychain locks again.
+let encryptedAtRest = false;
+// True while the main file on disk is known to read back. The backup is made only
+// from a good file, so a torn file never replaces the last good backup.
+let mainKnownGood = false;
 // A parse error quotes the text it choked on, and this file holds API keys.
 function reason(e) { return e instanceof SyntaxError ? 'not valid JSON' : String((e && e.message) || e); }
 
@@ -241,9 +215,13 @@ function deepMerge(base, over) {
   return out;
 }
 
+function encryptedEnvelope(raw) {
+  return !!(raw && raw.encrypted && typeof raw.payload === 'string');
+}
+
 function readSettingsFile(file) {
   const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-  if (raw && raw.encrypted && typeof raw.payload === 'string') {
+  if (encryptedEnvelope(raw)) {
     return { parsed: JSON.parse(safeStorage.decryptString(Buffer.from(raw.payload, 'base64'))), plaintext: false };
   }
   return { parsed: raw, plaintext: true };
@@ -269,22 +247,37 @@ function load() {
     if (fs.existsSync(LEGACY_FILE)) migrationNote = 'Re-enter your API key: settings could not be carried over from the standalone Companion.';
   }
   if (!migrated) try {
-    const raw = JSON.parse(fs.readFileSync(FILE, 'utf8'));
-    if (raw && raw.encrypted && typeof raw.payload === 'string') {
-      const plain = safeStorage.decryptString(Buffer.from(raw.payload, 'base64'));
-      data = deepMerge(DEFAULTS, JSON.parse(plain));
-    } else {
-      data = deepMerge(DEFAULTS, raw); // legacy plaintext file
-      legacyPlaintext = true;
-    }
+    const found = readSettingsFile(FILE);
+    data = deepMerge(DEFAULTS, found.parsed);
+    if (found.plaintext) legacyPlaintext = true; // legacy plaintext file
+    else encryptedAtRest = true;
+    mainKnownGood = true;
     readState = 'ok';
   }
   catch (e) {
     data = deepMerge(DEFAULTS, {});
-    if (!e || e.code !== 'ENOENT') {
+    lastTry = Date.now();
+    if (!e || e.code !== 'ENOENT' || fs.existsSync(BACKUP)) {
+      locked = isSealed(FILE);
       readState = 'failed';
       readError = reason(e);
-      console.log('[settings] could not read ' + FILE + ': ' + readError + '. This run uses the defaults.');
+      // A torn or empty file falls back to the last good file, the backup made before
+      // the save that replaced it, before starting on the defaults. An encrypted file
+      // that would not open waits for a retry, unless encryption is available now and
+      // the file itself is damaged: the backup is then the way back in.
+      let backup = null;
+      const available = safeStorage.isEncryptionAvailable();
+      if (!available && isSealed(BACKUP)) locked = true;
+      else if (!locked || available) {
+        try { backup = readSettingsFile(BACKUP); } catch (_) { locked = locked || isSealed(BACKUP); }
+      }
+      if (backup) {
+        locked = false;
+        data = deepMerge(DEFAULTS, backup.parsed);
+        if (backup.plaintext) legacyPlaintext = true;
+        else encryptedAtRest = true;
+      }
+      console.log('[settings] could not read ' + FILE + ': ' + readError + (backup ? '. Using the backup ' + BACKUP + '.' : '. This run uses the defaults.'));
     }
   }
 
@@ -295,24 +288,55 @@ function load() {
     if (found) { data.packPath = found.pack; data.sparPath = found.spar; }
   }
 
-  // We don't save() here so we don't spam disk, it will persist on next save.
-  pickKeyedProvider(data);
-
-  const retired = retireDeadModels(data);
-
-  // re-encrypt at rest under the new path, or persist a model retirement
-  if (legacyPlaintext || migrated || retired) save();
+  // A plain-text or carried-over file is saved again, encrypted.
+  if (legacyPlaintext || migrated) save();
+  else if (mainKnownGood && encryptedAtRest) cleanBackup();
   return data;
 }
-// Auto-switch provider if the current one has no key, but another one does.
-// Also run on every save, so a key pasted in Home answers without a restart.
-function pickKeyedProvider(d) {
-  if (d.apiKeys[d.provider]) return;
-  const validProviders = ['openai', 'anthropic', 'gemini', 'nvidia'];
-  const active = validProviders.find(p => d.apiKeys[p]);
-  if (active) d.provider = active;
+
+function sealedText(text) {
+  try { return encryptedEnvelope(JSON.parse(text)); } catch (_) { return false; }
 }
-// A file that exists but could not be read may hold API keys this run knows nothing
+
+function isSealed(file) {
+  try { return sealedText(fs.readFileSync(file, 'utf8')); } catch (_) { return false; }
+}
+
+// Older versions left a plaintext backup after migration. Only discard it
+// once the encrypted main has been read successfully.
+function cleanBackup() {
+  try {
+    if (fs.existsSync(BACKUP) && !sealedText(fs.readFileSync(BACKUP, 'utf8'))) fs.unlinkSync(BACKUP);
+  } catch (e) {
+    saveError = reason(e);
+    console.log('[settings] could not clean up ' + BACKUP + ': ' + saveError);
+  }
+}
+
+// Try the encrypted files again, the newest first: the backup is one save behind, so it is
+// only for a main file that still will not open. True once one has been read.
+function reopen() {
+  for (const file of [FILE, BACKUP]) {
+    if (!isSealed(file)) continue;
+    let found;
+    try { found = readSettingsFile(file); } catch (_) { continue; }
+    data = deepMerge(deepMerge(DEFAULTS, found.parsed), pending);
+    pending = {};
+    encryptedAtRest = true;
+    // Recovering the backup does not make the damaged main safe to rotate.
+    mainKnownGood = file === FILE;
+    locked = false;
+    if (mainKnownGood) {
+      readState = 'ok';
+      readError = '';
+      cleanBackup();
+    }
+    console.log('[settings] the saved settings can be read again');
+    return true;
+  }
+  return false;
+}
+// A file that exists but could not be read may hold settings this run knows nothing
 // about, and what is in memory is only the defaults: copy it aside before writing
 // over it. If the copy fails, save stops there and the file stays as it was.
 function keepUnreadable() {
@@ -322,22 +346,79 @@ function keepUnreadable() {
     fs.copyFileSync(FILE, copy);
     console.log('[settings] kept the file that could not be read as ' + copy);
   }
+  // The backup would not open either, and the saves after this one replace it.
+  if (locked && fs.existsSync(BACKUP)) fs.copyFileSync(BACKUP, BACKUP + '.unreadable-' + Date.now());
   unreadableKept = true;
+}
+function encrypt(json) {
+  const payload = safeStorage.encryptString(json).toString('base64');
+  return JSON.stringify({ encrypted: true, payload });
+}
+
+// A save replaces the file in one step: write a temp file in the same folder, flush it
+// to disk, then rename it over the file. A crash, a kill or a power loss leaves the old
+// file or the new one, never a torn file. The good file being replaced becomes the backup.
+function writeAtomic(text, encrypted) {
+  const tmp = FILE + '.tmp';
+  const bakTmp = BACKUP + '.tmp';
+  let fd = null;
+  try {
+    fd = fs.openSync(tmp, 'w', 0o600);
+    fs.writeFileSync(fd, text);
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = null;
+    // If the backup was our only readable copy, seal it in place before
+    // committing the new main. A failed main rename must not lose that copy.
+    const rotate = mainKnownGood && fs.existsSync(FILE);
+    const source = rotate ? FILE : BACKUP;
+    if (rotate || (encrypted && fs.existsSync(BACKUP))) {
+      const previous = fs.readFileSync(source, 'utf8');
+      const needsEncryption = encrypted && !sealedText(previous);
+      if (rotate || needsEncryption) {
+        fs.writeFileSync(bakTmp, needsEncryption ? encrypt(previous) : previous, { mode: 0o600 });
+        fs.renameSync(bakTmp, BACKUP);
+      }
+    }
+    fs.renameSync(tmp, FILE);
+  } catch (e) {
+    if (fd !== null) try { fs.closeSync(fd); } catch (_) {}
+    try { fs.unlinkSync(tmp); } catch (_) {}
+    try { fs.unlinkSync(bakTmp); } catch (_) {}
+    throw e;
+  }
 }
 function save() {
   try {
-    keepUnreadable();
+    const available = safeStorage.isEncryptionAvailable();
+    if (retrySave || locked) lastTry = Date.now();
+    if (locked && available) reopen();
+    if (!available && (process.platform !== 'linux' ||
+        locked || encryptedAtRest || isSealed(FILE) || isSealed(BACKUP))) {
+      retrySave = true;
+      lastTry = Date.now();
+      throw new Error('the saved settings are locked, so nothing was written over them');
+    }
     const json = JSON.stringify(data, null, 2);
-    if (safeStorage.isEncryptionAvailable()) {
-      const payload = safeStorage.encryptString(json).toString('base64');
-      fs.writeFileSync(FILE, JSON.stringify({ encrypted: true, payload }), { mode: 0o600 });
+    // Before anything is moved: a Keychain that refuses stops the save here. One that encrypts but
+    // could not open the old files has lost their key, so they are kept aside and saving goes on.
+    const text = available ? encrypt(json) : json;
+    keepUnreadable();
+    if (available) {
+      writeAtomic(text, true);
+      encryptedAtRest = true;
     } else {
       if (!plainNoted) { plainNoted = true; console.log('[settings] encryption is not available: saving as plain text'); }
-      fs.writeFileSync(FILE, json, { mode: 0o600 });
+      writeAtomic(text, false);
     }
     saveError = '';
+    retrySave = false;
+    locked = false;
+    pending = {};
+    mainKnownGood = true;
     if (!savedOnce) { savedOnce = true; console.log('[settings] saved ' + FILE); }
   } catch (e) {
+    if (locked) { retrySave = true; lastTry = Date.now(); }   // the change goes on top once it opens
     saveError = reason(e);
     console.log('[settings] could not save ' + FILE + ': ' + saveError);
   }
@@ -351,8 +432,24 @@ function statusLine() {
 
 module.exports = {
   setStandalone(value) { standalone = value === true; },
-  getSettings() { return load(); },
-  setSettings(patch) { load(); data = deepMerge(data, patch || {}); pickKeyedProvider(data); save(); return data; },
+  getSettings() {
+    load();
+    if (Date.now() - lastTry >= RETRY_MS) {
+      if (retrySave) save();
+      else if (locked) {
+        lastTry = Date.now();
+        if (safeStorage.isEncryptionAvailable()) reopen();
+      }
+    }
+    return data;
+  },
+  setSettings(patch) {
+    load();
+    if (locked) pending = deepMerge(pending, patch || {});
+    data = deepMerge(data, patch || {});
+    save();
+    return data;
+  },
   // One-time note if the standalone Companion's settings could not be migrated.
   migrationNote() { load(); return migrationNote; },
   // The last save's error, empty when it reached the disk.

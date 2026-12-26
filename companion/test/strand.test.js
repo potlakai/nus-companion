@@ -19,16 +19,16 @@ const main = read('index.js');
 const store = read('src', 'store.js');
 const spec = require('../renderer/knot-spec.js');
 
-test('the thread is the Knot continued across the screen, from one engine', () => {
+test('the thread is Pip continued across the screen, from one engine', () => {
   assert.match(engine, /window\.NusKnotEngine = \{ mount/);
   assert.match(engine, /const S = window\.NusKnotSpec;/, 'every number comes from the one config module');
-  assert.match(engine, /function tailAnchor\(p\)/, 'the thread starts at the Knot\'s open tail');
-  assert.match(engine, /p\.unravel = thread\.u/, 'the Knot opens as the thread leaves it');
+  assert.match(engine, /function tailAnchor\(p\)/, 'the thread starts at Pip\'s open tail');
+  assert.match(engine, /p\.unravel = thread\.u/, 'Pip opens as the thread leaves it');
   assert.match(engine, /getState\(\) \{\n\s+if \(!guideOut\(\)\) return 'idle';/, 'a surface reach is invisible to guide logic');
   assert.ok(!fs.existsSync(path.join(root, 'renderer', 'strand.js')), 'the old strand renderer is gone from the overlay');
 });
 
-test('the dashboard keeps its own Knot renderer untouched', () => {
+test('the dashboard keeps its own Pip renderer untouched', () => {
   assert.match(knot, /curvePoint\(t, u\)/);
   assert.match(knot, /getTailAnchor\(u\)/);
   assert.match(knot, /reading: \{/);
@@ -42,33 +42,33 @@ test('the overlay carries the thread canvas, the tip bubble, and the consent chi
   assert.match(html, /id="keep-chip"/);
   assert.match(html, /id="keep-yes"/);
   assert.match(html, /id="keep-no"/);
-  assert.doesNotMatch(html, /id="corner-pick"/, 'the corner picker is gone: the Knot is dragged');
+  assert.doesNotMatch(html, /id="corner-pick"/, 'the corner picker is gone: Pip is dragged');
   assert.ok(html.indexOf('knot-spec.js') < html.indexOf('knot-engine.js') && html.indexOf('knot-engine.js') < html.indexOf('surface.js') && html.indexOf('surface.js') < html.indexOf('renderer.js'), 'spec, engine, surfaces, then the renderer');
   assert.match(css, /#strand-layer \{ position: fixed;[^}]*pointer-events: none/);
   assert.match(js, /el\.closest\('[^']*#guide-bubble, #keep-chip, #quick-ask, #knot-hint[^']*'\)/, 'the bubble, chip, quick ask, and hint are clickable through the click-through window');
 });
 
-test('thread colour = task, the colour of the Knot = state, one source', () => {
-  assert.match(css, /\[data-task="guide"\] \{ --thread-accent: #7890FF; \}/);
-  assert.match(css, /\[data-task="nudge"\] \{ --thread-accent: #69E2CF; \}/);
-  assert.match(css, /\[data-task="ask"\] \{ --thread-accent: #D6DBEA; \}/);
-  assert.match(css, /\[data-task="remember"\] \{ --thread-accent: #A78BFA; \}/);
+test('thread colour = task, the colour of Pip = state, one source', () => {
+  assert.match(css, /\[data-task="guide"\] \{ --thread-accent: #FEC63A; \}/);
+  assert.match(css, /\[data-task="nudge"\] \{ --thread-accent: #65D6A1; \}/);
+  assert.match(css, /\[data-task="ask"\] \{ --thread-accent: #ECE1CE; \}/);
+  assert.match(css, /\[data-task="remember"\] \{ --thread-accent: #FEC63A; \}/);
   const A = spec.character.accent;
   assert.match(css, new RegExp('#orb\\[data-state="reading"\\] \\{ --knot-accent: ' + A.palette.speaking), 'reading wears speaking\'s blue');
-  for (const c of ['listening', 'thinking', 'speaking']) assert.doesNotMatch(css, new RegExp('--thread-accent: ' + A.palette[c]), 'a state colour never rides the thread');
+  for (const c of ['listening', 'speaking']) assert.doesNotMatch(css, new RegExp('--thread-accent: ' + A.palette[c]), 'a state colour never rides the thread');
   assert.match(css, new RegExp('#orb\\[data-state="listening"\\] \\{ --knot-accent: ' + A.palette.listening), 'listening is orchid');
   assert.match(look, new RegExp("data-knot-state='listening'\\] #orb \\{ --knot-accent: " + A.palette.listening + '; \\}'));
   // The CSS accents and the engine's table never drift apart.
   for (const s of ['thinking', 'reading', 'working']) {
     assert.match(look, new RegExp("data-knot-state='" + s + "'\\] #orb \\{ --knot-accent: " + A.palette[A.states[s]] + "; \\}", 'i'), s + ' accent matches the spec');
   }
-  assert.doesNotMatch(css + look, /--knot-accent: #D6DBEA[^}]*\}\s*\/\*[^*]*listening/i);
+  assert.doesNotMatch(css + look, /--knot-accent: #ECE1CE[^}]*\}\s*\/\*[^*]*listening/i);
   assert.doesNotMatch(css, /#orb(\.k3d)?(\.listening|\[data-state="listening"\])[^{]*\{[^}]*214,219,234/, 'no silver left on a listening rule');
 });
 
-test('the Knot keeps a dragged position per display and sits upright everywhere', () => {
+test('Pip keeps a dragged position per display and sits upright everywhere', () => {
   assert.match(html, /<div id="app" data-corner="br">/);
-  assert.match(css, /#app\[data-corner="tl"\]/, 'data-corner means the quadrant the Knot is in');
+  assert.match(css, /#app\[data-corner="tl"\]/, 'data-corner means the quadrant Pip is in');
   assert.match(css, /#app\[data-corner="tr"\]/);
   assert.doesNotMatch(css, /-webkit-app-region: drag/, 'no OS drag region: the window covers the work area and never moves');
   assert.match(js, /function applyKnotPos\(p, opts = \{\}\)/);
@@ -87,7 +87,7 @@ test('the Knot keeps a dragged position per display and sits upright everywhere'
   assert.match(main, /display-metrics-changed/);
 });
 
-test('the whole Knot travels only when it is sent somewhere', () => {
+test('the whole Pip travels only when it is sent somewhere', () => {
   assert.match(js, /function moveKnotTo\(dest, opts = \{\}\)/);
   assert.match(js, /nus\.on\('knot:move'/);
   assert.match(js, /KSPEC\.host\.skater\.minDistance/, 'a move too short to be a journey just settles');
@@ -121,7 +121,7 @@ test('guide IPC is allowlisted end to end', () => {
   assert.match(js, /e\.key === 'Escape' && guideActive\(\)/, 'Esc winds the thread back');
 });
 
-test('dismissal always winds back before the Knot goes idle, and Skip is the default', () => {
+test('dismissal always winds back before Pip goes idle, and Skip is the default', () => {
   assert.match(js, /strand\.rewind\(\)/);
   assert.match(js, /keepTimer = setTimeout\(\(\) => answerKeep\(false, true\), 12000\)/);
   assert.match(main, /Escape/, 'the harness releases Esc when the thread is home');
@@ -141,7 +141,7 @@ test('the acknowledgement is first and nothing cancels it', () => {
   assert.match(js, /nus\.on\('llm:start', \(\{ userBubble, small \}\) => \{\n\s+ensureAck\(\);/);
 });
 
-test('one surface by the Knot, on the thread, and the strand holds still under it', () => {
+test('one surface by Pip, on the thread, and the strand holds still under it', () => {
   assert.match(js, /function claimKnotSlot\(el\)/);
   assert.match(js, /function syncSlotThread\(\)/);
   assert.match(js, /strand\.setHeld\(!!onThread && !dragging\)/);

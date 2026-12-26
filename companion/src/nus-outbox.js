@@ -33,7 +33,7 @@ function appendEvent(baseDir, event) {
   if (events.length > MAX_EVENTS) events = events.slice(-MAX_EVENTS);
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify({ schema_version: 1, product: 'Nūs', source: 'companion', events }, null, 2));
+    fs.writeFileSync(file, JSON.stringify({ schema_version: 1, product: 'Just Click', source: 'companion', events }, null, 2));
     return true;
   } catch {
     return false;

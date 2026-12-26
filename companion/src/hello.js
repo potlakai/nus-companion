@@ -18,8 +18,8 @@
 
 // The words typed into Notepad. A: GPT's version, the default Pranav pasted. B: his own.
 const STUNTS = {
-  A: (where) => "You didn't open this.\nI did.\n\nI'm Nūs!\n\nLook at the " + where.long + ' of your screen.',
-  B: (where) => 'Welcome to Nūs. Please look at the Knot at the ' + where.plain + ' to begin',
+  A: (where) => "You didn't open this.\nI did.\n\nI'm Pip!\n\nLook at the " + where.long + ' of your screen.',
+  B: (where) => 'Welcome to Just Click. Please look at Pip at the ' + where.plain + ' to begin',
 };
 const STUNT_PICK = 'A';
 const LINE_PAUSE_MS = 380;   // a beat after each line, so it reads as typed by someone

@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mac setup — Just Click</title>
+  <meta name="description" content="Install Just Click on a Mac, choose what Pip runs on, and try your first question.">
+  <link rel="icon" href="curious.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body id="top">
+  <header>
+    <a class="brand" href="index.html">
+      <svg width="30" height="32" viewBox="0 0 30 32" fill="none" aria-hidden="true">
+        <path d="M10 11 28 19 20 21 16 30Z" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/>
+        <path d="M6 6 3 3M12 5l1-4M5 12l-4 1M17 9l4-3M8 17l-2 4" stroke="#FE8A22" stroke-width="2.3" stroke-linecap="round"/>
+      </svg>
+      Just Click
+    </a>
+    <nav aria-label="Setup">
+      <a href="index.html">Home</a>
+      <a href="#help">Troubleshooting</a>
+    </nav>
+  </header>
+  <main class="guide">
+    <div class="intro">
+      <div>
+        <h1>Set up Just Click<br>on your Mac</h1>
+        <p class="availability">macOS download coming soon</p>
+        <p>Allow about ten minutes. Follow the steps in order.</p>
+      </div>
+      <div class="hello"><img src="greeting.png" width="288" height="288" alt="Pip waving"></div>
+    </div>
+
+    <section>
+      <h2>Check your Mac</h2>
+      <ol class="steps">
+        <li>Choose <strong>About This Mac</strong> from the Apple menu.</li>
+        <li>Check that the chip name starts with <strong>Apple M</strong>.</li>
+        <li>Check that you have <strong>macOS 13 or newer</strong>.</li>
+      </ol>
+    </section>
+
+    <section>
+      <h2>Install Just Click</h2>
+      <div>
+        <ol class="steps" start="4">
+          <li>Open the downloaded file <strong>Just-Click-mac-arm64.dmg</strong>.</li>
+          <li>Drag <strong>Just Click</strong> onto <strong>Applications</strong>.</li>
+          <li>Open <strong>Just Click</strong> from Applications.
+            <p>The first time, macOS says it couldn’t verify the app. This build isn’t signed with Apple yet.</p>
+          </li>
+          <li>Click <strong>Done</strong>. Avoid <strong>Move to Trash</strong>.</li>
+        </ol>
+        <aside>Only open the app this way if you got it from the Just Click page itself. You’ll do this once for each new version.</aside>
+        <ol class="steps" start="8">
+          <li>Open <strong>System Settings</strong>.</li>
+          <li>Select <strong>Privacy &amp; Security</strong>.</li>
+          <li>Scroll down to <strong>Security</strong>.</li>
+          <li>Click <strong>Open Anyway</strong> next to Just Click.</li>
+          <li>Confirm with your password or Touch ID.</li>
+        </ol>
+      </div>
+    </section>
+
+    <section>
+      <h2>Give Pip permission</h2>
+      <div>
+        <p>Pip shows the first three permissions on one card with instructions for each. Here’s what each permission does and what happens if you say no.</p>
+        <dl class="reference">
+          <dt>Screen &amp; System Audio Recording</dt>
+          <dd>Pip can see what you ask about. Without it, Pip answers without seeing your screen.</dd>
+          <dt>Microphone</dt>
+          <dd>Pip can hear your question while you hold the talk key. Without it, you can still type.</dd>
+          <dt>Accessibility</dt>
+          <dd>Pip can click and type only when you ask Pip to do something for you. Without it, Pip still answers and points.</dd>
+          <dt>Automation (TextEdit)</dt>
+          <dd>This enables the short hello on first start. Without it, Pip skips the hello.</dd>
+        </dl>
+        <ol class="steps" start="13">
+          <li>Press <strong>Allow</strong> on the card for the permission you want to grant.</li>
+          <li>Turn on <strong>Just Click</strong> in the list that opens.<p>The card moves to the next permission.</p></li>
+          <li>For screen recording, choose <strong>Quit &amp; Reopen</strong> when macOS offers it.<p>If you chose Later, press <strong>Restart Just Click</strong> on the setup card.</p></li>
+        </ol>
+        <p>To see the card again, click Pip in the menu bar and select <strong>Mac permissions</strong>. You can change your mind later in <strong>System Settings → Privacy &amp; Security</strong>.</p>
+      </div>
+    </section>
+
+    <section>
+      <h2>Pick what Pip runs on</h2>
+      <div>
+        <p>For now, you need a paid Claude plan or a ChatGPT plan.</p>
+        <dl class="reference">
+          <dt>Claude Code</dt>
+          <dd>Choose this for your Claude plan.</dd>
+          <dt>ChatGPT Codex</dt>
+          <dd>Choose this for your ChatGPT plan.</dd>
+        </dl>
+        <p>A free option is planned.</p>
+        <ol class="steps" start="16">
+          <li>Open <strong>Settings</strong> in Just Click.</li>
+          <li>Select <strong>What Pip runs on</strong>.</li>
+          <li>Choose the plan you want to use.</li>
+          <li>Click <strong>Install</strong>.<p>Terminal opens with the official command.</p></li>
+          <li>Press <kbd>Return</kbd> to run the command.</li>
+          <li>Back in Just Click, click <strong>Sign in</strong>.</li>
+          <li>Finish signing in through your browser.</li>
+          <li>Click <strong>Test it</strong>.</li>
+        </ol>
+      </div>
+    </section>
+
+    <section>
+      <h2>Try it out</h2>
+      <div>
+        <ol class="steps" start="24">
+          <li>Hold down <strong>Option <span>+</span> Shift <span>+</span> Space</strong>.</li>
+          <li>Ask a question about what’s on your screen.</li>
+          <li>Let go of the keys.</li>
+        </ol>
+        <p>Prefer typing? Click Pip and type your question.</p>
+        <h3>Change the talk keys</h3>
+        <p>In <strong>Settings → Talking with Pip</strong>, press <strong>Change</strong>, then press the new keys.</p>
+        <h3>Get homework help</h3>
+        <p>Say <strong>“help me with this problem”</strong>. Pip gives you one hint at a time on a card beside your work.</p>
+        <p>Say <strong>“check my work”</strong> to have Pip check your own lines.</p>
+        <p>Set your level and what each class allows in <strong>Settings → Schoolwork</strong>.</p>
+      </div>
+    </section>
+
+    <section>
+      <h2>Stop, pause or turn off Pip</h2>
+      <div>
+        <dl class="reference">
+          <dt>Stop right now</dt>
+          <dd>Click the Stop button beside Pip, say “stop”, or press <kbd>Esc</kbd>.</dd>
+          <dt>Pause for an hour</dt>
+          <dd>Menu bar icon → <strong>Pause for an hour</strong></dd>
+          <dt>Turn it off</dt>
+          <dd>Menu bar icon → <strong>Turn off Just Click</strong></dd>
+          <dt>Quit</dt>
+          <dd>Menu bar icon → <strong>Quit</strong></dd>
+        </dl>
+        <h3>Before a test</h3>
+        <p>Just Click closes automatically when LockDown Browser opens. It stays closed until you open it again.</p>
+        <p>The switch in <strong>Settings → What Pip can do → Close for LockDown Browser</strong> starts on.</p>
+        <p>Before any other test that doesn’t allow help, turn Just Click off or quit it first.</p>
+      </div>
+    </section>
+
+    <section id="help">
+      <h2>Something not working?</h2>
+      <div>
+        <details>
+          <summary>“Signed out”, “Not installed” or “Needs an update”</summary>
+          <ol>
+            <li>Go to <strong>Settings → What Pip runs on</strong>.</li>
+            <li>Click the button there to fix the issue.</li>
+            <li>Click <strong>Test it</strong>.</li>
+          </ol>
+        </details>
+        <details>
+          <summary>A permission is on, but Just Click says it’s off</summary>
+          <p>This happens after an update.</p>
+          <ol>
+            <li>Select <strong>Just Click</strong> in that permission’s list.</li>
+            <li>Click <strong>−</strong>.</li>
+            <li>Reopen Just Click.</li>
+            <li>Allow the permission again.</li>
+          </ol>
+        </details>
+        <details>
+          <summary>“Just Click is damaged and can't be opened”</summary>
+          <ol>
+            <li>Click <strong>Cancel</strong>.</li>
+            <li>Delete Just Click.</li>
+            <li>Download a fresh copy from the Just Click page once it’s available.</li>
+          </ol>
+        </details>
+        <details>
+          <summary>Pip doesn’t hear you</summary>
+          <p>Choose the right microphone in <strong>System Settings → Sound → Input</strong>.</p>
+        </details>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <a href="privacy.html">Privacy</a>
+    Based on Nūs Companion by Pranav Desu, Apache 2.0
+  </footer>
+</body>
+</html>

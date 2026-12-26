@@ -1,4 +1,5 @@
 const base = require('./electron-builder.config.js');
+const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 // The base config's afterPack leaves a bundle alone when `codesign -dv` finds any signature, and
@@ -7,23 +8,34 @@ const { execFileSync } = require('child_process');
 // indicates they must be present"), and a downloaded copy was "damaged and can't be opened", with no
 // Open Anyway (a MacBook Air, 2026-12-01). The Companion seals the whole bundle ad hoc unless it
 // already verifies whole (a Developer ID run, or a pass already made), and checks the seal after.
+// macOS remembers a permission, and the Keychain key that locks the settings, by who signed the app. Signed
+// ad hoc, that is this one build and no other, so every new build is a stranger: the Screen Recording switch
+// shows on and does nothing, and the Keychain asks for the Mac's password (a real Mac, 2026-12-25).
+// JUST_CLICK_SIGN_IDENTITY names a signing certificate in the build Mac's Keychain, used for every build
+// there so they all count as one app. Without it, ad hoc as before. An Apple Development certificate is
+// for that Mac only: never publish a build made with it. A public build needs Developer ID and
+// notarization, which this does not do yet.
+const SIGN_AS = (process.env.JUST_CLICK_SIGN_IDENTITY || '').trim() || '-';
 // Windows builds go to the base hook as before (it does nothing off darwin).
 function sealMacApp(context) {
   if (context.electronPlatformName !== 'darwin') return base.afterPack(context);
   const appPath = path.join(context.appOutDir, context.packager.appInfo.productFilename + '.app');
-  try {
+  if (SIGN_AS === '-') try {
     execFileSync('codesign', ['--verify', '--deep', '--strict', appPath], { stdio: 'ignore' });
     console.log('[electron-builder] ' + path.basename(appPath) + ' verifies whole; leaving it.');
     return;
   } catch (_) { /* not sealed yet: seal it */ }
-  execFileSync('codesign', ['--force', '--deep', '--sign', '-', appPath], { stdio: 'inherit' });
+  // The helpers in Resources come signed ad hoc, so each is signed by name with the same certificate.
+  if (SIGN_AS !== '-') for (const helper of ['hands/nus-hands', 'eyes/nus-eyes', 'whisper/whisper-cli', 'whisper/whisper-server']) {
+    const file = path.join(appPath, 'Contents', 'Resources', helper);
+    if (fs.existsSync(file)) execFileSync('codesign', ['--force', '--sign', SIGN_AS, file], { stdio: 'inherit' });
+  }
+  execFileSync('codesign', ['--force', '--deep', '--sign', SIGN_AS, appPath], { stdio: 'inherit' });
   execFileSync('codesign', ['--verify', '--deep', '--strict', appPath], { stdio: 'inherit' });
-  console.log('[electron-builder] ad-hoc sealed ' + path.basename(appPath) + ' (no Developer ID in the environment).');
+  console.log('[electron-builder] sealed ' + path.basename(appPath) + (SIGN_AS === '-' ? ' ad hoc (no signing certificate named).' : ' with the certificate named in JUST_CLICK_SIGN_IDENTITY.'));
 }
-// The publik switch: Sign in with publik, usage counting and publik API (companion/src/publik).
-// true for the build listed on publik. false builds the Companion as it was in 0.1.16: no gate,
-// no publik provider, and the folder and the app token stay out of the installer.
-const PUBLIK = true;
+// The version of this app, its own count from the fork on. package.json holds the same number.
+const VERSION = require('./package.json').version;
 // A Mac app can only be packed on macOS (the build-companion-mac workflow), and a Windows one only
 // on Windows, so the host decides which native binaries go in the asar.
 const MAC = process.platform === 'darwin';
@@ -32,27 +44,28 @@ const ONNX_KEEP = MAC
   : ['!node_modules/onnxruntime-node/bin/napi-v*/darwin/**', '!node_modules/onnxruntime-node/bin/napi-v*/linux/**', '!node_modules/onnxruntime-node/bin/napi-v*/win32/arm64/**',
     // CPU only: the GPU (DirectML) libraries are not loaded for this model.
     '!node_modules/onnxruntime-node/bin/napi-v*/win32/x64/DirectML.dll', '!node_modules/onnxruntime-node/bin/napi-v*/win32/x64/dx*.dll'];
+// The default voice in companion/src/voice/catalog.js comes with a Windows build; scripts/fetch-voice.js
+// puts it in vendor/voice first. The Mac app leaves it out: the setup asks, with the size, and it is
+// kept in the person's own folder, so an update does not carry it again.
+const { MODELS, VOICES, DEFAULT_VOICE } = require('./companion/src/voice/catalog');
+const voiceModel = MODELS[VOICES[DEFAULT_VOICE].model];
+const BUNDLED_VOICE = { from: 'vendor/voice/' + voiceModel.folder, to: 'voice/' + voiceModel.folder, filter: [...voiceModel.files, ...(voiceModel.ship || [])] };
 module.exports = {
-  appId: 'com.nus.companion',
-  productName: 'Nus Companion',
-  copyright: base.copyright,
-  extraMetadata: { name: 'nus-companion', version: '0.1.41', main: 'src/main-companion.js', publik: PUBLIK,
-    description: 'Nūs Companion: the Knot that hears you and acts, on its own.' },
+  appId: 'com.justincorporated.justclick',
+  productName: 'Just Click',
+  copyright: 'Based on Nus Companion, Copyright 2026 Pranav Desu (Apache-2.0). Changes by Just Incorporated.',
+  extraMetadata: { name: 'just-click-ai-companion', version: VERSION, main: 'src/main-companion.js',
+    description: 'Just Click: Pip sits on your screen, answers what you ask and points at the right place.' },
   directories: { output: 'dist-companion', buildResources: 'build' },
-  // companion/** carries companion/src/stats.js (anonymous usage stats, plain
-  // fetch, no SDK); @supabase and electron-updater stay out of this build.
-  // src/license.js (no requires) reads the optional account's plan.
-  files: ['companion/**/*', 'src/main-companion.js', 'src/ai.js', 'src/claude-pool.js', 'src/secrets.js', 'src/stt-local.js', 'src/whisper-server.js',
-    'src/crash.js', 'src/quit-guard.js', 'src/autostart.js', 'src/db.js', 'src/license.js', 'package.json',
+  // LICENSE and THIRD-PARTY.md go in the app itself: the credit travels with every copy.
+  files: ['companion/**/*', 'src/main-companion.js', 'src/ai.js', 'src/claude-pool.js', 'src/plans/catalog.js', 'src/plans/find.js', 'src/plans/claude.js', 'src/plans/codex.js', 'src/plans/opencode.js', 'src/plans/opencode-api.js', 'src/plans/opencode-install.js', 'src/plans/terminal.js', 'src/plans/lookup.js', 'src/stt-local.js', 'src/whisper-server.js',
+    'src/crash.js', 'src/quit-guard.js', 'src/leave.js', 'src/children.js', 'src/update/index.js', 'src/update/key.js', 'src/update/verify.js', 'src/update/find.js', 'src/update/mac.js', 'src/autostart.js', 'src/db.js', 'package.json', 'LICENSE', 'THIRD-PARTY.md', 'licenses/**',
     '!**/*.test.js', '!**/*.bak-*', '!companion/test/**', '!docs/**', '!scripts/**', '!supabase/**',
     // Developer-only checks and the unused 3D Knot stay out of the asar.
     '!companion/verify-focus-guard.cjs', '!companion/renderer/knot3d.js', '!companion/installer/**',
-    // The Mac's Hands helper ships compiled (Resources/hands), never as source.
+    // The Mac's helpers ship compiled (Resources/hands and Resources/eyes), never as source.
     '!companion/src/mac/**',
     '!renderer/**', '!src/config.js', '!electron-builder*.config.js',
-    // publik: the module finds publik-app-token.txt in its folder or a parent (the asar root).
-    ...(PUBLIK ? ['publik-app-token.txt'] : ['!companion/src/publik/**']),
-    '!node_modules/@supabase/**', '!node_modules/electron-updater/**',
     // Local embeddings (companion/src/recall/embed.js): this host's runtime only (Windows x64, or Mac arm64).
     ...ONNX_KEEP,
     // The Mac beta has no Windows helpers and no Windows voice runtime.
@@ -64,19 +77,17 @@ module.exports = {
   afterPack: sealMacApp,
   // The Mac beta: an ad-hoc signed dmg (sealMacApp above), arm64 first.
   // No Developer ID yet, so Gatekeeper asks once (Open Anyway). No zip and no latest-mac.yml:
-  // the updater is off on a Mac. Fable's voice files and whisper are not bundled yet.
+  // Just Click's own updater (src/update) reads the dmg and the signed file scripts/make-update-file.js writes.
   mac: {
     target: [{ target: 'dmg', arch: ['arm64'] }],
     icon: 'build/icon.png',
-    category: 'public.app-category.productivity',
-    artifactName: 'Nus-Companion-mac-${arch}.${ext}',
+    category: 'public.app-category.education',
+    artifactName: 'Just-Click-mac-${arch}.${ext}',
     darkModeSupport: true,
-    // The second Mac build of 0.1.41 (2026-12-02: quick commands and Hands). The version stays the
-    // Windows one it is built from; this number tells the two Mac builds apart in Get Info.
-    bundleVersion: '0.1.41.2',
     hardenedRuntime: false,
     gatekeeperAssess: false,
     identity: null,
+    minimumSystemVersion: '13.0',   // what README and the setup guide say; Electron's own is 12
     // Speech to text on the Mac: whisper.cpp (MIT) built on the macOS runner from the same release
     // as the Windows binaries (b4938, CPU only), and the base English model (MIT). The workflow
     // puts them in vendor/whisper-mac and vendor/whisper-models before this build runs.
@@ -87,40 +98,42 @@ module.exports = {
       // ad-hoc signed by the workflow into vendor/hands-mac. A build whose compile failed has an empty
       // folder there, and Hands then says it is not in this build.
       { from: 'vendor/hands-mac', to: 'hands', filter: ['nus-hands'] },
-      // Fable, the Knot's own voice, as on Windows (Kokoro v1.0 through sherpa-onnx; the English files
-      // only). Proved on Apple Silicon in run 43778103154. a tester, 2026-11-15: the Mac spoke in the
-      // system voice and he expected the Knot's own.
-      { from: 'vendor/voice/kokoro-multi-lang-v1_0', to: 'voice/kokoro-multi-lang-v1_0', filter: ['model.onnx', 'voices.bin', 'tokens.txt', 'lexicon-gb-en.txt', 'lexicon-us-en.txt', 'LICENSE', 'espeak-ng-data/**'] }],
+      // Pip's eyes: the Swift helper that reads the words on the screen (companion/src/mac/nus-eyes).
+      { from: 'vendor/eyes-mac', to: 'eyes', filter: ['nus-eyes'] }],
     extendInfo: {
       // The words in macOS's microphone question, asked on the first press of the talk key.
-      NSMicrophoneUsageDescription: 'Nūs listens only while you use the talk key, and turns your words into text on this Mac.',
+      NSMicrophoneUsageDescription: 'Just Click listens only while you use the talk key, and turns your words into text on this Mac.',
       // The first-run hello types into a new TextEdit document (companion/src/mac-hello.js): macOS asks once.
-      NSAppleEventsUsageDescription: 'Nūs opens one new TextEdit document on your first start and types a hello into it. It does not read or change your other documents.',
-      NSCameraUsageDescription: 'Nūs does not use the camera. macOS asks because screen capture shares the permission group.',
-      NSAudioCaptureUsageDescription: 'Nūs can hear a lecture or meeting only while you turn it on.',
+      NSAppleEventsUsageDescription: 'Just Click opens one new TextEdit document on your first start and types a hello into it. When you ask for help in Excel, it reads the cells on your screen and can select a cell.',
+      NSCameraUsageDescription: 'Just Click does not use the camera. macOS asks because screen capture shares the permission group.',
+      NSAudioCaptureUsageDescription: 'Just Click can hear a lecture or meeting only while you turn it on.',
     },
   },
   dmg: {
-    artifactName: 'Nus-Companion-mac-${arch}.${ext}',
-    contents: [{ x: 130, y: 220 }, { x: 410, y: 220, type: 'link', path: '/Applications' }],
+    artifactName: 'Just-Click-mac-${arch}.${ext}',
+    title: 'Just Click',
+    // The installer window: where to drag, and the Open Anyway steps, on screen at the moment they are
+    // needed. Made from build/dmg/background.html; background@2x.png beside it is the Retina copy.
+    background: 'build/dmg/background.png',
+    window: { width: 660, height: 460 },
+    iconSize: 104,
+    iconTextSize: 13,
+    contents: [{ x: 160, y: 168 }, { x: 500, y: 168, type: 'link', path: '/Applications' }],
   },
   win: {
-    target: base.win.target, icon: 'build/icon.ico', artifactName: 'Nus-Companion-Setup.${ext}',
+    target: base.win.target, icon: 'build/icon.ico', artifactName: 'Just-Click-Setup.${ext}',
     extraResources: [...base.win.extraResources,
       { from: 'companion/src/reflex', to: 'win', filter: ['hands.ps1'] },
-      // Fable, the Knot's own voice (Kokoro v1.0 via sherpa-onnx, Apache-2.0; espeak-ng-data is
-      // GPL-3.0, see THIRD-PARTY.md), so the first word is Fable with no download. The English files only.
-      { from: 'vendor/voice/kokoro-multi-lang-v1_0', to: 'voice/kokoro-multi-lang-v1_0', filter: ['model.onnx', 'voices.bin', 'tokens.txt', 'lexicon-gb-en.txt', 'lexicon-us-en.txt', 'LICENSE', 'espeak-ng-data/**'] },
-      // The Knot's fixed lines in Fable, made at build time (scripts/make-voice-lines.js, which
+      BUNDLED_VOICE,
+      // Fixed lines with no recording, in the live voice, made at build time (scripts/make-voice-lines.js, which
       // dist:companion runs first), so a new install makes none of them on its own processor.
       { from: 'vendor/voice-lines', to: 'voice-lines', filter: ['*.wav', 'lines.json'] },
       { from: 'vendor/whisper-models', to: 'whisper-models', filter: ['ggml-base.en-q5_1.bin'] },
       // all-MiniLM-L6-v2, int8 ONNX (Apache-2.0): search by meaning. npm run setup:embed fetches it.
       { from: 'vendor/embed-models', to: 'embed-models', filter: ['all-MiniLM-L6-v2/model_quantized.onnx', 'all-MiniLM-L6-v2/vocab.txt'] }],
   },
-  portable: { artifactName: 'Nus-Companion-Portable.${ext}' },
-  // 0.1.38: on uninstall (never on an update), one anonymous app_exit {reason: uninstall}
-  // row and the site's one question. companion/installer/uninstall.nsh.
-  nsis: { ...base.nsis, shortcutName: 'Nus Companion', uninstallDisplayName: 'Nūs Companion', include: 'companion/installer/uninstall.nsh' },
-  publish: [{ provider: 'github', owner: 'potlakai', repo: 'nus-companion' }],
+  portable: { artifactName: 'Just-Click-Portable.${ext}' },
+  nsis: { ...base.nsis, shortcutName: 'Just Click', uninstallDisplayName: 'Just Click' },
+  // Nothing is published by a build. A release is made by hand, with the dmg and its update file.
+  publish: null,
 };

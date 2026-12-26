@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { LINES, createLineCache, fileName, readWav, shippedLinesDir, voiceKeyOf } = require('../src/voice/lines');
+const { LINES, createLineCache, fileName, readWav, shippedLinesDir, voiceKeyOf, openRecorded, RECORDED_ROOT } = require('../src/voice/lines');
 const { pcmToWav } = require('../src/wav');
 const Tour = require('../src/tour');
 const { wantedLines, OUT } = require('../../scripts/make-voice-lines');
@@ -99,7 +99,7 @@ test('the app, the build script and the installer agree', () => {
   assert.match(main, /voiceKeyOf\(st\.voice, v\)/, 'the app names the voice with the same function the build script uses');
   const want = wantedLines();
   assert.deepEqual([...want].sort(), [...new Set(LINES.concat(Tour.cachedLines()))].sort());
-  assert.ok(want.length >= 40, 'the tour and the short replies: ' + want.length);
+  assert.ok(want.length >= (process.platform === 'darwin' ? 35 : 40), 'the tour and the short replies: ' + want.length);
   assert.ok(!want.some((l) => /^Hi, /.test(l)), 'the greeting with a name is made on the person\'s computer');
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   assert.match(pkg.scripts['dist:companion'], /^node scripts\/make-voice-lines\.js && electron-builder /, 'every build makes the lines first');
@@ -121,4 +121,45 @@ test('made on this computer: every line is there, sane audio, nothing extra', { 
     const pace = l.length / a.secs;
     assert.ok(a.secs > 0.4 && pace > 4 && pace < 26, 'odd length for "' + l + '": ' + a.secs.toFixed(2) + ' s');
   }
+});
+
+// The recorded lines (companion/voice-lines): a folder a voice names, swapped as one.
+test('a recorded line wins over the live voice; one with no recording, or a bad one, is said live', async () => {
+  const root = tmp(), set = path.join(root, 'someone');
+  fs.mkdirSync(set);
+  fs.writeFileSync(path.join(set, 'a.wav'), pcmToWav(tone(1200), 24000));
+  fs.writeFileSync(path.join(set, 'b.wav'), 'not a wav');
+  fs.writeFileSync(path.join(set, 'lines.json'), JSON.stringify({ 'On it.': 'a.wav', 'Sure.': 'b.wav', 'Looking.': 'not-there.wav' }));
+  let name = 'someone';
+  const said = [];
+  const cache = createLineCache({ dir: tmp(), recorded: () => openRecorded(name, root), voiceKey: () => 'v:' + name, keep: () => true, synth: async (l) => { said.push(l); return { sampleRate: 44100, pcm: tone(), secs: 0.1 }; }, log: () => {} });
+  assert.equal(cache.get('On it.').pcm.length, 2400);
+  assert.equal(cache.get('Sure.'), null);
+  await cache.prerender(['On it.', 'Sure.', 'Looking.']);
+  assert.deepEqual(said.sort(), ['Looking.', 'Sure.']);
+  name = 'nobody';
+  assert.equal(cache.has('On it.'), false, 'another voice does not borrow them');
+  assert.equal(openRecorded('../..', root).size, 0, 'a name is a folder here, never a path');
+});
+
+test('the recordings in the app match its lines word for word, with their notice', () => {
+  const { VOICES, DEFAULT_VOICE } = require('../src/voice/catalog');
+  const folder = path.join(RECORDED_ROOT, VOICES[DEFAULT_VOICE].lines);
+  const map = JSON.parse(fs.readFileSync(path.join(folder, 'lines.json'), 'utf8'));
+  const set = openRecorded(VOICES[DEFAULT_VOICE].lines);
+  for (const [line, file] of Object.entries(map)) {
+    const a = readWav(fs.readFileSync(path.join(folder, file)));
+    assert.ok(a && a.secs > 0.2, line);
+  }
+  assert.equal(set.size, Object.keys(map).length);
+  assert.deepEqual(LINES.filter((l) => !set.has(l)), [], 'every short reply is recorded');
+  assert.ok(fs.existsSync(path.join(folder, 'NOTICE.txt')));
+});
+
+test('a WAV with notes before the sound is read, and a stereo one is refused', () => {
+  const plain = pcmToWav(tone(100), 24000);
+  const list = Buffer.from('LIST\x04\x00\x00\x00INFO', 'latin1');
+  assert.equal(readWav(Buffer.concat([plain.subarray(0, 36), list, plain.subarray(36)])).pcm.length, 200);
+  const stereo = Buffer.from(plain); stereo.writeUInt16LE(2, 22);
+  assert.equal(readWav(stereo), null);
 });

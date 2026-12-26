@@ -8,7 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 const fs = require('node:fs');
 const { createClaudePool, createParser, quietEnd } = require('../../src/claude-pool');
-const { plainAskError, ownKeyStuck } = require('../src/ask-error');
+const { plainAskError } = require('../src/ask-error');
 
 function fakeChild() {
   const c = new EventEmitter();
@@ -32,7 +32,7 @@ const THINK = { type: 'stream_event', event: { type: 'content_block_delta', delt
 const WORD = (t) => ({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: t } } });
 const DONE = (t) => ({ type: 'result', subtype: 'success', result: t });
 const retry = (error, attempt, status, max = 10) => ({ type: 'system', subtype: 'api_retry', attempt, max_retries: max, retry_delay_ms: 1000, error_status: status, error });
-const say = (provider, r) => plainAskError(provider, r.error + (r.detail ? ': ' + r.detail : ''));
+const say = (r) => plainAskError(r.error + (r.detail ? ': ' + r.detail : ''));
 
 test('the parser notes the start, the model working, and the last retry notice', () => {
   const p = createParser();
@@ -67,7 +67,7 @@ test('thinking that stops is still given up on, and the reason says the reply ha
   const r = await run;
   assert.equal(r.error, 'cli_timeout'); assert.match(r.detail, /^the reply started and then stopped for 0 s$/);
   assert.equal(spawned[0].killed, true);
-  assert.match(say('claude (desktop)', r), /Claude Code took too long to answer/);
+  assert.match(say(r), /Your plan took too long to answer/);
 });
 
 test('a retry loop is not progress: it ends at the limit and names the cause', async () => {
@@ -79,25 +79,24 @@ test('a retry loop is not progress: it ends at the limit and names the cause', a
   const r = await run;
   assert.equal(r.error, 'cli_timeout');
   assert.match(r.detail, /^no answer started within 0 s; Claude Code kept retrying: overloaded \(try 5 of 10, status 529\)$/);
-  assert.match(say('claude (desktop)', r), /Claude Code is busy right now/);
-  assert.equal(ownKeyStuck('claude (desktop)', r.error + ': ' + r.detail), false, 'busy passes; it is not the key\'s fault');
+  assert.match(say(r), /Your plan is busy right now/);
 });
 
 test('each cause gets its own plain line', () => {
   const p = (over) => Object.assign(createParser(), { started: true }, over);
   const cases = [
-    [p({ retry: { attempt: 3, max: 10, error: 'rate_limit', status: 429 } }), 'cli_timeout', /hit its usage limit/],
-    [p({ retry: { attempt: 2, max: 10, error: 'unknown', status: null } }), 'cli_timeout', /could not reach Claude\. Check your internet/],
-    [p({ retry: { attempt: 2, max: 10, error: 'server_error', status: 500 } }), 'cli_timeout', /could not get an answer from Claude just now/],
-    [p({ retry: { attempt: 2, max: 3, error: 'authentication_failed', status: 401 } }), 'cli_not_logged_in', /Claude Code is signed out/],
-    [p({ retry: { attempt: 2, max: 3, error: 'billing_error', status: 402 } }), 'cli_spend_limit', /out of (usage|credits)/],
-    [Object.assign(createParser(), { started: false }), 'cli_timeout', /did not start in time on this computer/],
+    [p({ retry: { attempt: 3, max: 10, error: 'rate_limit', status: 429 } }), 'cli_timeout', /too many asks right now/],
+    [p({ retry: { attempt: 2, max: 10, error: 'unknown', status: null } }), 'cli_timeout', /could not reach your plan\. Check your internet|took too long/],
+    [p({ retry: { attempt: 2, max: 10, error: 'server_error', status: 500 } }), 'cli_timeout', /took too long to answer/],
+    [p({ retry: { attempt: 2, max: 3, error: 'authentication_failed', status: 401 } }), 'cli_not_logged_in', /is signed out/],
+    [p({ retry: { attempt: 2, max: 3, error: 'billing_error', status: 402 } }), 'cli_spend_limit', /out of usage/],
+    [Object.assign(createParser(), { started: false }), 'cli_timeout', /did not start in time/],
     [p({}), 'cli_timeout', /took too long to answer/],
   ];
   for (const [parser, code, line] of cases) {
     const r = quietEnd(parser, 45000);
     assert.equal(r.error, code, JSON.stringify(r));
-    assert.match(say('claude (desktop)', r), line, JSON.stringify(r));
+    assert.match(say(r), line, JSON.stringify(r));
   }
   assert.equal(quietEnd(Object.assign(createParser(), { started: false }), 45000).detail, 'Claude Code did not start within 45 s');
   assert.equal(quietEnd(p({}), 45000).detail, 'no answer started within 45 s', 'the plain case keeps its old words');

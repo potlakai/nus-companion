@@ -1,13 +1,10 @@
 const worker = process.argv.find(a => /capture-worker\.js$/i.test(a));
 if (worker) { require(worker); return; }
 
-const { app, BrowserWindow, ipcMain, dialog, shell, screen, powerMonitor, net } = require('electron');
-const { spawn } = require('child_process');
+const { app, BrowserWindow, ipcMain, dialog, net, shell, screen, powerMonitor } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
-// Only scripts/update-test/ builds carry this block; a test asserts the release config does not.
-const testBuild = (() => { try { return require('../package.json').nusBuild || {}; } catch { return {}; } })();
 function dataDirFromArgv(argv = process.argv) {
   for (let i = 0; i < argv.length; i++) {
     const arg = String(argv[i] || '');
@@ -15,74 +12,55 @@ function dataDirFromArgv(argv = process.argv) {
     if (arg === '--data-dir' && argv[i + 1]) return argv[i + 1];
   }
   if (process.env.NUS_COMPANION_DATA_DIR) return process.env.NUS_COMPANION_DATA_DIR;
-  // A local update test build keeps its own profile, whoever starts it (the
-  // installer's restart does not pass our environment on). scripts/update-test.
-  return testBuild.dataDir || null;
+  return null;
 }
-app.setName('Nus Companion');
+// Just Click is the name people see. The official name, Just Click AI Companion, is only for
+// technical spots such as this folder.
+app.setName('Just Click');
 const dir = dataDirFromArgv();
-app.setPath('userData', dir ? path.resolve(dir) : path.join(app.getPath('appData'), 'Nus Companion'));
-if (!app.requestSingleInstanceLock()) { app.quit(); return; }
+app.setPath('userData', dir ? path.resolve(dir) : path.join(app.getPath('appData'), 'Just Click AI Companion'));
+if (!app.requestSingleInstanceLock({ exe: app.isPackaged ? process.execPath : '' })) { app.quit(); return; }
 // The lag recorder (companion/src/lag): off in a normal install; on in a dev run, with NUS_LAG=1, or
 // with a lag-on.txt in the profile. It wraps IPC and timers, so it goes in before anything registers.
 require('../companion/src/lag').install({ version: app.isPackaged ? app.getVersion() : 'dev' });
-let home = null, companion = null, folders = null, databaseReady = false, gateUi = null;
+let home = null, companion = null, folders = null, databaseReady = false;
+const { VOICES } = require('../companion/src/voice/catalog');
+const school = require('../companion/src/tutor/rules');
 const { createAutostart, isLoginLaunch } = require('./autostart');
 // A second copy the person started (the shortcut, with Nus already in the tray) opens the dashboard
 // and is a real action. One that Windows started at sign-in is neither: it is ignored (src/autostart.js).
-app.on('second-instance', (_event, argv) => {
+app.on('second-instance', (_event, argv, _cwd, from) => {
   if (isLoginLaunch(argv)) return;
-  // Before the database is open there is no dashboard to show: the only window is publik's sign-in,
-  // so that comes forward. Through 0.1.33 this opened the dashboard, which read the database before
-  // it existed and ended Nūs with "Cannot read properties of undefined (reading 'prepare')" (db.js
-  // all()). Seen 2026-11-21, when publik refused new computers and people started Nūs again.
-  if (!databaseReady) { try { if (gateUi) gateUi.front(); } catch (_) { /* nothing to bring forward */ } return; }
-  if (app.isReady()) { openHome(); try { stats.engaged(); } catch (_) { /* stats may not exist yet */ } }
+  // Another copy of the app on this computer: it closed itself, so ask which one to use.
+  if (databaseReady && app.isPackaged && from && from.exe && from.exe !== process.execPath) { otherCopy(from.exe); return; }
+  // Before the database is open there is no dashboard to show.
+  if (databaseReady && app.isReady()) openHome();
 });
-const crashHandlers = require('./crash').installCrashHandlers(app, dialog);
+require('./crash').installCrashHandlers(app, dialog);
 const { createQuitGuard } = require('./quit-guard');
+const { createLeave } = require('./leave');
+const children = require('./children');
+const { createUpdates } = require('./update');
 const companionApp = require('../companion');
 const store = require('../companion/src/store');
 store.setStandalone(true);
 const ai = require('./ai');
-const secrets = require('./secrets');
 const sttLocal = require('./stt-local');
 const { open, api, setSaveStateListener } = require('./db');
-const { createLLM } = require('../companion/src/llm');
 const routines = require('../companion/src/reflex/routines');
 const { INTENTS } = require('../companion/src/reflex/router');
 const { normalizeFeeds } = require('../companion/src/reflex/focus-guard');
 const { createFolders, inside } = require('../companion/home/folders');
-const solveBudget = require('../companion/src/guide/solve-budget');
 const { createExamGuard, MESSAGE: EXAM_MESSAGE } = require('../companion/src/win/examguard');
-const { createStats } = require('../companion/src/stats');
-const { createFeedback } = require('../companion/src/feedback');
-const { createAccount, SUPABASE_URL } = require('../companion/src/account');
-const { createLink } = require('../companion/src/account-link');
-const { createSync } = require('../companion/src/settings-sync');
-const { createEntitlement } = require('../companion/src/entitlement');
-const accountOffer = require('../companion/src/account-offer');
-const { createUpdateCheck } = require('../companion/src/updates');
-const { createChannel, channelConfig, safeLink } = require('../companion/src/channel');
-const { createOneClick } = require('../companion/src/one-click');
-const getStarted = require('../companion/src/get-started');
+const { plainAskError, failureText } = require('../companion/src/ask-error');
+const { PLANS } = require('./plans/catalog');
 const tourMod = require('../companion/src/tour');
 const userData = app.getPath('userData');
-// Sign in with publik (companion/src/publik): one build switch, one folder. Off, none of it loads.
-const publik = (() => { try { const p = require('../companion/src/publik'); return p.on() ? p : null; } catch { return null; } })();
 const routinesFile = path.join(userData, 'reflex-routines.json');
 const notesFile = path.join(userData, 'companion', 'notes.md');
 const homeFile = path.join(__dirname, '..', 'companion', 'home', 'index.html');
 const SMOKE = process.argv.includes('--smoke');
-// The Mac beta: the update check, the signed channel and its notices are Windows only (every
-// installer they point at is a Windows one), and so is the exam guard (it looks for the Windows
-// LockDown Browser). Off on a Mac with no timer and no request.
-const WINDOWS = process.platform === 'win32';
-// 0.1.38: the uninstaller starts Nūs once with this (companion/installer/uninstall.nsh),
-// never on an update. That run sends one app_exit {reason: uninstall} row if stats
-// are on and ends: no window, no sign-in, nothing else.
-const UNINSTALLED = process.argv.includes('--uninstalled');
-const ALLOWED_EXTERNAL = new Set(['https://typesafe.ai', 'https://aistudio.google.com/apikey', 'https://console.anthropic.com', 'https://github.com/potlakai/nus-desktop/releases']);
+const ALLOWED_EXTERNAL = new Set(['https://code.claude.com/docs/en/setup', 'https://github.com/higamer312/JustDoit', 'https://github.com/potlakai/nus-companion']);
 function send(channel, value) { if (home && !home.isDestroyed()) home.webContents.send(channel, value); }
 // Packaged: the version electron-builder stamped. A dev run reports Electron's
 // own version from app.getVersion(), so read the build config instead.
@@ -90,144 +68,12 @@ function companionVersion() {
   if (app.isPackaged) return app.getVersion();
   try { return require('../electron-builder.companion.config').extraMetadata.version + '-dev'; } catch { return app.getVersion(); }
 }
-// Anonymous usage stats (contract: vault growth-os/TELEMETRY-CONTRACT.md). The
-// only server this build talks to besides the AI providers and TypeSafe, and
-// only when packaged (or NUS_STATS=1), switched on, and NUS_STATS is not 0.
-// Session length (contract 2026-10-15 b): active minutes, sampled against the
-// system idle clock, sent at quit and at each UTC day change. NUS_STATS_DEV=1 or
-// <userData>/dev-install.txt marks this as one of Pranav's own installs.
-// Contract (c), 2026-10-17: which feature answered and how it ended, feature
-// timers, the first-run steps, a crash count. Never the words, never the error.
-const stats = createStats({ userData, settings: { get: () => store.getSettings(), set: patch => store.setSettings(patch) },
-  appVersion: companionVersion(), platform: process.platform, packaged: app.isPackaged, ...(testBuild.statsUrl ? { url: testBuild.statsUrl } : {}),
-  idleSeconds: () => { try { return powerMonitor.getSystemIdleTime(); } catch { return 0; } } });
-crashHandlers.setOnCrash(() => stats.crash());
-// The sign-in gate's counts (contract amendment f): which of publik's screens is up, the button
-// pressed, and the moment the gate lets the person through. A test run counts nothing.
-const gateCount = SMOKE ? { screen() {}, press() {}, passed() {}, plan() {}, noKey() {} }
-  : { screen: id => { stats.gateScreen(id); }, press: action => { stats.gatePress(action); }, passed: choice => { stats.gatePassed(choice); },
-    // 0.1.40: which choose screen the account got (free use, a plan, none left), and the no-key check.
-    plan: kind => { stats.onboardingStep(kind === 'plan' ? 'door_plan' : kind === 'balance' ? 'door_balance' : 'door_empty'); },
-    noKey: () => { stats.onboardingStep('door_nokey_seen'); } };
-function anyKeySaved() { try { return Object.values(store.getSettings().apiKeys || {}).some(Boolean); } catch { return false; } }
-// Feedback to Pranav (companion/src/feedback.js): "tell Pranav ...", a
-// one-tap reaction after the 1st, 5th and 25th ask, a day-3 check-in. Notes
-// wait in the outbox until submit-feedback answers. The install id rides along
-// only while stats are on.
-const feedback = createFeedback({ userData, appVersion: companionVersion(), platform: process.platform, arch: process.arch, packaged: app.isPackaged,
-  installId: () => (stats.enabled() ? stats.installId() : null) });
-// The optional account (companion/src/account.js, docs/accounts-b.md). Built
-// once secrets.init has run; a signed-out Companion never touches the network
-// for it. The browser only ever opens Supabase's own authorize page.
-let account = null;
-function getAccount() {
-  if (!account) account = createAccount({
-    secrets: { available: () => secrets.isAvailable(), get: k => secrets.getSecret(k), set: (k, v) => secrets.setSecret(k, v), remove: k => secrets.deleteSecret(k) },
-    openExternal: url => { if (!String(url).startsWith(SUPABASE_URL + '/auth/v1/authorize?')) throw new Error('Sign-in link is not allowed.'); return shell.openExternal(url); },
-    onChange: () => send('home:account', accountState()) });
-  return account;
-}
-// The link (companion/src/account-link.js): the install id goes to
-// link-install only while the stats switch is on.
-let accountLink = null;
-function getLink() {
-  if (!accountLink) accountLink = createLink({ account: getAccount(), installId: () => (stats.status().enabled ? stats.installId() : null),
-    memory: { get: () => (databaseReady ? api.getPreferences().account_link || null : null), set: value => { if (databaseReady) api.setPreference('account_link', value); } },
-    appVersion: companionVersion(), platform: process.platform });
-  return accountLink;
-}
-// Selective settings sync (companion/src/settings-sync.js): off until ticked.
-// What comes from the account goes through the same doors as Home's own
-// switches: settingsPatch, the talk-key rebind, and Fable only once it is
-// installed on this computer.
-let settingsSync = null, syncTimer = null, applyingSync = false;
-function getSync() {
-  if (!settingsSync) settingsSync = createSync({ account: getAccount(), settings: () => store.getSettings(),
-    memory: { get: () => (databaseReady ? api.getPreferences().account_sync || null : null), set: value => { if (databaseReady) api.setPreference('account_sync', value); } },
-    apply: async patch => {
-      applyingSync = true;
-      try {
-        const { ptt, voice, ...rest } = patch;
-        console.log('[settings] from the account: ' + Object.keys(patch).join(', ') + (patch.hands === false ? ' (hands off)' : ''));
-        if (ptt) companion.setPttShortcut(ptt);
-        if (voice === 'system' || (voice === 'fable' && companion.voiceStatus && companion.voiceStatus().installed)) rest.voice = voice;
-        if (Object.keys(rest).length) settingsPatch(rest);
-      } finally { applyingSync = false; }
-      send('home:state', companion.status());
-    } });
-  return settingsSync;
-}
-// A change in Home goes up five seconds later, batched; nothing while signed
-// out or with sync off.
-function scheduleSync() {
-  if (applyingSync || !account || !getAccount().status().signedIn || !getSync().status().syncOn) return;
-  clearTimeout(syncTimer);
-  syncTimer = setTimeout(() => getSync().sync().then(() => send('home:account', accountState())).catch(() => {}), 5000);
-  if (syncTimer.unref) syncTimer.unref();
-}
-// The plan (companion/src/entitlement.js): shown on the card, gates nothing.
-let entitlement = null;
-function getEntitlement() {
-  if (!entitlement) entitlement = createEntitlement({ account: getAccount(), appVersion: companionVersion(),
-    secrets: { available: () => secrets.isAvailable(), get: k => secrets.getSecret(k), set: (k, v) => secrets.setSecret(k, v), remove: k => secrets.deleteSecret(k) } });
-  return entitlement;
-}
-function accountState() {
-  const s = getAccount().status();
-  return { ...s, ...getLink().status(), ...getSync().status(), ...getEntitlement().status(), offer: databaseReady && accountOffer.shouldOffer(api.getPreferences(), s.signedIn) };
-}
-// The offer counts days the Companion was opened: a launch, or a Home window.
-function countAccountOpen() {
-  if (SMOKE || !databaseReady) return;
-  const patch = accountOffer.countOpen(api.getPreferences());
-  if (patch) for (const [key, value] of Object.entries(patch)) api.setPreference(key, value);
-}
 function notes() { try { return fs.readFileSync(notesFile, 'utf8').split(/\r?\n/).filter(Boolean); } catch { return []; } }
-// Once a day: is there a newer Companion (companion/src/updates.js)? The
-// result sits in the preferences table; the Home window offers Download.
-let updateCheck = null;
-function getUpdateCheck() {
-  if (!updateCheck) updateCheck = createUpdateCheck({ current: app.isPackaged ? app.getVersion() : companionVersion().replace(/-dev$/, ''), store: { get: key => (databaseReady ? api.getPreferences()['companion_' + key] : null), set: (key, value) => { if (databaseReady) api.setPreference('companion_' + key, value); } }, log: m => console.log('[updates] ' + m) });
-  return updateCheck;
-}
-// The signed channel file (companion/src/channel.js, docs/update-channel.md): the
-// newest version and short notes, one GET a day, and the one-click update that
-// only runs an installer whose size and hash that file signed.
-let channel = null, oneClick = null;
-function getChannel() {
-  if (!channel) channel = createChannel({ current: app.isPackaged ? app.getVersion() : companionVersion().replace(/-dev$/, ''), store: { get: key => (databaseReady ? api.getPreferences()['companion_' + key] : null), set: (key, value) => { if (databaseReady) api.setPreference('companion_' + key, value); } },
-    cfg: channelConfig(require('../package.json')), log: m => console.log('[channel] ' + m) });
-  return channel;
-}
-function getOneClick() {
-  if (!oneClick) oneClick = createOneClick({ channel: getChannel(), dir: path.join(userData, 'updates'),
-    canRun: app.isPackaged && process.platform === 'win32' && !process.env.PORTABLE_EXECUTABLE_DIR,
-    fetchImpl: (url, opts) => net.fetch(url, opts), spawnImpl: spawn, quit: () => { noteExit('update'); app.quit(); },
-    beforeInstall: version => stats.noteOneClick(version), log: m => console.log('[update] ' + m),
-    onState: s => { if (companion && companion.channelProgress) companion.channelProgress(s); if (home && !home.isDestroyed()) send('home:update', updateState()); } });
-  return oneClick;
-}
-// What the dashboard card reads: the check, whether one click can do it, and how far along it is.
-function updateState() {
-  const u = getUpdateCheck().state();
-  const oc = getOneClick();
-  const signed = getChannel().update();
-  const same = !!(signed && u.available && signed.version === u.available.version);
-  return { ...u, oneClick: same && oc.available(), progress: oc.state().phase === 'idle' ? null : oc.state() };
-}
-// The daily fetch. When the signed file answers, GitHub is not asked; when it
-// cannot be reached, or has never been published, the old check still fills the card.
-async function channelCheck() {
-  const r = await getChannel().check().catch(() => ({ ok: false }));
-  if (r.ok && r.fetched) { const u = getChannel().update(); getUpdateCheck().adopt(u ? { version: u.version, url: u.url } : { version: null }); }
-  else if (!r.ok) await getUpdateCheck().check();
-  send('home:update', updateState());
-}
 function lifestyleSnapshot() {
   const keeps = companion ? companion.keeps() : [];
   const grouped = new Map();
   for (const item of keeps) { const name = item.app.process; if (!grouped.has(name)) grouped.set(name, []); grouped.get(name).push(item.task); }
-  return { schema_version: 1, generated_at: new Date().toISOString(), product: 'Nūs Companion',
+  return { schema_version: 1, generated_at: new Date().toISOString(), product: 'Just Click',
     folders: (folders ? folders.list() : []).map(f => ({ label: f.label, files: f.files, enabled: f.enabled })),
     routines: routines.load(routinesFile).map(r => ({ name: r.name, steps: r.steps.length })),
     keeps: [...grouped].map(([app, tasks]) => ({ app, tasks })),
@@ -236,7 +82,7 @@ function lifestyleSnapshot() {
 }
 function openHome() {
   if (home && !home.isDestroyed()) { if (home.isMinimized()) home.restore(); home.show(); home.focus(); return home; }
-  home = new BrowserWindow({ width: 1100, height: 720, minWidth: 800, minHeight: 560, backgroundColor: '#0b0d12', title: 'Nūs Dashboard',
+  home = new BrowserWindow({ width: 1100, height: 720, minWidth: 800, minHeight: 560, backgroundColor: '#0b0d12', title: 'Just Click',
     webPreferences: { preload: path.join(__dirname, '..', 'companion', 'home', 'preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false } });
   home.setMenuBarVisibility(false);
   // The Companion window follows the same "hidden from screen sharing" switch
@@ -245,160 +91,100 @@ function openHome() {
   home.setContentProtection(false);
   home.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   home.webContents.on('will-navigate', e => e.preventDefault());
-  // First-run steps for the leak map: the window the install saw first, and
-  // whether it closed with no key and no ask. Each step is counted once ever.
-  const firstWindow = !api.getPreferences().home_seen;
-  if (firstWindow) stats.onboardingStep('welcome_seen');
-  // Get started (companion/src/get-started.js) is for an install whose very
+  // The tour is for an install whose very
   // first window is this one; an upgrade has home_seen already and never sees it.
   for (const [key, value] of Object.entries(tourMod.onFirstWindow(api.getPreferences()))) api.setPreference(key, value);
-  countAccountOpen();
-  home.on('closed', () => {
-    home = null;
-    if (stats.status().asked) return;
-    if (!anyKeySaved()) stats.onboardingStep('key_skipped');
-    stats.onboardingStep('first_window_closed');
-  });
+  home.on('closed', () => { home = null; });
   home.loadFile(homeFile);
   api.setPreference('home_seen', true);
   return home;
 }
 function publicSettings() {
   const s = store.getSettings();
-  const { apiKeys, ...rest } = s;
-  let dictation = { on: false, why: '', keys: 'Ctrl + Win' };
+  let dictation = { on: false, why: '', keys: '', available: false };
   try { if (companion && companion.dictation) dictation = companion.dictation(); } catch (_) { /* the switch shows off */ }
-  return { ...rest, keys: Object.fromEntries(Object.entries(apiKeys || {}).map(([k,v]) => [k, !!v])), openMic: s.openMic ?? (process.env.NUS_REFLEX_OPENMIC === '1'), _dictation: dictation };
-}
-// One key store. The Companion's settings (companion/src/store.js, encrypted)
-// hold every key; the desktop-side Claude client (src/ai.js, shared with the
-// student app) reads its Anthropic key from secrets.js, so that copy is kept
-// as a mirror of the store, written here and only here.
-function mirrorAnthropicKey(value) {
-  const key = String(value || '').trim();
-  try { if (key) ai.setApiKey(key); else ai.clearApiKey(); } catch (e) { console.log('[nus-companion] anthropic key mirror failed:', e.message); }
-}
-// 0.1.1 profiles saved the Anthropic key only in secrets.js; carry it into
-// the store once so the checklist and the provider switch can see it.
-function adoptLegacyAnthropicKey() {
-  const s = store.getSettings();
-  if (s.apiKeys && s.apiKeys.anthropic) { mirrorAnthropicKey(s.apiKeys.anthropic); return; }
-  const legacy = secrets.getSecret('anthropic_api_key');
-  if (legacy) store.setSettings({ apiKeys: { anthropic: legacy } });
+  return { ...s, openMic: s.openMic ?? (process.env.NUS_REFLEX_OPENMIC === '1'), _dictation: dictation,
+    tutor: school.normalize(s.tutor), _school: { levels: school.LEVELS, rules: school.RULES, maxClasses: school.MAX_CLASSES } };
 }
 // Start with Windows: a login item that runs this exe with --autostart, under one fixed name
 // (src/autostart.js). Only a packaged build registers one; a dev run would register electron.exe.
 const autostart = createAutostart({ app, log: m => console.log(m) });
 function applyAutostart(on) { autostart.apply(on); }
-// 0.1.35, the paywall's "Use my own key" (companion/index.js publikOwnKey). publik answers while
-// the stored choice is "publik", whatever keys are saved, so a person who pasted a key after the
-// 402 kept getting the 402. Once the wall was met in this run, a saved key for the chosen provider
-// moves the answers to it: at the button when the key is already there, or when it is pasted.
-// The same switch as "Use my own key or Claude Code" in Settings, Keys; it can be turned back there.
-let paywallMet = false;
-function ownKeyReady() { try { const s = store.getSettings(); return !!String((s.apiKeys || {})[s.provider] || '').trim(); } catch (_) { return false; } }
-function answerWithOwnKey() {
-  if (!publik || publik.choice() !== 'publik' || !ownKeyReady()) return false;
-  publik.setChoice('own_key');
-  if (publik.choice() !== 'own_key') return false;
-  paywallMet = false;
-  try { stats.aiSource(publik.choice()); } catch (_) { /* counting never holds this up */ }
-  send('home:settings', publicSettings());
-  return true;
-}
 function settingsPatch(patch) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('Invalid settings.');
   const clean = {};
-  for (const key of ['openMic', 'persistTranscripts', 'saveAudio', 'speakReplies', 'smart', 'proactive', 'hideFromCapture', 'sounds', 'focusGuard', 'tasks', 'hands', 'knotIsland']) if (typeof patch[key] === 'boolean') clean[key] = patch[key];
+  for (const key of ['openMic', 'pttOnce', 'persistTranscripts', 'saveAudio', 'speakReplies', 'smart', 'proactive', 'hideFromCapture', 'sounds', 'focusGuard', 'tasks', 'hands', 'knotIsland']) if (typeof patch[key] === 'boolean') clean[key] = patch[key];
   // Draw on the screen (0.1.38): answers about the screen mark what they talk about.
   if (typeof patch.drawOnScreen === 'boolean') clean.drawOnScreen = patch.drawOnScreen;
-  if (typeof patch.channelMessages === 'boolean') clean.channelMessages = patch.channelMessages;
+  // Look things up online (companion/src/lookup.js): on unless the person turns it off.
+  if (typeof patch.webLookups === 'boolean') clean.webLookups = patch.webLookups;
+  // Look for a new version once a day (src/update): on unless the person turns it off.
+  if (typeof patch.updateChecks === 'boolean') clean.updateChecks = patch.updateChecks;
+  // Close when LockDown Browser opens (companion/src/win/examguard.js): on unless the person turns it off.
+  if (typeof patch.examShutoff === 'boolean') clean.examShutoff = patch.examShutoff;
   // The greeting: on or off, said out loud or only shown, and how long after the person is back.
   for (const key of ['morningGreeting', 'greetingSpoken']) if (typeof patch[key] === 'boolean') clean[key] = patch[key];
   if ([0, 120, 180].includes(patch.greetingDelay)) clean.greetingDelay = patch.greetingDelay;
   if (typeof patch.startWithWindows === 'boolean') clean.startWithWindows = patch.startWithWindows;
-  // Dictation (Ctrl + Win): set here, it wins over the install's half of the 0.1.37 test.
+  // Dictation (Ctrl + Win, or Option+Shift+D on a Mac): set here, it wins over the install's half of the 0.1.37 test.
   if (typeof patch.dictation === 'boolean') clean.dictation = patch.dictation;
+  // Schoolwork: level, rules, text size. Only what rules.js knows is ever kept.
+  if (patch.tutor && typeof patch.tutor === 'object') clean.tutor = school.normalize({ ...store.getSettings().tutor, ...patch.tutor });
   // The feed titles the focus guard closes: short words, at most 20, deduplicated.
   if (Array.isArray(patch.focusGuardFeeds) || typeof patch.focusGuardFeeds === 'string') clean.focusGuardFeeds = normalizeFeeds(patch.focusGuardFeeds);
-  // The Knot's voice: the system one, or a named local voice (companion/src/voice).
-  if (patch.voice === 'system' || patch.voice === 'fable') clean.voice = patch.voice;
+  // The voice: the system one, '' for the one the app ships with, or a named one (companion/src/voice/catalog.js).
+  if (patch.voice === 'system' || patch.voice === '' || VOICES[patch.voice]) clean.voice = patch.voice;
   // The microphone (Settings, Voice): a device id and its name, '' for the Windows default.
   for (const key of ['micDeviceId', 'micDeviceLabel']) if (typeof patch[key] === 'string' && patch[key].length <= 512) clean[key] = patch[key];
-  // What writes down a finished sentence: unset or parakeet means Parakeet once installed, whisper keeps Whisper (companion/src/voice/parakeet.js).
+  // What writes down a finished sentence: unset or whisper means the built-in Whisper, parakeet means Parakeet once installed (companion/src/voice/parakeet.js).
   if (patch.speechModel === 'whisper' || patch.speechModel === 'parakeet') clean.speechModel = patch.speechModel;
-  if (patch.apiKeys && typeof patch.apiKeys === 'object') {
-    clean.apiKeys = {};
-    for (const key of ['typesafe','gemini','anthropic','openai','nvidia']) if (typeof patch.apiKeys[key] === 'string' && patch.apiKeys[key].length <= 4096) clean.apiKeys[key] = patch.apiKeys[key].trim();
-    // The answer provider follows the key just pasted; a Gemini key wins because
-    // it is the free one, an Anthropic key takes over only when no Gemini key exists.
-    const current = store.getSettings().apiKeys || {};
-    if (clean.apiKeys.gemini) clean.provider = 'gemini';
-    else if (clean.apiKeys.anthropic && !current.gemini) clean.provider = 'anthropic';
-    else if (clean.apiKeys.gemini === '' && (clean.apiKeys.anthropic || current.anthropic) && store.getSettings().provider === 'gemini') clean.provider = 'anthropic';
-  }
   if (Number.isFinite(patch.audioRetentionDays)) clean.audioRetentionDays = Math.max(1, Math.min(365, Math.round(patch.audioRetentionDays)));
   if (['tl','tr','bl','br'].includes(patch.knotCorner)) clean.knotCorner = patch.knotCorner;
   if (patch.knotDisplayId === null || screen.getAllDisplays().some(d => d.id === patch.knotDisplayId)) clean.knotDisplayId = patch.knotDisplayId;
   companion.setSettings(clean);
   if (typeof clean.startWithWindows === 'boolean') applyAutostart(clean.startWithWindows);
-  if (clean.apiKeys && Object.prototype.hasOwnProperty.call(clean.apiKeys, 'anthropic')) mirrorAnthropicKey(clean.apiKeys.anthropic);
-  // A pasted key counts as key_connected (the provider name only, never the key).
-  for (const [provider, value] of Object.entries(clean.apiKeys || {})) if (value) stats.keyConnected(provider);
-  // A key pasted after publik's paywall takes over the answers (see answerWithOwnKey).
-  if (paywallMet && Object.values(clean.apiKeys || {}).some(Boolean) && answerWithOwnKey()) { try { companion.ownKeyTookOver(); } catch (_) { /* the Knot's word only */ } }
-  // The stats switch is the one setting the stats module writes itself: off
-  // sends a last stats_off first, so it is not part of the plain patch above.
-  if (typeof patch.sendStats === 'boolean') stats.setEnabled(patch.sendStats);
-  scheduleSync();
   return publicSettings();
-}
-// The checklist: one short call per key, so a person knows which one is
-// wrong before the Knot has to fail in front of them. Errors are clipped and
-// never echo the key.
-function scrub(text, keys) {
-  let out = String(text || '').slice(0, 400);
-  for (const k of keys) if (k && k.length > 6) out = out.split(k).join('[key]');
-  return out;
 }
 async function timed(fn) {
   const t0 = Date.now();
   try { const r = await fn(); return { ok: r === true || (r && r.ok !== false && !r.error), ms: Date.now() - t0, error: r && r.error ? String(r.error) : '' }; }
   catch (e) { return { ok: false, ms: Date.now() - t0, error: String((e && e.message) || e) }; }
 }
-async function testKeys(which) {
-  const s = store.getSettings();
-  const keys = Object.values(s.apiKeys || {});
-  const jev = require('../companion/src/reflex/jev');
-  const ping = provider => async () => {
-    // ownKey: test the key itself, even while publik answers the asks (0.1.36; it pinged publik).
-    const llm = createLLM({ ...s, provider, smart: false }, { ownKey: true });
-    if (!llm.ready) return { error: 'no key' };
-    const text = await llm.complete({ system: 'Reply with exactly the word OK.', turns: [{ role: 'user', text: 'ping' }], maxTokens: 8 });
-    return /ok/i.test(String(text)) ? { ok: true } : { ok: true, error: '' };
-  };
-  const tests = {
-    typesafe: () => jev.ready() ? timed(() => jev.systemOne({ state: { ping: 'ping' }, questions: { ok: jev.noul('Is the state a ping?') }, timeoutMs: 4000, retries: 0 })) : { ok: false, ms: 0, error: 'no key' },
-    gemini: () => s.apiKeys.gemini ? timed(ping('gemini')) : { ok: false, ms: 0, error: 'no key' },
-    nvidia: () => s.apiKeys.nvidia ? timed(ping('nvidia')) : { ok: false, ms: 0, error: 'no key' },
-    anthropic: () => s.apiKeys.anthropic ? timed(ping('anthropic')) : { ok: false, ms: 0, error: 'no key' },
-    cli: async () => (await ai.status()).cli ? timed(() => ai.testConnection()) : { ok: false, ms: 0, error: 'not installed' },
-  };
-  // One row at a time: Claude Code alone takes seconds, and a missing key
-  // should answer at once.
-  const names = tests[which] ? [which] : Object.keys(tests);
-  const out = {};
-  // Each failure gets one plain sentence (Apple review fix 4); the scrubbed raw
-  // text stays as `error` for the Details line.
-  for (const k of names) { out[k] = await tests[k](); out[k].error = scrub(out[k].error, keys); if (!out[k].ok && out[k].error) out[k].message = getStarted.plainKeyError(k, out[k].error); }
-  return out;
+// "Test it" in Settings: one real answer proves the CLI is installed and signed in.
+async function testPlan(id) {
+  let said = null;
+  const r = await timed(async () => { said = await ai.testConnection(id); return said; });
+  if (!r.ok) r.message = plainAskError(said ? failureText(said) : r.error);
+  return { ...r, plan: said && said.plan };
 }
-// Get started, step 1. Claude Code: one real answer through the pool proves it
-// is installed and signed in. Gemini: the pasted key answers one word before it
-// is saved, so a bad key never becomes the answer source.
-function withTimeout(promise, ms, label) {
-  let timer;
-  return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(label + ' timed out')), ms); })]).finally(() => clearTimeout(timer));
+// "What Pip runs on" in Settings: each plan with its state and what the person is told about it.
+async function planPanel() {
+  const { current, plans } = await ai.plans();
+  const words = ({ title, tool, short, free, company, needs, size }) => ({ title, tool, short, free, company, needs, size });
+  return { current, plans: plans.map(p => ({ ...p, ...words(PLANS[p.id]), message: p.error ? plainAskError(failureText({ error: p.error, plan: p.id })) : '' })) };
+}
+function planId(id) { if (!PLANS[id]) throw new Error('Unknown plan.'); return id; }
+function selectPlan(id) { companion.setSettings({ plan: ai.setPlan(planId(id)) }); }
+async function usePlan(id) { selectPlan(id); return planPanel(); }
+async function setupOpenCode(progress, { download = false } = {}) {
+  const result = await ai.setupOpenCode(text => {
+    if (progress) progress(text);
+    send('home:free-progress', text);
+  }, selectPlan, { download });
+  send('home:free-progress', null);
+  if (result.error) return { ok: false, message: plainAskError(failureText(result)) };
+  return result;
+}
+async function planTerminal(id, what) {
+  if (!['install', 'update', 'signIn'].includes(what)) throw new Error('Unknown step.');
+  const r = await ai.inTerminal(planId(id), what, file => shell.openPath(file));
+  if (r.help) await shell.openExternal(r.help);
+  if (!r.ok) throw new Error('I could not open Terminal.');
+  return r;
+}
+async function planSignIn(id) {
+  const r = await ai.signIn(planId(id), { openUrl: url => shell.openExternal(url) });
+  return { ok: !!r.ok, canceled: r.error === 'aborted', message: r.ok || r.error === 'aborted' ? '' : 'The sign-in did not finish. Try again, or sign in with Terminal.' };
 }
 function handle(channel, fn) {
   ipcMain.handle(channel, (event, ...args) => {
@@ -407,32 +193,16 @@ function handle(channel, fn) {
   });
 }
 function registerHomeIpc() {
-  // The first window paints the stats notice: one step, counted once.
-  // Who answers, publik or the person's own key (Settings, Keys). Only in a publik build.
-  handle('home:publik:choice', (choice) => { if (publik) { publik.setChoice(String(choice || '')); stats.aiSource(publik.choice()); } return { choice: publik ? publik.choice() : null }; });
-  // Which publik account this computer is signed in as, and the way out of it (Settings, Keys).
-  // Signing out forgets this computer's publik key and starts Nūs again, at Sign in with publik.
-  handle('home:publik:who', async () => (publik ? publik.who() : null));
-  handle('home:publik:signout', () => {
-    if (!publik || !publik.signOut()) return { ok: false };
-    setTimeout(() => { app.relaunch(); app.quit(); }, 900);
-    return { ok: true };
-  });
-  handle('home:status', async () => ({ ...companion.status(), ai: await ai.status(), llmReady: createLLM(store.getSettings()).ready, publik: publik ? { on: true, choice: publik.choice() } : { on: false }, version: companionVersion(),
-    ...(stats.status().firstRun ? (stats.onboardingStep('stats_notice_seen'), {}) : {}),
-    hotkeys: { ptt: companion.status().ptt.accelerator, assist: store.getSettings().shortcuts.assist, ...(process.platform === 'darwin' ? { select: 'Control+Shift+T', toggle: 'Control+Shift+Space', panic: 'Control+Shift+X' } : { select: 'Ctrl+Shift+T', toggle: 'Ctrl+Shift+Space', panic: 'Ctrl+Shift+X' }) },
+  handle('home:status', async () => ({ ...companion.status(), ai: await ai.status(), version: companionVersion(),
+    hotkeys: { ptt: companion.status().ptt.accelerator, assist: store.getSettings().shortcuts.assist, ...(process.platform === 'darwin' ? { select: 'Control+Shift+T', toggle: 'Control+Shift+P', panic: 'Control+Shift+X' } : { select: 'Ctrl+Shift+T', toggle: 'Ctrl+Shift+Space', panic: 'Ctrl+Shift+X' }) },
     displays: screen.getAllDisplays().map(d => ({ id: d.id, label: d.label || d.size.width + ' × ' + d.size.height })),
     contentProtection: companion.status().captureHidden !== false,
     captureForcedOff: Boolean(process.env.JARVIS_NO_PROTECT || process.env.NUS_NO_PROTECT),
-    stats: stats.status(),
     usage: companion.usage ? companion.usage(1) : null,
-    update: (() => { const u = updateState(); if (u.available && !u.dismissed) stats.updateOffered('card', u.available.version); return u; })(),
     voice: companion.voiceStatus ? companion.voiceStatus() : null,
-    speech: companion.speechStatus ? companion.speechStatus() : null,
-    assignmentSpend: solveBudget.summary(process.env.NUS_ASSIGNMENT_BUDGET_FILE || path.join(userData, 'companion', 'assignment-budget.json')) }));
+    speech: companion.speechStatus ? companion.speechStatus() : null }));
   handle('home:settings:get', publicSettings);
   handle('home:settings:set', settingsPatch);
-  // "Where did you hear about Nūs?": one click, one event, then the row is gone for good.
   // Share my week: the picture the dashboard drew, to the clipboard and to
   // Pictures\Nūs. Only a PNG data URL is accepted; nothing is uploaded.
   handle('home:share-card', dataUrl => {
@@ -443,38 +213,18 @@ function registerHomeIpc() {
     if (img.isEmpty()) return { ok: false };
     clipboard.writeImage(img);
     let file = '';
-    try { const dir = path.join(app.getPath('pictures'), 'Nūs'); fs.mkdirSync(dir, { recursive: true }); file = path.join(dir, 'my-week-' + new Date().toISOString().slice(0, 10) + '.png'); fs.writeFileSync(file, img.toPNG()); } catch (_) { file = ''; }
-    stats.hookUsed('share_card');
+    try { const dir = path.join(app.getPath('pictures'), 'Just Click'); fs.mkdirSync(dir, { recursive: true }); file = path.join(dir, 'my-week-' + new Date().toISOString().slice(0, 10) + '.png'); fs.writeFileSync(file, img.toPNG()); } catch (_) { file = ''; }
     return { ok: true, file };
   });
-  handle('home:my-nus', () => { const s = companion.myNus(); stats.hookShown('my_nus'); return s; });
-  handle('home:stats:source', source => { stats.sourceAnswer(String(source || 'skipped')); return stats.status(); });
-  handle('home:keys:test', which => testKeys(String(which || '')));
-  // Feedback page: the person's words, a kind, and an optional reply address,
-  // sent (or queued) on Send. Nothing else from the app rides along.
-  handle('home:feedback:send', p => feedback.submit({ message: String((p && p.message) || ''), kind: String((p && p.kind) || 'other'), email: String((p && p.email) || ''), collector: 'home' }));
-  handle('home:feedback:status', () => feedback.status());
-  // The contact card (companion/src/contact.js): one ask for an email after something worked.
-  // The address goes through the feedback pipe to Pranav's notes; it is never logged here.
-  handle('home:contact:status', () => companion.contactStatus());
-  handle('home:contact:give', email => companion.contactGive(String(email || '').slice(0, 200)));
-  handle('home:contact:decline', () => companion.contactDecline());
-  // The optional account: Sign in with Google resolves when the browser comes
-  // back (or the five minute attempt ends); Home stays usable meanwhile.
-  handle('home:account:status', accountState);
-  handle('home:account:signin', async () => {
-    const r = await getAccount().signIn();
-    if (r.ok) { openHome(); getLink().forget(); await getLink().link().catch(() => {}); await getEntitlement().refresh().catch(() => {}); }
-    return { ...accountState(), error: r.ok || r.cancelled ? '' : r.error };
-  });
-  handle('home:account:cancel', () => { getAccount().cancelSignIn(); return accountState(); });
-  handle('home:account:signout', async () => { await getAccount().signOut(); getEntitlement().clear(); return accountState(); });
-  handle('home:account:unlink', async () => { await getLink().unlink(); return accountState(); });
-  handle('home:account:link', async () => { getLink().forget(); await getLink().link(); return accountState(); });
-  handle('home:account:sync', async on => { await getSync().setOn(on === true); return accountState(); });
-  handle('home:account:sync-now', async () => { await getSync().sync(); return accountState(); });
-  handle('home:account:delete', async () => { const r = await getLink().deleteAccount(); if (r.ok) { await getSync().setOn(false); getEntitlement().clear(); } return { ...accountState(), deleted: r.ok, error: r.ok ? '' : r.error }; });
-  handle('home:account:dismiss', () => { api.setPreference('account_offer_dismissed', true); return accountState(); });
+  handle('home:my-nus', () => companion.myNus());
+  handle('home:plan:free', download => setupOpenCode(null, { download: download === true }));
+  handle('home:plan:free-cancel', () => ai.cancelOpenCode());
+  handle('home:plan:test', id => testPlan(planId(id)));
+  handle('home:plans', planPanel);
+  handle('home:plan:use', usePlan);
+  handle('home:plan:terminal', planTerminal);
+  handle('home:plan:sign-in', planSignIn);
+  handle('home:plan:sign-in-cancel', id => { ai.cancelSignIn(planId(id)); return { ok: true }; });
   // The tour (companion/src/tour.js): where it stands, start it, or skip it for good.
   handle('home:tasks:list', () => companion.tasksHome());
   handle('home:task:action', p => companion.taskAction(p));
@@ -492,9 +242,9 @@ function registerHomeIpc() {
     const picked = await dialog.showOpenDialog(home, { properties: ['openDirectory'] });
     if (picked.canceled || !picked.filePaths[0]) return { canceled: true };
     const root = fs.realpathSync(picked.filePaths[0]);
-    const file = path.resolve(root, 'nus-session-' + session.id + '-' + Date.now() + '.md');
+    const file = path.resolve(root, 'just-click-session-' + session.id + '-' + Date.now() + '.md');
     if (!inside(root, file) || path.dirname(file) !== root) throw new Error('Export is outside the chosen folder.');
-    const text = '# ' + (session.title || 'Nūs Companion session') + '\n\n' + session.started_at + '\n\n' + api.listCompanionMessages(session.id).map(m => '**' + m.channel + '** (' + m.ts + ')\n\n' + m.text).join('\n\n');
+    const text = '# ' + (session.title || 'Just Click session') + '\n\n' + session.started_at + '\n\n' + api.listCompanionMessages(session.id).map(m => '**' + m.channel + '** (' + m.ts + ')\n\n' + m.text).join('\n\n');
     fs.writeFileSync(file, text + '\n', { encoding: 'utf8', flag: 'wx' });
     return { ok: true, path: file };
   });
@@ -521,7 +271,7 @@ function registerHomeIpc() {
   handle('home:recall:forget', () => companion.recallForgetChats());
   // The Knot's own voice: where it stands, and the one-time model download.
   handle('home:voice:status', () => companion.voiceStatus());
-  handle('home:voice:install', name => companion.voiceInstall(String(name || 'fable')));
+  handle('home:voice:install', name => companion.voiceInstall(name ? String(name) : undefined));
   // Parakeet, the optional speech model: where it stands, and its one-time download.
   handle('home:speech:status', () => companion.speechStatus());
   handle('home:speech:install', () => companion.speechInstall());
@@ -587,12 +337,16 @@ function registerHomeIpc() {
   handle('home:folders:toggle', (id, enabled) => folders.toggle(String(id), enabled));
   handle('home:folders:reindex', id => folders.reindex(String(id)));
   handle('home:intents', () => INTENTS);
-  handle('home:ptt:set', value => { const r = companion.setPttShortcut(value); scheduleSync(); return r; });
-  handle('home:open-external', url => { if (!ALLOWED_EXTERNAL.has(url) && !/^https:\/\/github\.com\/potlakai\/nus-desktop\/releases(\/|$)/.test(String(url))) throw new Error('Link is not allowed.'); return shell.openExternal(url); });
-  // The newer-version card: check now, or hide it for this version.
-  handle('home:update:check', () => (WINDOWS ? getUpdateCheck().check(true) : getUpdateCheck().state()));
-  handle('home:update:dismiss', () => getUpdateCheck().dismiss());
-  handle('home:update:run', () => { getOneClick().run(); return updateState(); });
+  handle('home:ptt:set', value => companion.setPttShortcut(value));
+  handle('home:ptt:record', on => companion.recordPtt(on));
+  handle('home:open-external', url => { if (!ALLOWED_EXTERNAL.has(url)) throw new Error('Link is not allowed.'); return shell.openExternal(url); });
+  handle('home:update', () => updates.state());
+  handle('home:update:do', action => {
+    const actions = { check: () => updates.look(), get: () => { updates.get(); return updates.state(); }, cancel: () => updates.cancel(), install: installUpdate,
+      page: async () => { const { page } = updates.state(); await shell.openExternal(page); return updates.state(); } };
+    if (!Object.hasOwn(actions, action)) throw new Error('Unknown update step.');
+    return actions[action]();
+  });
   handle('home:map:get', () => { const p = api.getPreferences(); return { layout: p.companion_map_layout || {}, viewport: p.companion_map_viewport || null }; });
   handle('home:map:set', (key, value) => {
     if (!['companion_map_layout','companion_map_viewport'].includes(key) || !value || typeof value !== 'object' || JSON.stringify(value).length > 150000) throw new Error('Invalid map preference.');
@@ -600,104 +354,110 @@ function registerHomeIpc() {
     if (key.endsWith('viewport') ? !(finite(value.offsetX) && finite(value.offsetY) && value.scale >= .2 && value.scale <= 2) : !Object.values(value).every(p => p && finite(p.x) && finite(p.y))) throw new Error('Invalid map coordinates.');
     api.setPreference(key, value); return { ok: true };
   });
-  handle('home:control', action => {
-    const actions = { show: () => companion.show(), hide: () => companion.hide(), tutorial: () => companion.startTour() };
+  handle('home:control', async action => {
+    const actions = { show: () => companion.show(), hide: () => companion.hide(), tutorial: () => companion.startTour(),
+      restart: () => { setImmediate(() => leave.restart()); return companion.status(); }, quit: () => { setImmediate(() => app.quit()); return companion.status(); },
+      stop: () => companion.stop(), off: () => companion.disable(), on: () => companion.enable(), pause: () => companion.pause() };
     // "Move the Knot to" a corner: it travels there and remembers the spot.
     for (const corner of ['tl', 'tr', 'bl', 'br']) actions['move-' + corner] = () => { companion.moveKnot({ corner }); return companion.status(); };
-    if (!actions[action]) throw new Error('Unknown control.'); return actions[action]();
+    if (!actions[action]) throw new Error('Unknown control.'); const s = await actions[action](); return { ...s, ai: await ai.status() };
   });
 }
-const guardQuit = createQuitGuard({ flush: () => databaseReady ? api.flushPersist() : { ok: true },
-  ask: async outcome => { const result = await dialog.showMessageBox({ type: 'warning', title: 'Nūs Companion could not save', message: 'Your latest changes have not been saved.', detail: outcome.message || 'Keep the app open and check available disk space.', buttons: ['Keep open','Quit without saving'], defaultId: 0, cancelId: 0 }); return result.response === 1 ? 'quit_without_saving' : 'stay'; },
+let examStarting = false;
+const guardQuit = createQuitGuard({ must: () => examStarting, log: m => console.log('[quit] ' + m), flush: () => databaseReady ? api.flushPersist() : { ok: true },
+  ask: async outcome => { const result = await dialog.showMessageBox({ type: 'warning', title: 'Just Click could not save', message: 'Your latest changes have not been saved.', detail: outcome.message || 'Keep the app open and check available disk space.', buttons: ['Keep open','Quit without saving'], defaultId: 0, cancelId: 0 }); if (result.response !== 1) leave.stayed(); return result.response === 1 ? 'quit_without_saving' : 'stay'; },
   retryQuit: () => setImmediate(() => app.quit()) });
+// New versions (src/update): found once a day, downloaded when asked, put in place after everything has closed.
+let updatePhase = '';
+const updates = createUpdates({ version: companionVersion(), dir: path.join(userData, 'updates'), keys: require('./update/key').KEYS, packaged: app.isPackaged,
+  osVersion: process.getSystemVersion(), fetch: (url, o) => net.fetch(url, o), track: children.track, log: m => console.log('[update] ' + m),
+  auto: () => !SMOKE && Boolean(companion?.isEnabled()) && store.getSettings().updateChecks !== false,
+  onState: s => {
+    send('home:update', s);
+    if (s.phase + s.version === updatePhase) return;
+    updatePhase = s.phase + s.version;
+    companion?.updateChanged();
+    // Pip says it once for each version, and only when nothing else is going on.
+    if (s.phase === 'available' && !home?.isFocused() && api.getPreferences().update_told !== s.version && companion?.updateWord(s.version)) api.setPreference('update_told', s.version);
+  } });
+async function installUpdate() {
+  const s = updates.state();
+  if (s.phase !== 'ready') return s;
+  // This copy keeps its permissions from version to version and the new one would not: never by accident.
+  if (s.permissions === 'lost') {
+    const r = await dialog.showMessageBox({ type: 'warning', title: 'Just Click', message: 'This update would reset your Mac permissions.',
+      detail: 'Version ' + s.version + ' is signed differently from this copy. You would have to allow the screen, microphone and Accessibility again. Your settings and notes stay.', buttons: ['Update anyway', 'Not now'], defaultId: 1, cancelId: 1 });
+    if (r.response !== 0) return s;
+  }
+  setImmediate(() => leave.restartToUpdate());
+  return s;
+}
+const leave = createLeave({ app, log: m => console.log(m),
+  install: o => updates.install(o),
+  beforeRestart: () => companion?.beforeRestart(),
+  place: { get: () => databaseReady && api.getPreferences().tour_resume, set: v => { if (databaseReady) api.setPreference('tour_resume', v); } },
+  hide: () => companion?.leaveScreen(),
+  endHelpers: () => {
+    try { companion?.unregisterShortcuts(); } catch { /* shortcuts end with the app */ }
+    ai.shutdown();
+    children.endAll();
+    // What stopping just changed is saved too; the quit guard saved everything before it.
+    if (databaseReady) api.flushPersist();
+  } });
+// Only one copy runs at a time, and the first one wins. Opening a newer copy used to bring back the old
+// one without a word, so a new build looked as if it had changed nothing (2026-12-25).
+let askingCopy = false;
+async function otherCopy(exe) {
+  if (askingCopy) return;
+  askingCopy = true;
+  try {
+    const place = p => (/^(.+?\.app)\//.exec(p) || [, p])[1];
+    const r = await dialog.showMessageBox({ type: 'question', title: 'Just Click', message: 'Another copy of Just Click is already open.',
+      detail: 'Open now: ' + place(process.execPath) + '\n\nYou just opened: ' + place(exe), buttons: ['Switch to the one I just opened', 'Keep this one'], defaultId: 0, cancelId: 1 });
+    if (r.response === 0) leave.restart(exe); else openHome();
+  } finally { askingCopy = false; }
+}
 // Proctored exams: say it once, then close. The box is not waited on because
 // a lockdown browser can cover it; the quit happens either way.
 function standDown(name) {
-  console.log('[nus-companion] ' + name + ' is open, standing down');
-  noteExit('exam');
+  console.log('[just-click] ' + name + ' is open, standing down');
+  examStarting = true;
+  leave.stayed();   // a restart that waits on a save question must not open Just Click again
+  updates.hold();
   try { companion?.hide(); companion?.unregisterShortcuts(); } catch {}
   dialog.showMessageBox({ type: 'info', buttons: ['OK'], ...EXAM_MESSAGE }).then(() => app.quit(), () => app.quit());
   setTimeout(() => app.quit(), 8000);
 }
-const examGuard = createExamGuard({ onExam: standDown });
-app.on('before-quit', event => { if (companion?.isCapturing()) companion.setCapturing(false); guardQuit(event); });
-// will-quit: the session's minutes go out before the process ends. stats.stop()
-// resolves within about a second whatever the network does; the quit is held
-// once, for that long at most, then the process exits. A second app.quit()
-// after a prevented will-quit is ignored by Electron and left the process
-// running; before-quit and will-quit have both run by then, so exit is safe.
-// 0.1.38: why this run is ending, for the app_exit row (stats.js EXIT_REASONS).
-// The first reason given stands: Quit Nūs, an update, an exam. Windows signing
-// out or shutting down is sent the moment it is known (session-end), because
-// the process may not live to reach will-quit.
-let exitReason = '';
-function noteExit(reason) { if (!exitReason) exitReason = String(reason || ''); }
-app.on('browser-window-created', (_event, w) => {
-  try { w.on('session-end', () => { noteExit('shutdown'); stats.exit('shutdown').catch(() => {}); }); } catch { /* Windows only */ }
-});
-let quitFlushed = false;
-app.on('will-quit', event => {
-  companion?.unregisterShortcuts();
-  if (quitFlushed) return;
-  quitFlushed = true;
-  event.preventDefault();
-  stats.stop(SMOKE ? '' : exitReason || 'other').catch(() => {}).finally(() => app.exit(0));
-});
+const examGuard = createExamGuard({ onExam: standDown, enabled: () => store.getSettings().examShutoff !== false });
+app.on('before-quit', event => { if (companion?.isCapturing()) companion.setCapturing(false); if (guardQuit(event)) leave.leaving(); });
+// Quitting ends every process this app started (src/children.js), a running answer included.
+app.on('will-quit', () => leave.finish());
 app.on('window-all-closed', () => {});
 app.on('activate', () => { if (databaseReady) openHome(); });
 app.whenReady().then(async () => {
-  if (UNINSTALLED) {
-    // At most 4 s, whatever the network does; the uninstaller waits 8 s at most.
-    const done = () => app.exit(0);
-    setTimeout(done, 4000);
-    stats.exit('uninstall').catch(() => {}).finally(done);
-    return;
-  }
   const exam = await examGuard.check();
   if (exam) { standDown(exam); return; }
-  // Publik's gate: before any screen the Companion owns (the Knot, the dashboard, the tour).
-  // There is no way past it but signing in; PUBLIK_SELF_TEST=1 prints the module's line and exits.
-  // Nūs's own anonymous stats start before the gate (contract amendment f, 2026-11-11): install on
-  // the first run ever, app_open now and once a day from the tray. So an install that never gets
-  // through the gate is still an install. Never awaited: a slow or missing network must not hold
-  // anything up. --autostart is the argument Windows passes when it starts Nus at sign-in.
-  if (!SMOKE) stats.boot({ via: process.argv.includes('--autostart') ? 'login' : 'manual' });
-  // Fable comes with Nūs (resources/voice). Its engine loads now, while the person is on the sign-in
-  // window, so the Knot's first word is already Fable. One instance, handed to the companion.
+  // The voice comes with the app (resources/voice). Its engine loads now, so Pip's first word is already in it. One instance, handed to the companion.
   if (!SMOKE) {
     try {
       const { createVoice } = require('../companion/src/voice');
       global.__nusVoice = createVoice({ userData, settings: { get: () => store.getSettings() }, log: (m) => console.log('[voice]', m) });
       const st = global.__nusVoice.status();
       console.log('[voice] at start: ' + st.voice + (st.installed ? ', on disk at ' + global.__nusVoice.modelDir() : ', not on disk'));
-      if (st.installed && st.voice !== 'system') { const t0 = Date.now(); global.__nusVoice.warm().then(() => console.log('[voice] Fable loaded ' + (Date.now() - t0) + ' ms after start, ready ' + global.__nusVoice.status().ready)); }
+      if (st.installed && st.voice !== 'system') { const t0 = Date.now(); global.__nusVoice.warm().then(() => console.log('[voice] loaded ' + (Date.now() - t0) + ' ms after start, ready ' + global.__nusVoice.status().ready)); }
     } catch (e) { console.log('[voice] at start: ' + e.message); }
   }
-  if (publik) {
-    // The gate window tells the stats which screen is up and which button was pressed (counts
-    // only, nothing from publik). Closing it quits; will-quit then sends signin_closed.
-    const ui = gateUi = require('../companion/src/publik/gate-window').createGateUI({ updating: fs.existsSync(path.join(userData, 'companion-settings.json')), icon: path.join(__dirname, '..', 'companion', 'tray-icon.png'),
-      onScreen: gateCount.screen, onPress: gateCount.press, onPlan: gateCount.plan, onNoKey: gateCount.noKey,
-      // A key saved on this computer means "Use my own key" has something to answer with.
-      hasOwnAnswer: () => anyKeySaved() });
-    // 0.1.31: a person who signed in on this computer before gets in when publik does not answer
-    // (companion/src/publik/offline-pass.js). Anyone else meets publik's gate exactly as before.
-    const gate = await require('../companion/src/publik/offline-pass').passGate({ ensureSignedIn: (gateUi) => publik.module.ensureSignedIn(gateUi), ui, signedInBefore: publik.signedInBefore,
-      onBack: () => console.log('[publik] reachable again: signed in in the background') });
-    if (gate.offline) { console.log('[publik] no answer (' + gate.offline + '): opened for a person who signed in here before'); gateCount.screen('unreachable'); }
-    ui.close(); gateUi = null;
-    const signed = gate.signed || { choice: publik.choice() };
-    gateCount.passed(signed && signed.choice);
-  }
-  if (WINDOWS) examGuard.watch();
+  examGuard.watch();
   const database = await open(path.join(userData, 'data'));
   databaseReady = true;
-  secrets.init(userData); sttLocal.init({ userData });
+  sttLocal.init({ userData });
   folders = createFolders({ api, database, userData, onProgress: value => send('home:indexing', value) });
-  companion = companionApp.initCompanion({ standalone: true, desktopComplete: (p,o) => ai.complete(p, require('../companion/src/computer-words').paramsWithComputer(o || {})), desktopWarm: o => ai.warm(o),
-    audioRoot: () => path.join(userData,'companion','audio'), showDesktop: openHome,
-    showFeedback: () => { const w = openHome(); const go = () => send('home:view', { view: 'feedback' }); if (w.webContents.isLoading()) w.webContents.once('did-finish-load', go); else go(); },
+  ai.setPlan(store.getSettings().plan);
+  companion = companionApp.initCompanion({ standalone: true, desktopComplete: (p,o) => ai.complete(p, require('../companion/src/computer-words').paramsWithComputer(o || {})), desktopWarm: o => ai.warm(o), canLookup: () => ai.canLookup(), desktopLookup: (q,o) => ai.lookup(q,o), stopAnswers: () => ai.stopAll(), setAnswersEnabled: on => ai.setEnabled(on),
+    audioRoot: () => path.join(userData,'companion','audio'), showDesktop: openHome, restartApp: () => leave.restart(), updateState: () => updates.state(), installUpdate,
     showMyNus: () => { const w = openHome(); const go = () => send('home:view', { view: 'mynus' }); if (w.webContents.isLoading()) w.webContents.once('did-finish-load', go); else go(); },
+    // Home, with the introduction as the one thing to do (companion/index.js tourAfterPerms).
+    showIntro: invite => { const w = openHome(); const go = () => send('home:view', { view: 'start', invite: invite === true }); if (w.webContents.isLoading()) w.webContents.once('did-finish-load', go); else go(); },
     showSettings: section => { const w = openHome(); const go = () => send('home:view', { view: 'settings', section: String(section || '') }); if (w.webContents.isLoading()) w.webContents.once('did-finish-load', go); else go(); },
     onCapturePolicy: () => { /* the dashboard stays visible to shares; the Knot alone follows the switch */ },
     onVoiceState: s => send('home:voice', s),
@@ -706,47 +466,14 @@ app.whenReady().then(async () => {
     onRecall: panel => send('home:recall', panel),
     onStateChange: s => send('home:state',s), getDesktopState: lifestyleSnapshot, folderContext: q => folders.context(q),
     // The dashboard's live view: a setting changed anywhere, a task moved, the pill's word.
-    onSettingsChanged: () => { send('home:settings', publicSettings()); scheduleSync(); },
+    onSettingsChanged: () => { send('home:settings', publicSettings()); },
     onTaskEvent: p => send('home:tasks', p),
     onKnotWord: w => send('home:knot', w),
-    onAsk: ({ mode, feature, outcome }) => {
-      stats.ask(mode, feature, outcome);
-    },
-    // Contract amendment 2026-11-06 (e): a task that really worked, and a day
-    // the person actually used Nus (not just left it running).
-    onWin: feature => stats.win(feature),
-    onEngaged: () => stats.engaged(),
-    // Dictation (0.1.37): its own feature name, never a first ask or a first win,
-    // and the install id that picks which half of the test this install is in.
-    onDictation: outcome => stats.dictation(outcome),
-    // 0.1.40 (tenth edition): how long an answered ask took, and how long since the one before.
-    onAskSpeed: ({ feature, ms, gapMs }) => stats.askSpeed(feature, ms, gapMs),
-    installId: () => stats.installId(),
-    onAiReady: p => stats.aiReady(p),
-    // 0.1.22: the error bubble's "Switch to publik" (the person's own key stopped answering).
-    publikSwitch: () => {
-      if (!publik || !publik.canSwitch()) return false;
-      publik.setChoice('publik'); stats.aiSource(publik.choice());
-      send('home:settings', publicSettings());
-      return publik.choice() === 'publik';
-    },
-    // 0.1.35: publik's paywall was met, and its "Use my own key" button.
-    publikPaywall: () => { if (publik && publik.active()) paywallMet = true; },
-    publikOwnKey: () => {
-      if (!publik || !publik.active()) return 'no';
-      paywallMet = true;
-      return answerWithOwnKey() ? 'switched' : 'needs_key';
-    },
-    onExit: reason => noteExit(reason),
-    onHookShown: h => stats.hookShown(h),
-    onHookUsed: h => stats.hookUsed(h),
-    nudgeGroup: () => stats.nudgeGroup(),
     autostart: { enabled: () => store.getSettings().startWithWindows === true, set: on => settingsPatch({ startWithWindows: !!on }) },
     // The tour (companion/src/tour.js): its preferences, its state for Home, and
     // the Home window's own Settings button for the guide demo with no AI set up.
     tourPrefs: { get: () => api.getPreferences(), set: (k, v) => api.setPreference(k, v) },
     onTourState: s => send('home:tour', s),
-    onContact: s => send('home:contact', s),
     tourHomeTarget: async () => {
       const w = openHome();
       if (w.webContents.isLoading()) await new Promise(r => w.webContents.once('did-finish-load', r));
@@ -756,12 +483,10 @@ app.whenReady().then(async () => {
       const cb = w.getContentBounds(), off = o => ({ x: cb.x + o.x, y: cb.y + o.y, w: o.w, h: o.h });
       return { button: off(r.button), rail: off(r.rail || r.button) };
     },
-    // Card 7: who answers, as this process knows it (Claude Code on the path,
-    // or a saved key that createLLM accepts), and the same one-word key check
-    // the dashboard's Keys card runs.
-    tourAi: async () => ({ cli: !!(await ai.status()).cli, key: createLLM(store.getSettings()).ready, publik: !!(publik && publik.active()) }),
-    tourTestKey: which => testKeys(String(which || '')),
-    tourSaveKey: (kind, key) => settingsPatch({ apiKeys: { [kind]: String(key || '') } }),
+    // Card 7: is there a plan to answer with, and the same one-word test Settings runs.
+    tourAi: () => ai.status(),
+    tourTestPlan: () => testPlan(),
+    freeOption: ai.freeOption, setupOpenCode, cancelOpenCode: ai.cancelOpenCode,
     // Card 10: the dashboard on the far side of the screen from the Knot, and
     // where its rail buttons are, in screen pixels, so the Knot can point.
     tourDashboard: async ({ side, narrow, views } = {}) => {
@@ -772,46 +497,26 @@ app.whenReady().then(async () => {
       w.setBounds({ x, y, width, height });
       if (w.webContents.isLoading()) await new Promise(r => w.webContents.once('did-finish-load', r));
       await new Promise(r => setTimeout(r, 450));
-      const names = Array.isArray(views) && views.length ? views : ['saved', 'map', 'folders', 'settings'];
+      const names = Array.isArray(views) && views.length ? views : ['start', 'saved', 'folders', 'settings'];
       const r = await w.webContents.executeJavaScript('(' + ((list) => { const q = (s) => { const b = document.querySelector(s); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; }; const out = {}; for (const v of list) out[v] = q('nav button[data-view="' + v + '"]'); return { targets: out, rail: q('aside.rail') }; }).toString() + ')(' + JSON.stringify(names) + ')', true);
       if (!r || !r.targets) return null;
       const cb = w.getContentBounds(), off = o => (o ? { x: cb.x + o.x, y: cb.y + o.y, w: o.w, h: o.h } : null);
       const targets = {}; for (const [k, v] of Object.entries(r.targets)) if (v) targets[k] = off(v);
       return { targets, rail: off(r.rail) };
     },
-    onFeature: feature => stats.featureSession(feature),
-    onStep: (step, extra) => stats.onboardingStep(step, extra),
-    // A voice capture ended: its length in seconds, as feature_session voice.
-    onCaptureEnd: meta => stats.featureSession('voice', (Number(meta && meta.duration_ms) || 0) / 1000),
-    feedback,
-    // The Knot's half of the channel: what to say, and what its fixed buttons do.
-    channel: {
-      next: enabled => (tourMod.shouldShow(api.getPreferences()) ? null : getChannel().next(enabled)),
-      said: item => { getChannel().said(item); if (item.kind === 'update') stats.updateOffered('bubble', item.version); else stats.noticeShown(item.id); },
-      canUpdate: () => getOneClick().available(),
-      update: () => getOneClick().run(),
-      openPage: () => { const u = getChannel().update(); const url = safeLink(u && u.url) || 'https://github.com/potlakai/nus-desktop/releases'; shell.openExternal(url).catch(() => {}); },
-      openNotice: item => { const url = safeLink(item && item.link); if (!url) return; stats.noticeClicked(item.id); shell.openExternal(url).catch(() => {}); },
-    },
     onSessionStart: meta => store.getSettings().persistTranscripts === false ? null : api.addCompanionSession(meta),
     onSessionEnd: (id,meta) => { const first = api.listCompanionMessages(id)[0]; api.updateCompanionSession(id, { ended_at: meta.ended_at, audio_path: meta.audio_path || '', title: first ? first.text.slice(0,80) : 'Silent session' }); api.flushPersist(); send('home:state', companion.status()); },
     onMessage: (id,turn) => { if (store.getSettings().persistTranscripts !== false) api.addCompanionMessage(id,turn); send('home:state',companion.status()); } });
-  adoptLegacyAnthropicKey();
-  countAccountOpen();
   registerHomeIpc();
-  // The daily version check: at start and every six hours after (the check
-  // itself only asks GitHub once a day); never in smoke runs.
-  if (!process.argv.includes('--smoke') && WINDOWS) {
-    // A minute in: the installer that restarted us may still be closing.
-    setTimeout(() => getOneClick().cleanup(), 60000).unref();
-    setTimeout(() => channelCheck().catch(() => {}), 15000);
-    setInterval(() => channelCheck().catch(() => {}), 6 * 3600000).unref();
+  if (!SMOKE) updates.begin().catch(e => console.log('[update] ' + e.message));
+  if (!SMOKE) {
     // The Knot looks for a quiet moment every five minutes, from two minutes in.
-    setTimeout(() => { companion.channelTick(); setInterval(() => companion.channelTick(), 5 * 60000).unref(); }, 120000).unref();
+    setTimeout(() => { companion.quietTick(); setInterval(() => companion.quietTick(), 5 * 60000).unref(); }, 120000).unref();
     // The greeting comes when the person is back, not minutes later: at this
     // start, when the laptop wakes, and when the screen is unlocked.
     const greet = why => { try { companion.greetSoon(why); } catch (e) { console.log('[greet] ' + e.message); } };
     greet('start');
+    try { powerMonitor.on('shutdown', () => updates.hold()); } catch (_) { /* no power monitor */ }
     try { powerMonitor.on('resume', () => greet('wake')); powerMonitor.on('unlock-screen', () => greet('unlock')); } catch (_) { /* the quiet tick still greets */ }
   }
   setSaveStateListener(s => send('home:save-state', s));
@@ -821,37 +526,25 @@ app.whenReady().then(async () => {
   const atLogin = process.argv.includes('--autostart');
   const firstRun = !atLogin && !api.getPreferences().home_seen;
   if ((!atLogin && !api.getPreferences().home_seen) || tourMod.shouldShow(api.getPreferences()) || SMOKE) openHome();
+  // Back from the restart a permission needed: the window comes back too.
+  else if (process.platform === 'darwin' && !atLogin && api.getPreferences().tour_resume) openHome();
   // The first run: the Knot types its hello into Notepad, then asks to show more (companion/src/hello.js).
   // NUS_HELLO=0 turns it off for scripted checks and benches that start a fresh profile.
   if (firstRun && !SMOKE && process.env.NUS_HELLO !== '0') setTimeout(() => { try { companion.helloFirstRun(); } catch (e) { console.log('[hello] ' + e.message); } }, 4000);
-  // Mac: the permissions card asked for a restart (or macOS's own Quit & Reopen came while it was up):
-  // the tour carries on by itself (companion/index.js tourPermsCard, the tour_resume preference).
-  if (process.platform === 'darwin' && !SMOKE && !firstRun && api.getPreferences().tour_resume === true && api.getPreferences().tour_done !== true) setTimeout(() => { try { companion.startTour('home'); } catch (e) { console.log('[tour] ' + e.message); } }, 4000);
+  // Mac: restarted in the middle of the tour, by Just Click or by macOS's own Quit & Reopen. It carries on
+  // by itself, once, also when the tour was taken again (companion/index.js, the tour_resume preference).
+  if (process.platform === 'darwin' && !SMOKE && !firstRun && companion.isEnabled() && api.getPreferences().tour_resume) setTimeout(() => { try { companion.resumeTour(); } catch (e) { console.log('[tour] ' + e.message); } }, 4000);
+  // Mac, after an update: macOS may have dropped what the last build was allowed. Said once per build.
+  else if (process.platform === 'darwin' && !SMOKE && !firstRun) setTimeout(() => { try { companion.permsAfterUpdate(); } catch (e) { console.log('[permissions] ' + e.message); } }, 4000);
   // A chosen start-with-Windows is written again at each start, so it stays as
   // set and follows the exe if an update moved it (Clicky 1.0.50 had to fix exactly this).
   // The second item older versions left under Electron's default name goes at every start, chosen or not.
   if (!SMOKE && typeof store.getSettings().startWithWindows === 'boolean') applyAutostart(store.getSettings().startWithWindows);
   else if (!SMOKE) autostart.cleanup();
-  // Windows ties notifications to this id (the build's appId). (stats.boot now runs at the top,
-  // before the sign-in gate.)
-  if (process.platform === 'win32') { try { app.setAppUserModelId('com.nus.companion'); } catch (_) { /* notifications only */ } }
-  // A signed-in computer whose link missed (offline at sign-in, or stats
-  // turned back on) tries again once, 20 s in. Signed out: nothing at all.
-  if (!SMOKE && getAccount().status().signedIn) setTimeout(() => getLink().ensure().then(() => getEntitlement().refresh()).then(() => send('home:account', accountState())).catch(() => {}), 20000).unref();
-  // Sync (when ticked) and the plan: 30 s in, then every six hours; sync also
-  // 5 s after a change.
-  if (!SMOKE) {
-    const syncTick = () => {
-      if (!getAccount().status().signedIn) return;
-      Promise.resolve(getSync().status().syncOn ? getSync().sync() : null).then(() => getEntitlement().refresh()).then(() => send('home:account', accountState())).catch(() => {});
-    };
-    setTimeout(syncTick, 30000).unref(); setInterval(syncTick, 6 * 3600000).unref();
-  }
-  // Notes left waiting (offline, or the server not answering yet) go a
-  // minute after start and every half hour after.
-  if (!SMOKE) { setTimeout(() => feedback.flush().catch(() => {}), 60000); setInterval(() => feedback.flush().catch(() => {}), 30 * 60000).unref(); }
+  // Windows ties notifications to this id (the build's appId).
+  if (process.platform === 'win32') { try { app.setAppUserModelId('com.justincorporated.justclick'); } catch (_) { /* notifications only */ } }
   if (SMOKE && process.env.NUS_HANDS_SMOKE) {
     // Hands smoke: the agent builds and one screen read comes back. It never acts.
-    setTimeout(() => companion.handsCheck().then(r => console.log('[nus-companion] hands smoke ' + JSON.stringify(r))).catch(e => console.log('[nus-companion] hands smoke FAILED: ' + e.message)).finally(() => app.quit()), Number(process.env.NUS_HANDS_SMOKE_MS) || 5000);
-  } else if (SMOKE) { console.log('[nus-companion] smoke ok: overlay up, home up'); setTimeout(() => app.quit(),1600); }
-}).catch(error => { console.error('[nus-companion] startup failed:',error.message); app.exit(1); });
+    setTimeout(() => companion.handsCheck().then(r => console.log('[just-click] hands smoke ' + JSON.stringify(r))).catch(e => console.log('[just-click] hands smoke FAILED: ' + e.message)).finally(() => app.quit()), Number(process.env.NUS_HANDS_SMOKE_MS) || 5000);
+  } else if (SMOKE) { console.log('[just-click] smoke ok: overlay up, home up'); setTimeout(() => app.quit(),1600); }
+}).catch(error => { console.error('[just-click] startup failed:',error.message); app.exit(1); });

@@ -16,7 +16,7 @@ const GLANCE =
 
 const RECEIPTS =
   'Every number, statistic, and quoted line must be reproduced exactly as it appears in the ' +
-  'briefing pack or the Nūs semester context. Never round, never approximate, never say ' +
+  'briefing pack or the Just Click semester context. Never round, never approximate, never say ' +
   '"about" or "roughly". If a fact is in neither source, do not state it.';
 
 function formatTranscript(turns, limit) {
@@ -35,8 +35,8 @@ const MODES = {
     small: false,
     localFallback: 'guide',
     system:
-      'You are Nūs, a semester copilot for this user, answering inside the Nūs desktop app. ' +
-      'Read the NŪS CONTEXT block: next_moves is the ranked answer to "what should I do", ' +
+      'You are Pip, a semester copilot for this user, answering inside the planner. ' +
+      'Read the PLANNER CONTEXT block: next_moves is the ranked answer to "what should I do", ' +
       'tasks are open work, gcal_events are the commitments for today, courses are the ground truth. ' +
       'Answer the question directly and concretely, referencing real task and course names. ' +
       'If the question is about how to use the app itself, answer from the APP GUIDE lines. ' +

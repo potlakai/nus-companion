@@ -110,7 +110,7 @@ test('2. the on path: a Hands run with a fake model is journaled from queued thr
   assert.deepEqual(r.active, [true, false]);
 });
 
-test('3. a risky click is a needs-you event; the Knot\'s own Yes button answers it; Not now through the supervisor ends the task as declined', async () => {
+test('3. a risky click is a needs-you event; Pip\'s own Yes button answers it; Not now through the supervisor ends the task as declined', async () => {
   const yes = rig(['Submitting it. [DO:click {"id": 2}] [DONE]']);
   const a = yes.sup.submit({ request: 'submit lab 3', source: 'typed', executor: 'hands' });
   await settle(6);
@@ -119,7 +119,7 @@ test('3. a risky click is a needs-you event; the Knot\'s own Yes button answers 
   assert.equal(q.kind, 'consent'); assert.match(q.text, /Submit Assignment/);
   assert.deepEqual(q.options.map((o) => o.id), ['hands-yes', 'hands-no']);
   const card = last(yes.sent, 'guide:bubble');
-  assert.equal(card.kicker, 'ask first', 'the Knot\'s card is the agent\'s, as today');
+  assert.equal(card.kicker, 'ask first', 'Pip\'s card is the agent\'s, as today');
   assert.equal(yes.agent.answer(true), true, 'the button path index.js already has');
   await settle(10);
   assert.equal(yes.journal.get(a).state, 'applied');

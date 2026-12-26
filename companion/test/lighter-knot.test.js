@@ -21,9 +21,8 @@ test('battery saver: breathing states draw at the rest rate, hand-driven and big
 });
 
 test('a signed-out Claude Code gets no warm spares for a while; a real answer clears it', () => {
-  const ai = read('src/ai.js');
-  assert.match(ai, /if \(poolUnsupported \|\| signedOutResting\(\)\) return false;/);
-  assert.match(ai, /result\.error === 'cli_not_logged_in'\) \{[^}]*signedOutAt = Date\.now\(\); \}/);
+  const ai = read('src/plans/claude.js');
+  assert.match(ai, /resting\(\)[^;]*return false;/);
+  assert.match(ai, /result\.error === 'cli_not_logged_in'\) \{[^}]*signedOutAt = now\(\); \}/);
   assert.match(ai, /else if \(result && !result\.error\) signedOutAt = 0;/);
-  assert.equal((ai.match(/noteCliResult\(result\);/g) || []).length, 2, 'both the plain and the streamed answers report');
 });

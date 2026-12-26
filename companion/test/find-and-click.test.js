@@ -33,7 +33,7 @@ test('the asks that mean "act on that thing on the screen", and the ones that st
   assert.equal(findAsk('play the Mourinho video'), null, 'a find does not take it: the act reader does');
 });
 
-test('what the Knot says: the click it will make, how to click it yourself, or which one', () => {
+test('what Pip says: the click it will make, how to click it yourself, or which one', () => {
   const one = [{ text: 'x' }];
   assert.equal(actLine(actAsk('play the Mourinho video'), one, true), 'Here it is. Playing it.');
   assert.equal(actLine(actAsk('play the Mourinho video'), one, false), 'Here it is. Click it to play it.');
@@ -130,12 +130,12 @@ test('the host clicks only with Hands on, one place found, and not from the open
   assert.match(main, /let hits = locate\(ask, words\);\n  if \(ask\.act\) hits = actHits\(ask, hits\);/, 'an act uses only a place that has every word said');
   assert.match(main, /const roomMic = source === 'voice' && OPEN_MIC;\n  const handsClicks = Boolean\(ask\.act && handsOn\(\) && !roomMic\);\n  if \(handsClicks && hits\.length > 1\) \{ routeLog\([^\n]+\); return false; \}/, 'several places with Hands on: Hands takes the ask, as before 0.1.40');
   assert.match(main, /const clicks = handsClicks && hits\.length === 1;/);
-  assert.match(main, /if \(clicks\) \{\n    setTimeout\(\(\) => \{\n      try \{ getAgent\(\)\.clickFound\(\{ rect: clickAt\[0\]\.rect, onWords: clickAt\[0\]\.onWords, name: hits\[0\]\.text, control: hits\[0\]\.control, said: text, tokens: ask\.tokens, content: Boolean\(ask\.media\), inside: wordsInside, cap, originPhys: origin,/, 'the whole label and the person\'s own words go with the click');
+  assert.match(main, /if \(clicks\) \{\n    setTimeout\(\(\) => \{\n      if \(seq !== stopSeq \|\| !isOn\(\)\) return;[^\n]*\n      try \{ getAgent\(\)\.clickFound\(\{ rect: clickAt\[0\]\.rect, onWords: clickAt\[0\]\.onWords, name: hits\[0\]\.text, control: hits\[0\]\.control, said: text, tokens: ask\.tokens, content: Boolean\(ask\.media\), inside: wordsInside, cap, originPhys: origin,/, 'the whole label and the person\'s own words go with the click');
   assert.match(main, /clickAt\.push\(\{ rect: toPhys\(picture \|\| h\.rect\), onWords: !picture \}\);/, 'the picture or the words said, never the middle of the block');
   assert.match(main, /const FOUND_CLICK_DELAY_MS = 600;/, 'a beat after the ring, so the person sees where it goes');
   assert.match(main, /\(Hands off: ringed, not clicked\)/);
   // A typed ask with the reflex layer off (no TypeSafe key) is looked for on the screen too.
-  assert.match(main, /if \(!wasActive && await findOnScreen\(p\.text, p\.source \|\| 'typed', Date\.now\(\)\)\) return;\n      if \(!wasActive && \(handsOn\(\) \|\| \(agent && agent\.active\(\)\)\)\) \{ routeUtteranceSlow/);
+  assert.match(main, /if \(!wasActive && await findOnScreen\(p\.text, p\.source \|\| 'typed', Date\.now\(\)\)\) return;\n      if \(stopped\(\)\) return;\n      if \(!wasActive && \(handsOn\(\) \|\| \(agent && agent\.active\(\)\)\)\) \{ routeUtteranceSlow/);
 });
 
 // ---- the security review of 2026-11-24, three passes ------------------------------

@@ -143,7 +143,7 @@ test('if the selection moved, the page is read-only, or the paste failed, the ne
   ({ deps } = rig({ sel, landed: false }));
   r = await rewriteInPlace(deps);
   assert.equal(r.outcome, 'shown'); assert.equal(r.why, 'read-only', 'the old selection is still there: the paste did not take');
-  ({ deps } = rig({ sel, paste: { ok: false, error: 'the keys would have gone to Nus itself' } }));
+  ({ deps } = rig({ sel, paste: { ok: false, error: 'the keys would have gone to Just Click itself' } }));
   r = await rewriteInPlace(deps);
   assert.equal(r.outcome, 'shown'); assert.equal(r.text, 'Hi Sam, thanks so much!');
 });

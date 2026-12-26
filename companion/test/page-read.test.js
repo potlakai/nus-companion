@@ -98,7 +98,7 @@ test('the Companion sends page asks to the window text first and to the screensh
   const main = read('index.js');
   assert.match(main, /function ownPath\(text\) \{ return Boolean\(rewriteAsk\(text\) \|\| parseReminder\(text\) \|\| readsPage\(text\) \|\| screenAsk\(text\) \|\| parseRecallAsk\(text\)\); \}/);
   const slow = main.slice(main.indexOf('function routeUtteranceSlow('), main.indexOf('function routeAnswer('));
-  assert.match(slow, /const pg = screenAsk\(kind\.text\) \|\| readsPage\(kind\.text\);/);
+  assert.match(slow, /const pg = howTo\(kind\.text\) \? null : screenAsk\(kind\.text\) \|\| readsPage\(kind\.text\);/);
   // No text from the window: the screenshot, answered in words (2026-11-11:
   // it used to start the pointing guide, which can only name a click).
   assert.match(slow, /if \(!done\) \{[^}]*getGuide\(\)\.start\(kind\.text, by, \{ askedAt: heardAt, answer: pg\.mode \}\)/, 'no text: the screenshot answer');

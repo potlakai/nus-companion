@@ -49,7 +49,7 @@ function ackForIntent(intent) { return INTENT_ACK[intent] || null; }
 // "Thanks", "good job", "that was fast": one line back, no model, nothing on
 // the screen touched. If an ask follows ("thanks, now open Word") the small
 // talk is dropped and the rest is routed as usual. -> { line, rest } or null.
-const NAME = "(?:[\\s,]+(?:n[uū]s|nu's|news|knot|buddy|man|dude))?";
+const NAME = "(?:[\\s,]+(?:pip|just click|n[uū]s|nu's|news|knot|buddy|man|dude))?";
 const LEAD = "^\\s*(?:(?:oh|ok|okay|wow|hey|yo|hmm|ah|aw|alright)[\\s,.!]+)*";
 // Thanks: always small talk, comma or not.
 const THANKS = '(?:thank you so much|thanks so much|thanks a lot|thank you very much|thanks a ton|much appreciated|i appreciate (?:it|that)|appreciate (?:it|that)|thank you|thanks|thx|ty|cheers)';
@@ -94,13 +94,24 @@ function smallTalk(text) {
 // The cache. voiceKey names the voice that made a line (voice, speaker,
 // speed): a different voice makes its own files. synth(line) -> { sampleRate,
 // pcm (Buffer of Int16 LE), ms, secs }.
+// 16-bit mono only. The chunks are walked, because many tools write notes before the sound.
 function readWav(buf) {
   if (!buf || buf.length < 44 || buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WAVE') return null;
-  const sampleRate = buf.readUInt32LE(24);
-  const size = buf.readUInt32LE(40);
-  const pcm = buf.subarray(44, 44 + Math.min(size, buf.length - 44));
-  if (!sampleRate || !pcm.length) return null;
-  return { sampleRate, pcm: Buffer.from(pcm), secs: pcm.length / 2 / sampleRate };
+  let sampleRate = 0;
+  for (let at = 12; at + 8 <= buf.length;) {
+    const id = buf.toString('ascii', at, at + 4), size = buf.readUInt32LE(at + 4), body = at + 8;
+    if (id === 'fmt ' && body + 16 <= buf.length) {
+      if (buf.readUInt16LE(body + 2) !== 1 || buf.readUInt16LE(body + 14) !== 16) return null;
+      sampleRate = buf.readUInt32LE(body + 4);
+    } else if (id === 'data') {
+      const end = Math.min(body + size, buf.length);
+      const pcm = buf.subarray(body, end - (end - body) % 2);
+      if (!sampleRate || !pcm.length) return null;
+      return { sampleRate, pcm: Buffer.from(pcm), secs: pcm.length / 2 / sampleRate };
+    }
+    at = body + size + (size % 2);
+  }
+  return null;
 }
 function fileName(voiceKey, line) {
   const slug = String(line).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) || 'line';
@@ -119,7 +130,10 @@ const QUIET_POLL_MS = 150;
 // lines kept the voice worker at about 3.7 processor cores from roughly 50 to 80 s after the
 // first start, while a new person was on the tour and asking their first questions. A line that
 // is not shipped (another voice, the greeting with a name, a line added later) is made as before.
-function createLineCache({ dir, shipped, voiceKey, synth, log = () => {}, keep = (line) => LINES.includes(line), quiet = () => true, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+//
+// recorded(): the chosen voice's recorded lines (openRecorded below), or null. A recording is looked
+// for before anything made by the live voice, and by its text alone.
+function createLineCache({ dir, shipped, recorded = () => null, voiceKey, synth, log = () => {}, keep = (line) => LINES.includes(line), quiet = () => true, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const mem = new Map();          // key -> { sampleRate, pcm, secs }
   let rendering = null;
   let queue = [];
@@ -138,10 +152,15 @@ function createLineCache({ dir, shipped, voiceKey, synth, log = () => {}, keep =
 
   // A line already made -> its audio, else null. Never synthesizes.
   function get(line) {
+    if (!line) return null;
+    // A recording needs no voice on this computer: the setup's lines play before one is downloaded.
     const k = voiceKey();
-    if (!k || !line) return null;
-    const hit = mem.get(key(line));
+    const hit = k && mem.get(key(line));
     if (hit) return hit;
+    const rec = recorded();
+    const take = rec && rec.get(line);
+    if (take) { if (k) mem.set(key(line), take); return take; }
+    if (!k) return null;
     try {
       const a = readWav(fs.readFileSync(file(line)));
       if (a) { mem.set(key(line), a); return a; }
@@ -172,9 +191,12 @@ function createLineCache({ dir, shipped, voiceKey, synth, log = () => {}, keep =
   // enough: a line cut short by a crash is empty or tiny and is made again; anything else wrong
   // with a file shows when the line is said, and saying it makes it again.
   function has(line) {
+    if (!line) return false;
     const k = voiceKey();
-    if (!k || !line) return false;
-    if (mem.has(key(line))) return true;
+    if (k && mem.has(key(line))) return true;
+    const rec = recorded();
+    if (rec && rec.has(line)) return true;
+    if (!k) return false;
     if (shippedFile(line)) return true;         // made at build time: one set lookup, no disk
     try { return fs.statSync(file(line)).size > 44; } catch (_) { return false; }
   }
@@ -232,6 +254,38 @@ function shippedLinesDir(resourcesPath = process.resourcesPath, exists = fs.exis
 
 // The name of the voice that made a line, as the cache keys it. One place, so the build script
 // and the app cannot drift apart: a different key means the shipped files are never found.
-function voiceKeyOf(voiceName, v) { return v ? [voiceName, v.model, v.speaker, v.speed].join(':') : ''; }
+function voiceKeyOf(voiceName, v) { return v ? [voiceName, v.model, v.speaker, v.speed].concat(v.steps ? [v.steps] : [], v.lines ? [v.lines] : []).join(':') : ''; }
 
-module.exports = { ACKS, NEUTRAL_ACK, SMALL_TALK_LINES, LINES, ackForIntent, heardBack, smallTalk, createLineCache, readWav, fileName, shippedLinesDir, voiceKeyOf };
+// The recorded lines a voice names in catalog.js: companion/voice-lines/<name>/lines.json maps the
+// exact text of a line to its file. Another set is another folder. A name that is not there, a line
+// that was reworded and a file that cannot be read all mean the same thing: no recording, so the
+// live voice says it.
+const RECORDED_ROOT = path.join(__dirname, '..', '..', 'voice-lines');
+const recordedSets = new Map();
+function openRecorded(name, root = RECORDED_ROOT) {
+  if (!name) return null;
+  const folder = path.join(root, path.basename(String(name)));
+  if (recordedSets.has(folder)) return recordedSets.get(folder);
+  const files = new Map();
+  try {
+    const present = new Set(fs.readdirSync(folder));
+    for (const [line, file] of Object.entries(JSON.parse(fs.readFileSync(path.join(folder, 'lines.json'), 'utf8')))) {
+      if (present.has(file)) files.set(line, path.join(folder, file));
+    }
+  } catch (_) { /* no such set: every line is live */ }
+  const set = {
+    size: files.size,
+    has: (line) => files.has(line),
+    get(line) {
+      if (!files.has(line)) return null;
+      let a = null;
+      try { a = readWav(fs.readFileSync(files.get(line))); } catch (_) { /* below */ }
+      if (!a) files.delete(line);
+      return a;
+    },
+  };
+  recordedSets.set(folder, set);
+  return set;
+}
+
+module.exports = { ACKS, NEUTRAL_ACK, SMALL_TALK_LINES, LINES, ackForIntent, heardBack, smallTalk, createLineCache, readWav, fileName, shippedLinesDir, voiceKeyOf, openRecorded, RECORDED_ROOT };

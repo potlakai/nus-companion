@@ -1,0 +1,92 @@
+/* The lesson card (lesson-card.js). Colours, shapes and type come from tokens.css. */
+#lesson-card { position: fixed; z-index: 5; display: flex; flex-direction: column; box-sizing: border-box; border: 1px solid var(--jc-border); border-radius: var(--jc-r-panel); background: var(--jc-bg); color: var(--jc-text); box-shadow: var(--jc-shadow); font-family: var(--jc-font); font-size: 15px; line-height: 1.45; pointer-events: auto; overflow: hidden; }
+#lesson-card[hidden], #lesson-card [hidden] { display: none; }
+#lesson-card p, #lesson-card h2, #lesson-card ol { margin: 0; padding: 0; }
+#lesson-card button { font: inherit; color: inherit; cursor: pointer; border: 0; background: transparent; }
+#lesson-card button:disabled { opacity: .45; cursor: default; }
+#lesson-card :is(button, input):focus-visible { outline: 2px solid var(--jc-highlight); outline-offset: 2px; }
+.lc-icon { display: inline-flex; flex: none; }
+
+.lc-head { display: flex; align-items: center; gap: 4px; flex: none; padding: 12px 10px 12px 20px; border-bottom: 1px solid var(--jc-border); cursor: grab; touch-action: none; }
+#lesson-card.dragging .lc-head { cursor: grabbing; }
+.lc-names { flex: 1; min-width: 0; }
+#lesson-card .lc-title { font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lc-sub { font-size: 13px; color: var(--jc-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#lesson-card .lc-round { display: flex; align-items: center; justify-content: center; flex: none; width: 44px; height: 44px; padding: 0; border-radius: var(--jc-r-button); color: var(--jc-text-muted); }
+#lesson-card .lc-round:hover { background: var(--jc-raised); }
+#lesson-card .lc-voice[aria-pressed="true"] { color: var(--jc-text); }
+
+/* Text on the card can be selected and copied into notes; the rest of the overlay cannot. */
+.lc-body { position: relative; flex: 0 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 18px; padding: 20px; -webkit-user-select: text; user-select: text; scrollbar-color: var(--jc-control) transparent; scrollbar-width: thin; }
+.lc-body > * { flex: none; }
+.lc-body.centered { align-items: center; text-align: center; }
+.lc-say { font-size: var(--lc-size, 18px); line-height: 1.5; text-wrap: pretty; overflow-wrap: anywhere; }
+.lc-quiet { color: var(--jc-text-muted); text-wrap: pretty; overflow-wrap: anywhere; }
+.lc-line.said { background: var(--jc-spoken); color: var(--jc-text); border-radius: 4px; box-shadow: 0 0 0 3px var(--jc-spoken); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.lc-label { font-size: 14px; font-weight: 600; color: var(--jc-text-muted); }
+#lesson-card :is(sup, sub) { font-size: .68em; line-height: 0; }
+.lc-i { font-style: italic; }
+
+.lc-levels { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.lc-bar { display: flex; gap: 6px; }
+.lc-bar span { width: 24px; height: 4px; border-radius: 2px; background: var(--jc-border); }
+.lc-bar span.on { background: var(--jc-orange); }
+
+.lc-math { padding: 14px 18px; border-radius: 14px; background: var(--jc-surface); font-family: var(--jc-font-math); font-size: calc(var(--lc-size, 18px) * 1.22); line-height: 1.6; overflow-wrap: anywhere; }
+.lc-prose { font-family: var(--jc-font); font-size: 15px; line-height: 1.5; }
+/* A drawing (drawing.css has its inks). Small ones stay their own size; the bigger card scales them up. */
+.lc-drawing { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 120px; padding: 14px 8px; border-radius: 14px; background: var(--jc-surface); text-align: center; -webkit-user-select: none; user-select: none; }
+.lc-drawing.waiting { min-height: 180px; }
+#lesson-card .lc-drawing .lc-size { position: absolute; top: 0; right: 0; width: 36px; height: 36px; opacity: .7; }
+#lesson-card .lc-drawing .lc-size:is(:hover, :focus-visible) { opacity: 1; }
+#lesson-card.wide .lc-drawing .dr { width: 100%; max-height: min(40vh, 520px); }
+.lc-answer { display: flex; flex-direction: column; gap: 10px; }
+.lc-note { font-size: 14px; color: var(--jc-text-muted); }
+#lesson-card .lc-link { min-height: 24px; padding: 0; color: var(--jc-text); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--jc-control); }
+
+#lesson-card .lc-lines { list-style: none; display: flex; flex-direction: column; gap: 4px; width: 100%; }
+.lc-lines li { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 48px; padding: 6px 12px; border-radius: var(--jc-r-row); }
+.lc-work { min-width: 0; font-family: var(--jc-font-math); font-size: 20px; line-height: 1.5; overflow-wrap: anywhere; }
+.lc-tag { flex: none; display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; }
+.lc-yes .lc-tag { color: var(--jc-success); }
+.lc-lines .lc-no { background: var(--jc-surface); }
+.lc-no .lc-tag { color: var(--jc-error); }
+.lc-unsure .lc-tag { color: var(--jc-warning); }
+.lc-waiting, .lc-waiting .lc-tag { color: var(--jc-text-muted); font-weight: 400; }
+
+.lc-won { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.lc-pose { width: 112px; height: 112px; object-fit: contain; align-self: center; }
+.lc-won-head { font-size: 22px; font-weight: 600; letter-spacing: -.01em; }
+#lesson-card .lc-question { align-self: flex-end; max-width: 85%; padding: 10px 16px; border-radius: 18px; background: var(--jc-raised); overflow-wrap: anywhere; }
+
+.lc-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.centered .lc-actions { justify-content: center; }
+#lesson-card :is(.lc-gold, .lc-button) { min-height: var(--jc-target); padding: 0 18px; border-radius: var(--jc-r-button); font-weight: 500; }
+#lesson-card .lc-gold { background: var(--jc-gold); color: var(--jc-on-accent); font-weight: 600; }
+#lesson-card .lc-gold:hover:not(:disabled) { background: var(--jc-gold-hover); }
+#lesson-card .lc-gold:active:not(:disabled) { background: var(--jc-gold-pressed); }
+#lesson-card .lc-button { background: var(--jc-raised); }
+#lesson-card .lc-button:hover:not(:disabled) { background: var(--jc-raised-hover); }
+.lc-classes { display: flex; flex-direction: column; gap: 8px; }
+#lesson-card .lc-class { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; padding: 8px 16px; border-radius: var(--jc-r-row); background: var(--jc-surface); text-align: left; font-weight: 500; overflow-wrap: anywhere; }
+#lesson-card .lc-class:hover { background: var(--jc-raised-hover); }
+.lc-class small { flex: none; font-size: 13px; font-weight: 400; color: var(--jc-text-muted); }
+
+.lc-busy { display: flex; align-items: center; gap: 10px; color: var(--jc-text-muted); }
+.lc-dots { display: inline-flex; gap: 4px; }
+.lc-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--jc-orange); animation: lc-dot 1.2s ease-in-out infinite; }
+.lc-dots i:nth-child(2) { animation-delay: .15s; }
+.lc-dots i:nth-child(3) { animation-delay: .3s; }
+@keyframes lc-dot { 0%, 70%, 100% { opacity: .3; } 35% { opacity: 1; } }
+
+.lc-foot { flex: none; margin: 0 12px 12px; padding: 8px; border-radius: var(--jc-r-tile); background: var(--jc-surface); }
+.lc-ask, .lc-under { display: flex; align-items: center; gap: 8px; }
+#lesson-card .lc-input { flex: 1; min-width: 0; min-height: var(--jc-target); padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--jc-text); font: inherit; }
+#lesson-card .lc-input:focus-visible { outline-offset: -2px; }
+.lc-input::placeholder { color: var(--jc-text-muted); opacity: 1; }
+#lesson-card .lc-send { background: var(--jc-raised); color: var(--jc-text); }
+.lc-under { margin-top: 6px; }
+#lesson-card .lc-stop { display: flex; align-items: center; gap: 6px; min-height: var(--jc-target); padding: 0 16px 0 12px; border: 1px solid var(--jc-error); border-radius: var(--jc-r-button); color: var(--jc-error); font-weight: 600; }
+#lesson-card .lc-stop:hover { background: rgba(255, 116, 116, .12); }
+#lesson-card .lc-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { .lc-dots i { animation: none; opacity: .8; } }

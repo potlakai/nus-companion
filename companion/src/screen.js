@@ -1,8 +1,21 @@
-// Full-resolution screenshot via desktopCapturer (main process).
-// First call triggers the macOS Screen-Recording permission prompt for the app.
-const { desktopCapturer, screen } = require('electron');
+// Full-resolution screenshot via desktopCapturer (main process, and the capture worker).
+// Electron is asked for inside each function, so the rule below can be tested without it.
+
+// On a Mac, looking while Screen Recording is off makes macOS put up its question, every time when the
+// switch in System Settings belongs to an older build (a real Mac, 2026-12-25: asked over and over).
+// Homework mode looks several times a second, so nothing here looks unless macOS already says yes. Asking
+// is only the permissions card's Allow (tourPermAsk in companion/index.js).
+const SCREEN_OFF = 'macOS Screen Recording is off for Just Click';
+function screenAllowed({ platform = process.platform, systemPreferences } = {}) {
+  if (platform !== 'darwin') return true;
+  try { return (systemPreferences || require('electron').systemPreferences).getMediaAccessStatus('screen') === 'granted'; }
+  catch (_) { return true; }   // no answer: look, as before
+}
+function mustBeAllowed() { if (!screenAllowed()) throw new Error(SCREEN_OFF); }
 
 async function captureScreenshot() {
+  mustBeAllowed();
+  const { desktopCapturer, screen } = require('electron');
   const primary = screen.getPrimaryDisplay();
   const { width, height } = primary.size;
   const scale = primary.scaleFactor || 1;
@@ -22,6 +35,8 @@ async function captureScreenshot() {
 // plenty for "which control" and a fraction of the tokens of a 4K frame.
 // Returns the capture plus what is needed to map normalized boxes back.
 async function captureDisplay(displayId, opts = {}) {
+  mustBeAllowed();
+  const { desktopCapturer, screen } = require('electron');
   const { nativeImage } = require('electron');
   const maxSide = Number(opts.maxSide) || 1280;
   const displays = screen.getAllDisplays();
@@ -60,4 +75,4 @@ async function captureDisplay(displayId, opts = {}) {
   return cap;
 }
 
-module.exports = { captureScreenshot, captureDisplay };
+module.exports = { captureScreenshot, captureDisplay, screenAllowed, SCREEN_OFF };

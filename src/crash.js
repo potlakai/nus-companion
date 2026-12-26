@@ -40,7 +40,7 @@ function installCrashHandlers(app, dialog) {
     if (handlingFatal) return;
     handlingFatal = true;
     record('uncaughtException', error, { origin });
-    try { dialog.showErrorBox('Nūs stopped unexpectedly', `A crash log was saved here:\n${logFile}\n\nRestart Nūs, and send this file with your bug report.`); } catch {}
+    try { dialog.showErrorBox('Just Click stopped unexpectedly', `A crash log was saved here:\n${logFile}\n\nRestart Just Click, and send this file with your bug report.`); } catch {}
     app.exit(1);
   });
 

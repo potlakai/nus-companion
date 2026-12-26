@@ -13,12 +13,12 @@
 //   node scripts/make-voice-lines.js           make what is missing, drop what is no longer a line
 //   node scripts/make-voice-lines.js --check   exit 1 if any line is missing (makes nothing)
 //
-// Needs the voice on disk: npm run setup:voice. Runs before every dist:companion.
+// Needs the voice on disk: npm run voice:fetch. Runs before every dist:companion.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { createVoice } = require('../companion/src/voice');
-const { LINES, createLineCache, fileName, readWav, voiceKeyOf } = require('../companion/src/voice/lines');
+const { LINES, createLineCache, fileName, readWav, voiceKeyOf, openRecorded } = require('../companion/src/voice/lines');
 const Tour = require('../companion/src/tour');
 
 const OUT = path.join(__dirname, '..', 'vendor', 'voice-lines');
@@ -33,9 +33,11 @@ async function main() {
   const voice = createVoice({ userData: scratch, settings: { get: () => ({}) }, log: () => {} });
   const st = voice.status();
   const v = voice.VOICES[st.voice];
-  if (!st.installed || !v || st.voice === 'system') { console.error('The voice is not on disk (vendor/voice). Run: npm run setup:voice'); process.exit(2); }
+  if (!st.installed || !v || st.voice === 'system') { console.error('The voice is not on disk (vendor/voice). Run: npm run voice:fetch'); process.exit(2); }
   const key = voiceKeyOf(st.voice, v);
-  const want = wantedLines();
+  // A line that is recorded (companion/voice-lines) needs none made.
+  const recorded = openRecorded(v.lines);
+  const want = wantedLines().filter((l) => !(recorded && recorded.has(l)));
   const names = new Map(want.map((l) => [fileName(key, l), l]));
   fs.mkdirSync(OUT, { recursive: true });
   const good = (name) => { try { return Boolean(readWav(fs.readFileSync(path.join(OUT, name)))); } catch (_) { return false; } };

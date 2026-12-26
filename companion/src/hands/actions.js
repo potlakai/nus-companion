@@ -9,6 +9,7 @@
 // Dependencies are injected (probe, hands, shell, screen conversions, the
 // thread, file search, app launch) so the registry runs in tests with fakes.
 const path = require('path');
+const { sheetActions } = require('../apps/excel-actions');
 const { chooseElement, overlap } = require('../guide/chooser');
 const { sensitiveTarget } = require('../guide/sensitive');
 
@@ -121,7 +122,7 @@ const APP_FRONT_MS = 8000;       // a cold start of Word, Excel or a browser
 
 // mac: the Mac beta (companion/src/hands/mac.js): cmd and option are key names, keys carry the pid
 // of the app they must land in, and an ask-first card can be decided by the name under the point.
-function createActions({ probe, hands, shell, pointAt, settleThread, launchApp, launchBrowser, defaultBrowser, apps, searchFiles, openPath, refuseSite, log = () => {}, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), selfPid = -1, mac = false }) {
+function createActions({ probe, hands, shell, pointAt, settleThread, launchApp, launchBrowser, defaultBrowser, apps, searchFiles, openPath, refuseSite, log = () => {}, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), selfPid = -1, mac = false, excel = null }) {
   const say = log;
   // Keys only ever go to the app the task opened (ctx.target). Live 2026-10-12:
   // a browser stayed behind a full-screen window, the next look landed on the
@@ -378,7 +379,9 @@ function createActions({ probe, hands, shell, pointAt, settleThread, launchApp, 
     async look() { return { ok: true, report: 'took a fresh look', lookAfter: 0, settle: 0 }; },
   };
 
-  // A Mac has no control list yet, so a click by x and y has no name when the agent decides on its
+  if (excel) Object.assign(actions, sheetActions({ excel, hands, keyTarget, wrongWindow, sleep }));
+
+  // On a Mac a click by x and y (a thing not in the list) has no name when the agent decides on its
   // ask-first card. This reads the name under the point (or of the field with focus, for keys and
   // typing) so "Send" and "Buy" still get the card. Not on Windows, where nothing changes.
   async function nameAt(action, ctx) {

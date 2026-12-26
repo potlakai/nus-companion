@@ -26,7 +26,7 @@ const { createWarm } = require('../guide/assignment-watch');
 // model: such a clause is never cut at a command verb, and a caller that knows
 // the words were meant for it (typed, or spoken with the talk key held) may
 // start reading the screen before Jev has even answered.
-const GUIDE_OPEN = /^(?:(?:hey|ok|okay|so|um|uh|please|nus|nus|can you|could you|would you)[\s,]+)*(?:how (?:do|can|would|should) (?:i|you|we)|how to|help me|show me|where is|where's|where are|where do i|where can i|walk me through|point (?:at|to|me to)|guide me|teach me)\b/i;
+const GUIDE_OPEN = /^(?:(?:hey|ok|okay|so|um|uh|please|nus|pip|just click|nus|pip|just click|can you|could you|would you)[\s,]+)*(?:how (?:do|can|would|should) (?:i|you|we)|how to|help me|show me|where is|where's|where are|where do i|where can i|walk me through|point (?:at|to|me to)|guide me|teach me)\b/i;
 function opensLikeGuideAsk(text) { return GUIDE_OPEN.test(String(text || '').trim()); }
 
 function createReflex({ probe, hands, shell, log, vaultDir, notesFile, onFire, onWillFire, onBrain, onVerb, onSpeak, onIntent, jevClient, spawnFn, routinesFile, onOffer, onOfferClosed, offerDelayMs, onUnavailable, onFocusGuard, refuseSite, onStep, rules = true, launchApp, openIn, isBrowser }) {
@@ -51,6 +51,21 @@ function createReflex({ probe, hands, shell, log, vaultDir, notesFile, onFire, o
   let partialRun = Promise.resolve();
   let pendingSettle = null;
   let unsafeUntil = 0;
+  // Stop: a sentence being decided or carried out goes no further, what was held
+  // for the next words is dropped, and the routine offer does not come up. A new
+  // sentence does not wait behind the stopped one.
+  let stops = 0;
+  const STOPPED = { handled: true, brainText: null, fired: 0, down: false, stopped: true };
+  function stopCheck() { const born = stops; return () => born !== stops; }
+  function stop() {
+    stops++;
+    clearTimeout(offerTimer);
+    pendingOffer = null; pendingSettle = null;
+    seq = { steps: [], lastAt: 0, offered: false };
+    carry = { text: '', at: 0 };
+    chain = Promise.resolve(); partialRun = Promise.resolve();
+    utts.clear();
+  }
 
   function fresh() { return { done: new Set(), early: new Map(), acted: new Set(), count: 0, startedAt: Date.now() }; }
 
@@ -154,11 +169,13 @@ function createReflex({ probe, hands, shell, log, vaultDir, notesFile, onFire, o
   async function runRoutine(routine, { heardAt = Date.now(), only = null } = {}) {
     const steps = only ? only(routine) : ((routine && routine.steps) || []);
     let ran = 0, skipped = 0;
+    const stopped = stopCheck();
     say('[reflex] running "' + (routine && routine.name) + '" (' + steps.length + ' steps)');
     for (const step of steps) {
+      if (stopped()) break;
       const d = routines.toDecision(step, apps);
       if (!d) { skipped++; say('[reflex] routine step skipped, app not installed: ' + step.label); continue; }
-      const r = await fire(d, heardAt);
+      const r = await fire(d, heardAt, stopped);
       if (r && r.ok) ran++; else skipped++;
     }
     return { ran, skipped };
@@ -178,7 +195,7 @@ function createReflex({ probe, hands, shell, log, vaultDir, notesFile, onFire, o
 
   // The words right after the offer. Jev decides yes, no, or "that was not an
   // answer" (a new command goes on to be handled normally).
-  async function answerOffer(text, offer) {
+  async function answerOffer(text, offer, stopped) {
     let reply = { choice: 'other', confidence: 0 };
     try {
       const r = await client.systemOne({
@@ -191,6 +208,7 @@ function createReflex({ probe, hands, shell, log, vaultDir, notesFile, onFire, o
       });
       reply = r.answers.reply || reply;
     } catch (e) { say('[reflex] offer answer failed: ' + e.message); }
+    if (stopped()) return { consumed: true, answer: 'stopped' };
     if (reply.choice === 'yes' && reply.confidence >= 0.6) {
       const saved = routines.save(routinesFile, offer.steps);
       say('[reflex] routine saved: ' + (saved ? saved.name + ' (' + saved.steps.length + ' steps)' : 'nothing to save'));
@@ -206,18 +224,20 @@ function createReflex({ probe, hands, shell, log, vaultDir, notesFile, onFire, o
     return { consumed: false };
   }
 
-  async function replayLatest(heardAt) {
+  async function replayLatest(heardAt, stopped) {
     const r = routinesFile ? routines.latest(routinesFile) : null;
     if (!r) { if (onSpeak) onSpeak('No saved routine yet.'); return; }
     say('[reflex] replaying "' + r.name + '" (' + r.steps.length + ' steps)');
     for (const step of r.steps) {
+      if (stopped()) return;
       const d = routines.toDecision(step, apps);
-      if (d) await fire(d, heardAt);
+      if (d) await fire(d, heardAt, stopped);
       else say('[reflex] routine step skipped, app not installed: ' + step.label);
     }
   }
 
-  async function fire(d, heardAt) {
+  async function fire(d, heardAt, stopped) {
+    if (stopped()) return { ok: false, error: 'stopped' };
     const t0 = Date.now();
     // A launch from the clause before has to land before keys are sent at it.
     const pressesKeys = !['open_app', 'open_site', 'web_search', 'remember_note', 'brief', 'next', 'dismiss', 'run_routine', 'focus_guard'].includes(d.intent);
@@ -231,6 +251,7 @@ function createReflex({ probe, hands, shell, log, vaultDir, notesFile, onFire, o
     }
     if (pendingSettle && pressesKeys) {
       const landed = await pendingSettle();
+      if (stopped()) return { ok: false, error: 'stopped' };
       pendingSettle = null;
       unsafeUntil = landed ? 0 : Date.now() + 8000;
       // The window we meant to type into never came to the front. Keys would
@@ -244,7 +265,7 @@ function createReflex({ probe, hands, shell, log, vaultDir, notesFile, onFire, o
     pendingSettle = null;
     let result = { ok: true };
     if (d.intent === 'next' || d.intent === 'dismiss') { if (onVerb) onVerb(d.intent); }
-    else if (d.intent === 'run_routine') { await replayLatest(heardAt); }
+    else if (d.intent === 'run_routine') { await replayLatest(heardAt, stopped); }
     else if (d.intent === 'focus_guard') {
       // The guard itself lives with the host (it owns the Knot and the
       // settings switch); the engine only hands over what was asked.
@@ -261,7 +282,8 @@ function createReflex({ probe, hands, shell, log, vaultDir, notesFile, onFire, o
       // No "on it" in front of the focus guard's no: the executor below says the line.
       const refused = refuseSite && (d.intent === 'open_app' || d.intent === 'open_site') && refuseSite(d.app ? d.app.name : d.url);
       if (onWillFire && !refused) { try { onWillFire(d); } catch (_) { /* a hint, never a failure */ } }
-      result = await exec.run(d);
+      result = await exec.run(d, stopped);
+      if (stopped()) return result;
       if (result.settle) pendingSettle = result.settle;
     }
     if (d.app) { session.lastApp = d.app.name; if (isBrowser ? isBrowser(d.app.name) : browserExe(d.app.name)) { session.lastBrowser = d.app.name; session.lastBrowserAt = Date.now(); } }
@@ -295,10 +317,11 @@ function createReflex({ probe, hands, shell, log, vaultDir, notesFile, onFire, o
   // treat the words exactly as it did before the reflex layer existed.
   function handle(text, opts) {
     const isFinal = !opts || opts.final !== false;
+    const stopped = stopCheck();
     clearTimeout(offerTimer);                      // the person is talking: do not interrupt
     if (isFinal && pendingOffer && Date.now() - pendingOffer.at < OFFER_WINDOW_MS && enabled()) {
       const offer = pendingOffer; pendingOffer = null;
-      return answerOffer(String(text || ''), offer).then((res) => (res.consumed
+      return answerOffer(String(text || ''), offer, stopped).then((res) => (res.consumed
         ? { handled: true, brainText: null, offer: res.answer }
         : handleWords(text, opts)));
     }
@@ -306,8 +329,8 @@ function createReflex({ probe, hands, shell, log, vaultDir, notesFile, onFire, o
     const out = handleWords(text, opts);
     // noOffer: the caller is saving these steps itself (the one morning
     // question), so "save those steps as a routine?" would ask the same thing twice.
-    if (isFinal && opts && opts.noOffer) return out.then((res) => { seq.offered = true; return res; });
-    return isFinal ? out.then((res) => { armOffer(); return res; }) : out;
+    if (isFinal && opts && opts.noOffer) return out.then((res) => { if (!stopped()) seq.offered = true; return res; });
+    return isFinal ? out.then((res) => { if (!stopped()) armOffer(); return res; }) : out;
   }
 
   function handleWords(text, opts) {
@@ -316,6 +339,7 @@ function createReflex({ probe, hands, shell, log, vaultDir, notesFile, onFire, o
     const uttId = opts && opts.uttId != null ? String(opts.uttId) : 'default';
     // The talk key or the keyboard, not the open room mic (see router.js decide).
     const keyed = Boolean(opts && opts.keyed);
+    const stopped = stopCheck();
     if (!enabled()) return Promise.resolve({ handled: false, brainText: final ? text : null });
     text = withCarry(String(text || ''));
     if (final) {
@@ -345,12 +369,12 @@ function createReflex({ probe, hands, shell, log, vaultDir, notesFile, onFire, o
     if (!final) {
       if (partialBusy) return Promise.resolve({ handled: false, brainText: null });
       partialBusy = true;
-      partialRun = step(text, false, heardAt, getUtt(uttId), keyed).catch((e) => { say('[reflex] partial error: ' + e.message); return { handled: false, brainText: null }; }).finally(() => { partialBusy = false; });
+      partialRun = step(text, false, heardAt, getUtt(uttId), keyed, stopped).catch((e) => { say('[reflex] partial error: ' + e.message); return { handled: false, brainText: null }; }).finally(() => { partialBusy = false; });
       return partialRun;
     }
     // The final pass waits for a partial still in flight, so a clause that is
     // firing early right now is never fired a second time.
-    chain = chain.then(() => partialRun).then(() => step(text, true, heardAt, getUtt(uttId), keyed)).catch((e) => { say('[reflex] error: ' + e.message); return { handled: false, brainText: text }; });
+    chain = chain.then(() => partialRun).then(() => step(text, true, heardAt, getUtt(uttId), keyed, stopped)).catch((e) => { say('[reflex] error: ' + e.message); return { handled: false, brainText: text }; });
     const out = chain;
     chain = chain.then(() => { utts.delete(uttId); });
     return out;
@@ -401,8 +425,9 @@ function createReflex({ probe, hands, shell, log, vaultDir, notesFile, onFire, o
 
   const CHAIN_KEYS = new Set(['volume_up', 'volume_down', 'mute', 'play_pause', 'snap_left', 'snap_right', 'maximize', 'minimize', 'screenshot']);
   const CHAIN_MIN = 0.7;
-  async function step(text, final, heardAt, utt, keyed) {
+  async function step(text, final, heardAt, utt, keyed, stopped) {
     const clauses = await pieces(text, keyed);
+    if (stopped()) return STOPPED;
     const brain = [];
     let fired = 0;
     let down = false;
@@ -419,9 +444,11 @@ function createReflex({ probe, hands, shell, log, vaultDir, notesFile, onFire, o
         // Jev being down is not a reason to wake the slow thinking model with a
         // plain command (live 2026-09-21: TypeSafe returned 503 for minutes and
         // every "open notepad" became a guide session). Say so, do nothing.
+        if (stopped()) return STOPPED;
         if (clauseFinal) { utt.done.add(i); down = true; }
         continue;
       }
+      if (stopped()) return STOPPED;
       // A request for guidance, heard early: the caller may start reading the
       // screen while the rest of the sentence is still being spoken. The same
       // bars the brain handoff uses, so room talk never triggers a screen read.
@@ -442,7 +469,8 @@ function createReflex({ probe, hands, shell, log, vaultDir, notesFile, onFire, o
           continue;
         }
         record(d, utt);
-        const r = await fire(d, heardAt);
+        const r = await fire(d, heardAt, stopped);
+        if (stopped()) return Object.assign({}, STOPPED, { fired });
         if (r && r.brain) brain.push(clauses[i]); else fired++;
         if (clauseFinal) utt.done.add(i); else utt.early.set(i, d);
       } else if (clauseFinal) {
@@ -460,7 +488,7 @@ function createReflex({ probe, hands, shell, log, vaultDir, notesFile, onFire, o
     return { handled: fired > 0 || down || (final && !brainText), brainText: brainText || null, fired, down };
   }
 
-  return { start, handle, warm, enabled, session, recentSteps, runRoutine, get apps() { return apps; } };
+  return { start, handle, stop, warm, enabled, session, recentSteps, runRoutine, get apps() { return apps; } };
 }
 
 module.exports = { createReflex, opensLikeGuideAsk };

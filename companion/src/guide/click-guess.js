@@ -11,11 +11,16 @@
 // and then the screen changed. A change with the cursor elsewhere (a page scrolling, a video) is the
 // new baseline, not a click. The bubble's Next button stays as the sure way on.
 //
+// Where the host can also count clicks (clicks(), a Mac with Accessibility on: how many, never where),
+// the count decides instead of the screen: selecting a spreadsheet cell moves too few pixels to
+// notice, and a tooltip under a resting cursor moves plenty without a click.
+//
 // Pure: the cursor, the grab, the clock and the sleep are injected.
 const { difference, CHANGE_THRESHOLD } = require('./settle');
 
 const INTERVAL_MS = 300;    // cursor every tick; a screen fingerprint every other tick
 const NEAR_MS = 1500;       // a click lands within this long of the cursor being on the control
+const CLICK_NEAR_MS = 700;  // with a click count: the cursor was on it at this tick or the one before
 const PAD = 14;             // physical pixels of room around the control
 const LIMIT_MS = 15 * 60000;
 
@@ -25,15 +30,24 @@ function near(point, rect, pad = PAD) {
 
 // -> Promise<{ clicked: boolean, why }>
 // cursor(): the cursor in the same space as rect (physical pixels). grab(): a fingerprint, or null.
-async function guessClick({ rect, cursor, grab, isStale = () => false, now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+async function guessClick({ rect, cursor, grab, clicks = null, isStale = () => false, now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
   interval = INTERVAL_MS, nearMs = NEAR_MS, threshold = CHANGE_THRESHOLD, limitMs = LIMIT_MS }) {
   const t0 = now();
-  let base = null, lastNear = -Infinity, tick = 0;
+  let base = null, lastNear = -Infinity, tick = 0, seen = null, counting = typeof clicks === 'function';
   while (now() - t0 < limitMs) {
     if (isStale()) return { clicked: false, why: 'stale' };
     let p = null; try { p = cursor(); } catch (_) { p = null; }
     if (near(p, rect)) lastNear = now();
-    if (tick++ % 2 === 0) {
+    if (counting) {
+      let n = null; try { n = await clicks(); } catch (_) { n = null; }
+      if (isStale()) return { clicked: false, why: 'stale' };
+      if (!Number.isFinite(n)) counting = false;   // no count after all: the screen decides from here
+      else {
+        if (seen !== null && n !== seen && now() - lastNear <= CLICK_NEAR_MS) return { clicked: true, sure: true, why: 'a click while the cursor was on it' };
+        seen = n;
+      }
+    }
+    if (!counting && tick++ % 2 === 0) {
       let frame = null; try { frame = await grab(); } catch (_) { frame = null; }
       if (isStale()) return { clicked: false, why: 'stale' };
       if (frame) {

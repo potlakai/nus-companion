@@ -1,0 +1,46 @@
+/* Just Click color, shape and type tokens, for the dashboard and the overlay. Dark mode first.
+   Use these names; a raw hex belongs here only. Loaded before every other stylesheet. */
+@font-face { font-family: 'Geist'; src: url('fonts/Geist-Variable.woff2') format('woff2'); font-weight: 100 900; font-display: block; }
+:root {
+  /* Brand */
+  --jc-gold: #FEC63A;          /* the one main action on a screen */
+  --jc-gold-hover: #FFE5A0;
+  --jc-gold-pressed: #D96516;
+  --jc-orange: #FE8A22;        /* listening, progress, circles on dark */
+  --jc-orange-on-light: #D96516; /* marks drawn over white pages */
+  --jc-highlight: #FFE5A0;     /* keyboard focus ring */
+  --jc-spoken: #4B3F22;        /* behind the sentence being read aloud */
+  --jc-on-accent: #1E1E1E;     /* text on gold, orange, ivory, green, red */
+
+  /* Surfaces */
+  --jc-deep: #141414;          /* sidebar */
+  --jc-bg: #1E1E1E;
+  --jc-surface: #292929;       /* panels */
+  --jc-raised: #333333;        /* quiet buttons on panels (added) */
+  --jc-raised-hover: #3D3D3D;
+  --jc-notch: #000000;         /* blends with the Mac notch */
+  --jc-border: #383838;        /* dividers only: 1.4:1 on the background */
+  --jc-control: #858077;       /* edges of text boxes and switches: 3:1 or better (added) */
+
+  /* Text */
+  --jc-text: #FAEEDA;
+  --jc-text-muted: #AEA99F;
+  --jc-selected: #FAEEDA;      /* chosen filter, switch on, chosen plan */
+
+  /* Status: always with an icon or a word. Warning is nearly the same as gold. */
+  --jc-success: #65D6A1;
+  --jc-error: #FF7474;         /* also the Stop button */
+  --jc-info: #83BFFF;
+  --jc-warning: #FFB84D;
+
+  /* Shape and type */
+  --jc-r-button: 22px;
+  --jc-r-panel: 20px;
+  --jc-r-tile: 16px;
+  --jc-r-row: 12px;
+  --jc-target: 44px;           /* smallest clickable height */
+  --jc-shadow: 0 18px 48px rgba(0,0,0,.36);
+  --jc-ease: .15s ease;
+  --jc-font: Geist, Inter, -apple-system, 'SF Pro Text', sans-serif;
+  --jc-font-math: 'STIX Two Text', 'Times New Roman', serif;
+}

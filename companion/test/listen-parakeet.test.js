@@ -31,7 +31,10 @@ function engine({ ready = true, wanted = true, transcribe = async () => 'Parakee
 
 function rig(finalEngine, server = fakeServer()) {
   const finals = [], partials = [], logs = [];
-  const l = createListener({ server, finalEngine, vocabulary: [], log: (m) => logs.push(m), onFinal: (t, meta) => finals.push({ t, meta }), onPartial: (t) => partials.push(t) });
+  // push() drops audio unless whisper is found (found.exe and found.model). The fake
+  // resident server stands in for whisper here, so give the listener a stand-in
+  // binary too. whisper-cli must never be the one that answers these tests.
+  const l = createListener({ server, finalEngine, transcribe: () => assert.fail('whisper-cli must not run'), vocabulary: [], log: (m) => logs.push(m), onFinal: (t, meta) => finals.push({ t, meta }), onPartial: (t) => partials.push(t) });
   return { l, finals, partials, logs, server };
 }
 const finalLog = (logs) => logs.find((m) => m.startsWith('[listen] final'));

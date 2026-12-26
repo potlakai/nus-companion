@@ -1,0 +1,23 @@
+/* What Pip knows (Settings): notes in groups. */
+.notes { margin-top: 16px; }
+.note-search { width: 100%; }
+.note-sources { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.note-sources button { font-size: 14px; }
+.note-sources button[aria-pressed=true] { background: var(--jc-selected); color: var(--jc-on-accent); }
+.note-line { display: flex; justify-content: space-between; gap: 12px; margin: 14px 0 8px; }
+.note-group { border-top: 1px solid var(--jc-border); }
+.note-group:last-child { border-bottom: 1px solid var(--jc-border); }
+.note-group summary { display: flex; align-items: center; gap: 12px; min-height: 52px; margin: 0; color: var(--jc-text); list-style: none; border-radius: var(--jc-r-row); }
+.note-group summary::-webkit-details-marker { display: none; }
+.note-group summary::before { content: ''; flex: none; width: 7px; height: 7px; margin: 0 3px; border: solid var(--jc-text-muted); border-width: 0 2px 2px 0; transform: rotate(-45deg); transition: transform var(--jc-ease); }
+.note-group[open] summary::before { transform: rotate(45deg); }
+.note-group summary:focus-visible { outline: 2px solid var(--jc-highlight); outline-offset: -2px; }
+.note-group summary strong { font-weight: 600; }
+.note-count { margin-left: auto; padding-right: 18px; color: var(--jc-text-muted); font-size: 14px; font-variant-numeric: tabular-nums; }
+.note-group ul { list-style: none; margin: 0 0 12px; padding: 0 0 0 25px; color: var(--jc-text); }
+.note-group li { margin: 0; padding: 6px 0; }
+.note-group li p { min-width: 0; overflow-wrap: anywhere; }
+.note-group li button { flex: none; background: transparent; color: var(--jc-text-muted); }
+.note-group li button:hover { background: var(--jc-raised-hover); color: var(--jc-text); }
+.note-label { display: block; font-size: 13px; color: var(--jc-text-muted); }
+.notes .empty { padding: 24px 0; }

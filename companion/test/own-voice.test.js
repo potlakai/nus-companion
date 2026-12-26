@@ -7,7 +7,7 @@ const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createVoice, VOICES, MODELS, IDLE_UNLOAD_MS } = require('../src/voice');
+const { createVoice, VOICES, MODELS, DEFAULT_VOICE, IDLE_UNLOAD_MS } = require('../src/voice');
 
 function fakeWorker() {
   const w = new EventEmitter();
@@ -18,12 +18,14 @@ function fakeWorker() {
   return w;
 }
 
-function rig({ voice = 'fable', installed = true } = {}) {
+function rig({ voice = 'fable', installed = true, both = false } = {}) {
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'nus-voice-'));
   if (installed) {
-    const dir = path.join(userData, 'voice', MODELS[VOICES.fable.model].folder);
-    fs.mkdirSync(dir, { recursive: true });
-    for (const f of ['voices.bin', 'model.onnx', 'tokens.txt']) fs.writeFileSync(path.join(dir, f), 'x');
+    for (const m of both ? Object.values(MODELS) : [MODELS[VOICES.fable.model]]) {
+      const dir = path.join(userData, 'voice', m.folder);
+      fs.mkdirSync(dir, { recursive: true });
+      for (const f of m.files) fs.writeFileSync(path.join(dir, f), 'x');
+    }
   }
   const spawned = [];
   const states = [];
@@ -122,4 +124,41 @@ test('the voice is unpacked with Windows\' own tar first, and the PATH\'s tar on
   await extract('C:\v\voice.tar.bz2', into, { run: (file, args, _o, cb) => { calls.push(file); cb(null, '', ''); }, attempts: win });
   assert.deepEqual(calls, [own], 'the first one worked: nothing else is tried');
   await assert.rejects(() => extract('C:\v\voice.tar.bz2', into, { run: (_f, _a, _o, cb) => cb(new Error('x'), '', 'no such archive'), attempts: win }), /extract failed: no such archive/);
+});
+
+test('choosing another voice swaps it on the next line, with no restart', async () => {
+  const r = rig({ voice: DEFAULT_VOICE, both: true });
+  await r.v.synth('one');
+  const first = r.spawned[0].sent.find((m) => m.type === 'load');
+  assert.equal(first.engine, 'supertonic'); assert.equal(first.speaker, 7); assert.equal(first.steps, 8);
+  assert.equal(r.v.status().ready, true);
+  r.settings.voice = 'fable';
+  assert.equal(r.v.status().ready, false, 'the new voice is not loaded yet');
+  // A real worker reports its exit after the next one has started.
+  const old = r.spawned[0];
+  old.kill = () => { old.killed = true; setTimeout(() => old.emit('exit', 0), 1); };
+  const a = await r.v.synth('two');
+  assert.ok(a.pcm.length);
+  assert.equal(old.killed, true);
+  assert.equal(r.spawned[1].sent.find((m) => m.type === 'load').engine, 'kokoro');
+  await new Promise((done) => setTimeout(done, 10));
+  assert.equal(r.v.status().ready, true, 'the late exit of the old one changes nothing');
+  assert.ok((await r.v.synth('three')).pcm.length);
+  assert.equal(r.spawned.length, 2);
+});
+
+test('a saved choice that is no longer in the catalogue falls back to the default voice', () => {
+  const r = rig({ voice: 'gone', both: true });
+  assert.equal(r.v.status().voice, DEFAULT_VOICE);
+});
+
+test('every voice in the catalogue can be loaded: a pinned model, a known engine', () => {
+  const worker = fs.readFileSync(path.join(__dirname, '..', 'src', 'voice', 'engine-worker.js'), 'utf8');
+  assert.ok(VOICES[DEFAULT_VOICE]);
+  for (const [name, v] of Object.entries(VOICES)) {
+    const m = MODELS[v.model];
+    assert.ok(m, name);
+    assert.match(m.sha256, /^[0-9a-f]{64}$/); assert.match(m.url, /^https:/); assert.ok(m.files.length);
+    assert.match(worker, new RegExp('^  ' + m.engine + '\\(dir\\)', 'm'), name + ': its engine');
+  }
 });

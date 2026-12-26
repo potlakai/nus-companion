@@ -25,10 +25,10 @@ if (!archive) {
 
 const entries = asar.listPackage(archive).map((entry) => entry.replace(/^[/\\]+/, '').replace(/\\/g, '/'));
 const forbiddenPaths = entries.filter((entry) =>
-  // src/license.js ships in the Companion on purpose since the optional account
-  // (accounts stage 5): it reads the account's plan and requires nothing else.
-  // Pranav allowed it on 2026-11-03.
-  (companionProfile && (/^src\/(config|auth|limits|sync|gcal|outlook|updater|acquisition|main|protocol|draft|logic)\.js$/i.test(entry) || /^renderer\//i.test(entry)))
+  // Just Click has no accounts, stats or key store, and not the original's updater (its own is src/update):
+  // none of them may come back unseen.
+  (companionProfile && (/^companion\/src\/(?:account|stats|updates|publik|llm)[\w-]*(?:\.js$|\/)/i.test(entry) || /^node_modules\/(?:@supabase|electron-updater|openai|@google\/genai)\//i.test(entry)
+    || /^src\/(config|license|secrets|auth|limits|sync|gcal|outlook|updater|acquisition|main|protocol|draft|logic)\.js$/i.test(entry) || /^renderer\//i.test(entry)))
   ||
   /^(?:docs|scripts|supabase)(?:\/|$)/i.test(entry)
   || /(?:^|\/)\.env(?:\.|$)/i.test(entry)
@@ -37,7 +37,7 @@ const forbiddenPaths = entries.filter((entry) =>
 );
 
 // The standalone archive must never contain src/config.js.
-const required = companionProfile ? ['src/main-companion.js', 'companion/index.js', 'companion/renderer/index.html', 'companion/home/index.html', 'companion/src/reflex/jev.js'] : ['src/license.js', 'src/limits.js', 'src/main.js', 'renderer/index.html'];
+const required = companionProfile ? ['src/main-companion.js', 'companion/index.js', 'companion/renderer/index.html', 'companion/home/index.html', 'companion/renderer/pip/idle.png', 'LICENSE', 'THIRD-PARTY.md'] : ['src/license.js', 'src/limits.js', 'src/main.js', 'renderer/index.html'];
 const missingPaths = required.filter((entry) => !entries.includes(entry));
 if (companionProfile) {
   // whisper-server keeps the speech model loaded between asks (npm run setup:voice fetches it).

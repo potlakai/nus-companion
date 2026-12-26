@@ -11,7 +11,7 @@ const dir = path.join(__dirname, '..', 'renderer');
 const read = (f) => fs.readFileSync(path.join(dir, f), 'utf8');
 const specSrc = read('knot-spec.js'), engineSrc = read('knot-engine.js');
 const FRAME = 1000 / 60;
-const INK = 'rgb(13,15,25)', WHITE = 'rgb(245,245,247)';
+const INK = 'rgb(13,15,25)', WHITE = 'rgb(250,238,218)';
 const css = (rgb) => 'rgb(' + rgb.join(',') + ')';
 
 function recorder(log) {
@@ -55,7 +55,7 @@ const glows = (strokes) => strokes.filter((s) => s.filter !== 'none');
 const lines = (strokes) => strokes.filter((s) => s.filter === 'none');
 const alphaOf = (s) => Number(s.style.match(/rgba\(\d+,\d+,\d+,([\d.]+)\)/)[1]);
 
-const PALETTE = { idle: '#F5F5F7', listening: '#C58AFF', thinking: '#FFC76A', speaking: '#59B9FF', done: '#72DDA8', error: '#FF706B' };
+const PALETTE = { idle: '#FAEEDA', listening: '#FE8A22', thinking: '#FEC63A', speaking: '#83BFFF', done: '#65D6A1', error: '#FF7474' };
 const EXPECT = { listening: 'listening', thinking: 'thinking', working: 'thinking', speaking: 'speaking', reading: 'speaking', error: 'error' };
 
 test('the palette is Pranav\'s, one colour per meaning, in one place', () => {
@@ -65,7 +65,7 @@ test('the palette is Pranav\'s, one colour per meaning, in one place', () => {
   assert.deepEqual(plain(spec.character.look.white), plain(spec.hexRgb(PALETTE.idle)), 'the white at rest is the palette\'s white');
 });
 
-test('the pill and the CSS wear the same colours as the Knot', () => {
+test('the pill and the CSS wear the same colours as Pip', () => {
   const { spec } = fixture(), I = spec.character.island.accents, styles = read('styles.css'), look = read('knot-look.css');
   assert.equal(I.listening, PALETTE.listening);
   assert.equal(I.thinking, PALETTE.thinking);
@@ -116,7 +116,7 @@ test('at rest and asleep: ink and white only, no glow, no filter, nothing filled
   assert.equal(glows(f.body).length, 0, 'asleep has no glow');
 });
 
-test('sleep takes the colour at once, and a sleeping Knot draws nothing new', () => {
+test('sleep takes the colour at once, and a sleeping Pip draws nothing new', () => {
   const f = fixture();
   f.knot.setState('thinking'); f.run(900);
   f.knot.setState('idle'); f.knot.sleep();
@@ -141,7 +141,7 @@ test('arrival: first colour on the next frame, the glow there by 100 ms, the lap
   assert.equal(f.knot.tintStats().cov, 1, 'the core covers the whole strand by 500 ms');
 });
 
-test('leaving: gone within 300 ms, then a settled Knot repaints nothing', () => {
+test('leaving: gone within 300 ms, then a settled Pip repaints nothing', () => {
   const f = fixture();
   f.knot.setState('thinking'); f.run(1500);
   f.knot.setState('idle');
@@ -230,7 +230,7 @@ test('done is a short green that outranks the state, then the state comes back',
   g.knot.gesture('done'); g.run(hold + 400);
   assert.equal(g.knot.tintStats().name, null); assert.equal(g.knot.tintStats().core, 0);
   g.run(1500);
-  assert.equal(g.during(1000).length, 0, 'a beat at rest ends in a settled Knot');
+  assert.equal(g.during(1000).length, 0, 'a beat at rest ends in a settled Pip');
   assert.equal(g.knot.stats().errors, 0);
 });
 
@@ -249,7 +249,7 @@ test('an error beat is coral, and the other gestures bring no colour', () => {
   assert.equal(f.knot.stats().errors, 0);
 });
 
-test('the thread and the lasso stay white while the Knot is coloured', () => {
+test('the thread and the lasso stay white while Pip is coloured', () => {
   const f = fixture();
   f.knot.setState('speaking');
   f.thread.setTarget({ x: 400, y: 300, w: 80, h: 30 }, { task: 'guide' }); f.run(1500);
@@ -299,20 +299,21 @@ test('the colour interrupted at every moment never throws or draws a bad number'
   assert.equal(f.knot.stats().errors, 0);
 });
 
-test('there is one amber: every gold the overlay paints is the thinking colour', () => {
+test('every gold and orange the overlay paints is one of the brand\'s own', () => {
   const family = ([r, g, b]) => {
     const M = Math.max(r, g, b), m = Math.min(r, g, b), d = M - m;
     if (!d || d / M <= .3 || r <= 150 || M !== r) return false;
     const h = ((g - b) / d) * 60;
     return h >= 28 && h <= 55;
   };
+  const BRAND = new Set(['254,198,58', '254,138,34', '255,229,160', '217,101,22', '255,184,77']);
   const off = [];
   for (const f of fs.readdirSync(dir).filter((n) => n.endsWith('.css'))) {
     read(f).split('\n').forEach((line, i) => {
       const found = [];
       for (const m of line.matchAll(/#([0-9a-fA-F]{6})\b/g)) found.push([1, 3, 5].map((k) => parseInt(m[0].slice(k, k + 2), 16)));
       for (const m of line.matchAll(/(?:rgba?\(|--[a-z-]+:\s*)(\d{1,3}),\s*(\d{1,3}),\s*(\d{1,3})/g)) found.push([+m[1], +m[2], +m[3]]);
-      for (const c of found) if (family(c) && c.join() !== '255,199,106') off.push(f + ':' + (i + 1) + ' ' + c.join());
+      for (const c of found) if (family(c) && !BRAND.has(c.join())) off.push(f + ':' + (i + 1) + ' ' + c.join());
     });
   }
   assert.deepEqual(off, []);

@@ -30,7 +30,7 @@
       el.textContent = '';
       const seg = make('div', 'm-seg');
       seg.setAttribute('role', 'group');
-      seg.setAttribute('aria-label', 'Where the Knot lives');
+      seg.setAttribute('aria-label', 'Where Pip lives');
       const island = options.isIsland(s);
       for (const c of options.HOME.choices) {
         const on = c.value === island;
@@ -63,7 +63,7 @@
         el.appendChild(row);
       }
       el.appendChild(make('div', 'm-sep'));
-      for (const [id, label, dim] of [['menu-dashboard', 'Open the dashboard', false], ['menu-quit', 'Quit Nūs', true]]) {
+      for (const [id, label, dim] of [['menu-dashboard', 'Open the dashboard', false], ['menu-quit', 'Quit Just Click', true]]) {
         const row = make('button', dim ? 'm-row m-dim' : 'm-row', label);
         row.type = 'button';
         row.dataset.action = id;

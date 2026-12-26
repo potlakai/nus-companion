@@ -281,13 +281,13 @@ function Handle($req) {
       if ($vks.Count -lt 1 -or $vks.Count -gt 4) { return @{ ok=$false; error='1 to 4 keys' } }
       foreach ($v in $vks) { if ($PressVk -notcontains $v) { return @{ ok=$false; error=('key not allowed: ' + $v) } } }
       $where = Ensure-Target $req
-      if ($where.ours) { return @{ ok=$false; error='the keys would have gone to Nus itself'; window=$where.window } }
+      if ($where.ours) { return @{ ok=$false; error='the keys would have gone to Just Click itself'; window=$where.window } }
       [NusHands]::Chord([int[]]$vks)
       return @{ ok=$true; window=$where.window; focus=$where.focus; focusType=$where.focusType; refocused=$where.refocused }
     }
     'keys.text' {
       $where = Ensure-Target $req
-      if ($where.ours) { return @{ ok=$false; error='the keys would have gone to Nus itself'; window=$where.window } }
+      if ($where.ours) { return @{ ok=$false; error='the keys would have gone to Just Click itself'; window=$where.window } }
       $secret = $false
       try { $f = $AE::FocusedElement; if ($f) { $secret = [bool]$f.Current.IsPassword } } catch {}
       if ($secret) { return @{ ok=$false; refused='password' } }
@@ -422,7 +422,7 @@ function Handle($req) {
       # the copied words back, and the clipboard put back as it was. Never in
       # a password field.
       $where = Ensure-Target $req
-      if ($where.ours) { return @{ ok=$false; error='the keys would have gone to Nus itself'; window=$where.window } }
+      if ($where.ours) { return @{ ok=$false; error='the keys would have gone to Just Click itself'; window=$where.window } }
       $secret = $false
       try { $f = $AE::FocusedElement; if ($f) { $secret = [bool]$f.Current.IsPassword } } catch {}
       if ($secret) { return @{ ok=$false; refused='password' } }

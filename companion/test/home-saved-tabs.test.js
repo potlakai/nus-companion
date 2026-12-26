@@ -27,7 +27,7 @@ test('Saved has Diary and Watches tabs and views next to Routines', () => {
   }
   assert.match(html, /<input id="diary-on" type="checkbox">Keep a diary of what I ask<\/label>/);
   assert.match(html, /<button id="diary-clear" class="quiet">Delete all<\/button>/);
-  assert.match(html, /Kept on this computer only\. It is never sent to us and never put in front of an AI\. When Nūs types for you, the words it typed are not kept\./);
+  assert.match(html, /Kept on this computer only\. It is never sent to us and never put in front of an AI\. When Just Click types for you, the words it typed are not kept\./);
   assert.match(html, /A watch reads a page you already have open\. It never signs in anywhere\. What it finds is kept on this computer, and goes to the AI only when you press Help me with this\./);
   assert.match(home, /else if\(saved==='diary'\) \{\s*paintDiary\(await api\.diaryPanel\(\)\);/);
   assert.match(home, /else if\(saved==='watches'\) \{\s*paintWatches\(await api\.watches\(\)\);/);
@@ -130,7 +130,7 @@ test('diary: grouped by day, Delete on each line, the switch and Delete all foll
   assert.equal($('#diary-on').checked, true);
   assert.equal($('#diary-clear').disabled, false);
   ctx.paintDiary({ on: true, count: 0, rows: [] });
-  assert.match($('#diary-list').innerHTML, /Nothing yet\. What you ask Nūs shows up here, so it can pick up where you left off\./);
+  assert.match($('#diary-list').innerHTML, /Nothing yet\. What you ask Pip shows up here, so it can pick up where you left off\./);
   assert.equal($('#diary-clear').disabled, true);
   ctx.paintDiary({ on: false, count: 0, rows: [] });
   assert.equal($('#diary-on').checked, false);
@@ -163,7 +163,7 @@ test('Saved has a My list tab, first among the new tabs, with its view and fixed
   assert.ok(at('list') > 0 && at('list') < at('routines') && at('routines') < at('diary') && at('diary') < at('watches'), 'tab order');
   assert.match(html, /<input id="list-on" type="checkbox">Use my list<\/label>/);
   assert.match(html, /<button id="morning-setup">Set up my morning<\/button>/);
-  assert.match(html, /<p id="morning-setup-note" class="muted" role="status" hidden>Look at the Knot\./);
+  assert.match(html, /<p id="morning-setup-note" class="muted" role="status" hidden>Look at Pip\./);
   assert.match(html, /<label for="list-paste">Paste a to-do list or a few lines from your notes\.<\/label><textarea id="list-paste" rows="4" maxlength="8000"><\/textarea>/);
   assert.match(html, /<button id="list-find" type="submit">Find tasks<\/button>/);
   assert.match(html, /Kept on this computer only\. Nothing here is sent anywhere or shown to an AI\./);
@@ -344,7 +344,7 @@ test('my list: by source, each item with its date, Done and Forget, done ones fo
   assert.match(out, /data-source-forget="s1"/);
 
   ctx.paintList({ on: true, open: 0, done: 0, sources: [] });
-  assert.equal($('#list-sources').innerHTML, '<p class="empty">Nothing yet. Paste a list above, or tell the Knot: add send the report by Friday to my list.</p>');
+  assert.equal($('#list-sources').innerHTML, '<p class="empty">Nothing yet. Paste a list above, or tell Pip: add send the report by Friday to my list.</p>');
   ctx.paintList(null);
   assert.equal($('#list-on').checked, false);
 });

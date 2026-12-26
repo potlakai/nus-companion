@@ -194,9 +194,9 @@
     }
   };
 
-  // One colour per meaning (Pranav's palette, 2026-11-03). The Knot, the pill and
+  // One colour per meaning (the Just Click palette, docs/brand). The Knot, the pill and
   // the CSS all take these; tests hold the CSS to them.
-  const palette = { idle: '#F5F5F7', listening: '#C58AFF', thinking: '#FFC76A', speaking: '#59B9FF', done: '#72DDA8', error: '#FF706B' };
+  const palette = { idle: '#FAEEDA', listening: '#FE8A22', thinking: '#FEC63A', speaking: '#83BFFF', done: '#65D6A1', error: '#FF7474' };
   const hexRgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 
   // The character as decided 2026-11-02: one curve in three poses, white with
@@ -209,6 +209,28 @@
   const character = {
     geometry: { size: 180, radius: 32, tube: 6.6, samples: 180 },
     look: { ink: [13, 15, 25], white: hexRgb(palette.idle), wall: 1.06, outline: 2.8, run: 8, overlapInk: .4, overlapWhite: 1.2, thread: 3.2, thickThin: .09, supersample: 2 },
+    // Pip: the pose each state wears, the poses shown only for a moment, the square they are drawn
+    // in (canvas px) with the line the feet stand on (from the middle, as a part of the square), how
+    // far Pip leans and nods, and the colour of the line Pip points with (orange, on an ink edge).
+    pip: {
+      states: { idle: 'idle', ready: 'idle', listening: 'curious', reading: 'curious', thinking: 'thinking', working: 'working', speaking: 'speaking', error: 'confused', sleeping: 'sleeping' },
+      moments: ['greeting', 'celebrating', 'confused'],
+      // Over the state: a yes Pip is waiting for, then a target the line is out to. The art points
+      // left, so it is mirrored for a target more than `turn` px to Pip's right.
+      asking: 'asking', pointing: 'pointing', turn: 12,
+      overPointing: ['listening', 'reading', 'thinking', 'error', 'sleeping'],
+      size: 116, feet: .4, leanX: .45, leanY: 10, nod: .03, nodRate: 1.6, edge: .8, edgeBlur: 9, line: hexRgb('#FE8A22'),
+      // The pointing picture's wing, as parts of its square: where it leaves the body, and its tip.
+      wing: { root: .34, tip: [.095, .545] },
+    },
+    // Pip's arrow (2026-12-25): out of the wing, one round sweep, a solid point. line, edge and
+    // round: how thick, its ink, and the point's soft corners. head: the point's length (at most
+    // headShare of a short arrow), half its width and how deep its back is cut, as parts of that.
+    // bow: how far it bulges, as a part of its length; level: this flat or flatter, it bulges
+    // upward. gap: how far off the ring it stops. Then the move into pointing, seconds: the wing
+    // out (over: how far past, swapBy: the pictures have changed over by here), in, the turn
+    // (thinnest: never flatter than this), and fold: the wing goes in with this much arrow left.
+    arrow: { line: 4.2, edge: 2.2, round: 2.4, head: 19, headShare: .42, half: .5, notch: .74, bow: .17, bowMin: 9, bowMax: 95, level: .35, gap: 9, unfoldTime: .34, foldTime: .2, over: 1.9, swapBy: .4, turnTime: .22, thinnest: .16, fold: .12 },
     // What the Knot says while it is doing something (2026-11-03). At rest and
     // asleep it is only ink and white. On a change one lap of colour runs round
     // the strand from the tail, laying a thin core down behind it, while a soft
@@ -252,7 +274,7 @@
     flight: { speed: 900, min: .5, max: 1.1, ease: [.45, 0, .2, 1], bow: .18, bowMax: 90, stretchPer: .00016, stretchMax: .16, trailMin: 40 },
     // The lasso: thrown a little wide, then pulled snug. gap and power set the hug;
     // power 2 is an oval, higher follows the control's corners.
-    lasso: { gap: 9, power: 3.4, sweep: 1.06, points: 96, startAt: .6, draw: .62, ease: [.35, 0, .15, 1], rewind: .28, thrown: 7, cinch: .5, ripple: 1.4, rippleWaves: 3, landing: 86, leadPoints: 14 },
+    lasso: { gap: 9, power: 3.4, sweep: 1.06, points: 96, startAt: .6, draw: .62, ease: [.35, 0, .15, 1], rewind: .28, thrown: 7, cinch: .5, ripple: 1.4, rippleWaves: 3, landing: 126, leadPoints: 14 },
     // How far the Knot loosens while the lasso is out (slack 1 = fully paid out).
     unravel: { hold: .5, depth: .55, shrink: .04 },
     // The region mark (O4, option C, the small pen, Pranav's pick 2026-11-02):
@@ -267,6 +289,8 @@
     // Close: under idle at 150 ms, a small bounce at 250, settled by 480.
     island: {
       top: 8, h: 40, pad: 4, idle: 48, scale: .41, drop: 10,
+      // Stepped below a control it would cover: this far under, so Pip's arrow up to it has room.
+      asideDrop: 64,
       // Unfolded into the task list (O6), as wide as the render.
       panel: 460,
       open: { over: 1.07, snap: .017, settle: .07 },

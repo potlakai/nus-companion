@@ -164,7 +164,6 @@ test('a check opens with what it found, on the careful brain, with no control li
   assert.match(req.system, /The first sentence says what you found, like "I found three mistakes\." or "This all checks out\.", never "not sure"\./);
   assert.ok(!/First say whether it looks right: yes, no, or not sure/.test(req.system), 'the verdict word is gone from a pen check');
   assert.match(req.system, /Redo each calculation yourself, step by step/);
-  assert.equal(req.model, 'publik-smart', 'publik answers a check on its careful tier');
   assert.equal(walked, 0, 'no control walk: the pen marks words');
   assert.ok(!/Controls in the front window/.test(req.turns[0].text));
   const hints = h.sent.filter(([c]) => c === 'guide:hint').map(([, p]) => p.text);
@@ -217,10 +216,10 @@ test('"Great this." is "Grade this."', () => {
 
 test('the overlay knows the pen: red for a mistake, green for a tick, the fix in a hand, and the fix reaches it', () => {
   const css = read('renderer/styles.css');
-  assert.ok(css.includes('#marks-layer .mark-wrong .mark-core { stroke: #ff4d4f; }'));
+  assert.ok(css.includes('#marks-layer .mark-wrong .mark-core { stroke: #FF7474; }'));
   assert.ok(css.includes('#marks-layer .mark-right .mark-core { stroke: #34c77b; }'));
   assert.match(css, /#marks-layer \.mark-note \{ font-family: 'Ink Free'/);
-  assert.ok(css.includes('#marks-layer .mark-on-light .mark-note { fill: #d92d20; stroke: #fff; }'), 'readable on a white page');
+  assert.ok(css.includes('#marks-layer .mark-on-light .mark-note { fill: #FF7474; stroke: #FAEEDA; }'), 'readable on a white page');
   assert.ok(read('renderer/renderer.js').includes('light: !!m.light, fix: m.fix, above: !!m.above }, Array.isArray(m.near) ? { near: m.near.map(markRect) } : {}));'));
   assert.ok(read('renderer/marks.js').includes("t.setAttribute('class', 'mark-note'"));
 });

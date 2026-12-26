@@ -23,7 +23,7 @@
     const P = spec;
     const R = P.radius;
     const C = {
-      ink: 'rgb(13,15,25)', inkSoft: 'rgba(13,15,25,.55)', white: palette.idle,
+      ink: 'rgb(30,30,30)', inkSoft: 'rgba(30,30,30,.55)', white: palette.idle,
       rim: palette.error, amber: palette.thinking, violet: palette.listening, blue: palette.speaking, green: palette.done,
     };
     const CONFETTI = [C.rim, C.amber, C.violet, C.blue, C.green, C.white];
@@ -176,7 +176,7 @@
       const x0 = g.bX, x1 = g.bX + side * depth;
       ctx.beginPath();
       ctx.moveTo(x0, g.bTop); ctx.lineTo(x1, g.bTop - lift); ctx.lineTo(x1, g.bBot - lift); ctx.lineTo(x0, g.bBot); ctx.closePath();
-      ctx.fillStyle = 'rgba(245,245,247,.94)'; ctx.fill();
+      ctx.fillStyle = 'rgba(250,238,218,.94)'; ctx.fill();
       ctx.lineJoin = 'round'; ctx.strokeStyle = C.ink; ctx.lineWidth = 3.2; ctx.stroke();
       // The shooter's square, in the rim's colour.
       const sx0 = x0 + side * depth * 0.22, sx1 = x0 + side * depth * 0.78, sy0 = g.rimY - g.r * 0.62, sy1 = g.rimY - g.r * 0.05;
@@ -221,7 +221,7 @@
       const k = 1 - up;
       ctx.beginPath();
       ctx.ellipse(ball.x, floor, R * (0.45 + 0.55 * k), R * (0.1 + 0.1 * k), 0, 0, TAU);
-      ctx.fillStyle = 'rgba(13,15,25,' + (0.06 + 0.16 * k).toFixed(3) + ')';
+      ctx.fillStyle = 'rgba(30,30,30,' + (0.06 + 0.16 * k).toFixed(3) + ')';
       ctx.fill();
     }
     function drawTrail(ctx, fire) {
@@ -234,8 +234,8 @@
           if (w < 0.6) continue;
           ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
           ctx.lineCap = 'round';
-          if (pass === 0) { ctx.strokeStyle = 'rgba(13,15,25,' + (0.32 * f).toFixed(3) + ')'; ctx.lineWidth = w + 4; }
-          else { ctx.strokeStyle = fire ? (i / trail.length > 0.5 ? C.amber : C.rim) : 'rgba(245,245,247,' + (0.85 * f).toFixed(3) + ')'; ctx.globalAlpha = fire ? 0.85 * f : 1; ctx.lineWidth = w; }
+          if (pass === 0) { ctx.strokeStyle = 'rgba(30,30,30,' + (0.32 * f).toFixed(3) + ')'; ctx.lineWidth = w + 4; }
+          else { ctx.strokeStyle = fire ? (i / trail.length > 0.5 ? C.amber : C.rim) : 'rgba(250,238,218,' + (0.85 * f).toFixed(3) + ')'; ctx.globalAlpha = fire ? 0.85 * f : 1; ctx.lineWidth = w; }
           ctx.stroke();
           ctx.globalAlpha = 1;
         }
@@ -243,7 +243,7 @@
     }
     function drawFireGlow(ctx, ball) {
       const g = ctx.createRadialGradient(ball.x, ball.y, R * 0.3, ball.x, ball.y, R * 2.3);
-      g.addColorStop(0, 'rgba(255,199,106,.42)'); g.addColorStop(0.55, 'rgba(255,112,107,.16)'); g.addColorStop(1, 'rgba(255,112,107,0)');
+      g.addColorStop(0, 'rgba(254,198,58,.42)'); g.addColorStop(0.55, 'rgba(255,116,116,.16)'); g.addColorStop(1, 'rgba(255,116,116,0)');
       ctx.fillStyle = g; ctx.beginPath(); ctx.arc(ball.x, ball.y, R * 2.3, 0, TAU); ctx.fill();
     }
     function drawParticles(ctx, dt) {
@@ -257,7 +257,7 @@
           p.x += p.vx * dt; p.y += p.vy * dt;
           const tx = p.x - p.vx * 0.035, ty = p.y - p.vy * 0.035;
           ctx.lineCap = 'round';
-          ctx.strokeStyle = 'rgba(13,15,25,' + (0.8 * f).toFixed(3) + ')'; ctx.lineWidth = p.w + 2.4;
+          ctx.strokeStyle = 'rgba(30,30,30,' + (0.8 * f).toFixed(3) + ')'; ctx.lineWidth = p.w + 2.4;
           ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(p.x, p.y); ctx.stroke();
           ctx.globalAlpha = f; ctx.strokeStyle = p.c; ctx.lineWidth = p.w;
           ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(p.x, p.y); ctx.stroke(); ctx.globalAlpha = 1;
@@ -273,12 +273,12 @@
           p.vx *= 1 - 4 * dt; p.vy *= 1 - 4 * dt;
           p.x += p.vx * dt; p.y += p.vy * dt;
           ctx.beginPath(); ctx.arc(p.x, p.y, p.r * (1.4 - 0.6 * f), 0, TAU);
-          ctx.fillStyle = 'rgba(13,15,25,' + (0.18 * f).toFixed(3) + ')'; ctx.fill();
+          ctx.fillStyle = 'rgba(30,30,30,' + (0.18 * f).toFixed(3) + ')'; ctx.fill();
         } else if (p.k === 'ring') {
           const rr = R * (1 + 0.9 * easeOut(1 - f));
           ctx.beginPath(); ctx.arc(p.x, p.y, rr, 0, TAU);
-          ctx.strokeStyle = 'rgba(13,15,25,' + (0.5 * f).toFixed(3) + ')'; ctx.lineWidth = 5; ctx.stroke();
-          ctx.strokeStyle = 'rgba(245,245,247,' + (0.9 * f).toFixed(3) + ')'; ctx.lineWidth = 2.4; ctx.stroke();
+          ctx.strokeStyle = 'rgba(30,30,30,' + (0.5 * f).toFixed(3) + ')'; ctx.lineWidth = 5; ctx.stroke();
+          ctx.strokeStyle = 'rgba(250,238,218,' + (0.9 * f).toFixed(3) + ')'; ctx.lineWidth = 2.4; ctx.stroke();
         } else if (p.k === 'ember') {
           p.vy -= 160 * dt; p.x += p.vx * dt; p.y += p.vy * dt;
           ctx.beginPath(); ctx.arc(p.x, p.y, p.r * f, 0, TAU);

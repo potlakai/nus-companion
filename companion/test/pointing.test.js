@@ -64,6 +64,20 @@ test('unknown ids, low confidence, oversized or out-of-range boxes are rejected'
   assert.equal(validatePoint(null, elements).ok, false);
 });
 
+test('a place with no size is still pointed at: the control of that name, else a small box around it (Mac test 2026-12-26)', () => {
+  const list = [{ id: 4, name: 'Export List', type: 'button' }, { id: 5, name: 'Add Plant', type: 'button' }];
+  const said = { instruction: 'Click Export List in the toolbar.', target: { kind: 'bbox', x: 673, y: 77, w: 0, h: 0, label: 'Export List' }, confidence: 0.9 };
+  const image = { width: 1568, height: 1019 };
+  assert.deepEqual(validatePoint(said, list, { image }).reply.target, { kind: 'element', id: 4, name: 'Export List', type: 'button' });
+  for (const names of [[], [...list, { id: 6, name: 'Export List', type: 'button' }]]) {
+    const v = validatePoint(said, names, { image }), t = v.reply.target;
+    assert.equal(v.ok, true); assert.equal(t.kind, 'bbox');
+    assert.ok(Math.abs(t.x + t.w / 2 - 673 / 1568) < 1e-9 && Math.abs(t.y + t.h / 2 - 77 / 1019) < 1e-9, 'the point is its middle');
+  }
+  assert.equal(validatePoint({ ...said, target: { ...said.target, x: 9000 } }, [], { image }).ok, false, 'off the screen stays rejected');
+  assert.equal(validatePoint({ ...said, confidence: 0.2 }, list, { image }).ok, false);
+});
+
 test('the optional plan: off by default, never a reason to reject, and junk is dropped', () => {
   const { PLAN_RULE } = require('../src/guide/pointing');
   const input = { task: 'submit my essay', history: [], window: { title: 'Canvas', process: 'chrome' }, elements };

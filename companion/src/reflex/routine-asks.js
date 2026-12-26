@@ -15,7 +15,7 @@
 // with no name is still the reflex layer's replay of the latest one.
 // The apostrophe, straight or curly (speech engines write the curly one).
 const AP = '[\'' + String.fromCharCode(8217) + ']';
-const LEAD = '^\\s*(?:(?:hey|ok|okay|so|um|uh|please|nus|can you|could you|would you|will you|lets|let\'s|now|just|and|then)[\\s,]+)*';
+const LEAD = '^\\s*(?:(?:hey|ok|okay|so|um|uh|please|nus|pip|just click|can you|could you|would you|will you|lets|let\'s|now|just|and|then)[\\s,]+)*';
 // "... please", "... for me": polite words at the end are not part of a name.
 const END = '(?:[\\s,]+(?:please|thanks|thank\\s+you|now|for\\s+me))*\\s*[.!?]*\\s*$';
 // The morning words. Only these can turn "that" (the last few steps) into a

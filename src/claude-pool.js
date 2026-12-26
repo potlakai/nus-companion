@@ -20,6 +20,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn: nodeSpawn, execFile } = require('child_process');
+const { track } = require('./children');
 
 const IS_WIN = process.platform === 'win32';
 // Three prompts are warmed at the talk key: the guide, Hands and the plain
@@ -36,7 +37,8 @@ function classifyError(detail) {
   // 2.1.247 really says when its sign-in has lapsed (seen 2026-11-21). It was read as cli_failed, so
   // the signed-out rest in ai.js never began and a spare process was started at every talk key.
   if (/not logged in|\/login|please run .?login|failed to authenticate|session expired/i.test(d)) return 'cli_not_logged_in';
-  if (/spend limit|usage limit|rate limit|quota/i.test(d)) return 'cli_spend_limit';
+  // "You've hit your session limit · resets 3:45pm" (weekly, Opus, Sonnet too) is the plan's own limit.
+  if (/hit your [\w' ]*(limit|budget)|spend limit|usage limit|rate limit|quota/i.test(d)) return 'cli_spend_limit';
   return 'cli_failed';
 }
 
@@ -49,7 +51,7 @@ function killTree(child) {
 
 // One stream-json run: feed lines, collect deltas, remember the result.
 function createParser(onDelta) {
-  const p = { produced: false, retried: false, final: '', error: null, detail: '', ended: false, usage: null, costUsd: null, model: '', started: false, beats: 0, retry: null };
+  const p = { produced: false, retried: false, final: '', error: null, detail: '', ended: false, usage: null, costUsd: null, model: '', started: false, beats: 0, retry: null, resetsAt: null };
   p.feed = (line) => {
     const s = String(line).trim();
     if (!s.startsWith('{')) return;
@@ -65,6 +67,12 @@ function createParser(onDelta) {
         p.retry = { attempt: Number(ev.attempt) || 0, max: Number(ev.max_retries) || 0, error: String(ev.error || 'unknown').replace(/[^a-z_]/gi, '').slice(0, 40) || 'unknown',
           status: ev.error_status == null ? null : Number(ev.error_status) || null };
       }
+      return;
+    }
+    // The plan's limit, with the time it comes back (Unix seconds).
+    if (kind === 'rate_limit_event') {
+      const info = ev.rate_limit_info || {};
+      if (info.status === 'rejected' && Number(info.resetsAt) > 0) p.resetsAt = Number(info.resetsAt);
       return;
     }
     if (kind === 'stream_event') {
@@ -154,7 +162,7 @@ function createClaudePool({ cliPath, cwd, env, log = () => {}, spawn = nodeSpawn
   function promptFile(system) {
     const text = String(system || '');
     if (promptFiles.has(text)) return promptFiles.get(text);
-    const dir = promptDir || path.join(os.tmpdir(), 'nus-claude-prompts');
+    const dir = promptDir || path.join(os.tmpdir(), 'just-click-prompts');
     fs.mkdirSync(dir, { recursive: true });
     const file = path.join(dir, 'system-' + crypto.createHash('sha1').update(text).digest('hex').slice(0, 16) + '.txt');
     try { if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== text) fs.writeFileSync(file, text); } catch (e) { log('prompt file failed: ' + e.message); }
@@ -173,7 +181,7 @@ function createClaudePool({ cliPath, cwd, env, log = () => {}, spawn = nodeSpawn
   function launch(args) {
     const isShim = /\.(cmd|bat)$/i.test(cliPath);
     const opts = { cwd: cwd || os.tmpdir(), env: baseEnv(), windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] };
-    const child = isShim ? spawn('cmd.exe', ['/c', cliPath, ...args], opts) : spawn(cliPath, args, opts);
+    const child = track(isShim ? spawn('cmd.exe', ['/c', cliPath, ...args], opts) : spawn(cliPath, args, opts));
     child.stdin.on('error', () => {});
     return child;
   }
@@ -241,7 +249,8 @@ function createClaudePool({ cliPath, cwd, env, log = () => {}, spawn = nodeSpawn
         if (signal) { try { signal.removeEventListener('abort', onAbort); } catch (_) { /* not an EventTarget */ } }
         if (parser.ended) { setTimeout(() => { if (child.exitCode == null) killTree(child); }, 300); }
         resolve(Object.assign({ warm: warmed, ms: now() - t0 }, result));
-        if (prewarm && !closed) warm({ model, effort, system });   // the next step's process, started now
+        // The next step's process, started now. Not after a stop: stopping leaves nothing running.
+        if (prewarm && !closed && result.error !== 'aborted') warm({ model, effort, system });
       };
       if (signal) { try { signal.addEventListener('abort', onAbort, { once: true }); } catch (_) { /* not an EventTarget */ } }
       let beatsSeen = 0;
@@ -257,8 +266,10 @@ function createClaudePool({ cliPath, cwd, env, log = () => {}, spawn = nodeSpawn
         else if (!settled && parser.beats !== beatsSeen) { beatsSeen = parser.beats; clearTimeout(firstTimer); firstTimer = setTimeout(noWord, firstOutputMs); }
         // Signed out or refused, said twice: more tries cannot help, so the person hears it now.
         if (!settled && !parser.produced && parser.retry && parser.retry.attempt >= 2 && (RETRY_SIGNED_OUT.test(parser.retry.error) || RETRY_NO_PLAN.test(parser.retry.error))) { killTree(child); finish(quietEnd(parser, now() - t0)); return; }
-        if (parser.ended) finish(parser.error ? { error: parser.error, detail: parser.detail || parser.final.slice(0, 300) } : { text: parser.final, usage: parser.usage, costUsd: parser.costUsd, model: parser.model });
+        if (parser.ended) finish(parser.error ? { error: parser.error, detail: parser.detail || parser.final.slice(0, 300), ...(parser.error === 'cli_spend_limit' && parser.resetsAt ? { resetsAt: parser.resetsAt } : {}) } : { text: parser.final, usage: parser.usage, costUsd: parser.costUsd, model: parser.model });
       };
+      // A letter such as é can arrive in two halves; decode across them.
+      if (child.stdout.setEncoding) child.stdout.setEncoding('utf8');
       child.stdout.on('data', (chunk) => {
         lineBuf += chunk;
         const lines = lineBuf.split(/\r?\n/);
@@ -310,4 +321,4 @@ function pickWindowsCli(lines, exists = fs.existsSync) {
   return list[0];
 }
 
-module.exports = { createClaudePool, createParser, userMessage, classifyError, LOCKED_ARGS, pickWindowsCli, quietEnd };
+module.exports = { createClaudePool, createParser, userMessage, classifyError, LOCKED_ARGS, pickWindowsCli, quietEnd, killTree };

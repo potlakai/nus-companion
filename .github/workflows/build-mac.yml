@@ -1,7 +1,7 @@
-# Builds the Nūs Companion for Apple Silicon Macs on one of GitHub's macOS computers and keeps the
+# Builds Just Click for Apple Silicon Macs on one of GitHub's macOS computers and keeps the
 # dmg as a download on the run's page for 7 days. Started by hand only (Actions, build-mac, Run
-# workflow). It never makes a release: a release is public the moment it exists, so that stays a
-# human step.
+# workflow). A build never makes a release. A release is public the moment it exists, so it is a
+# separate run that names a finished build and a version, started only once a person has said yes.
 #
 # The dmg is ad-hoc signed, not notarized: there is no Apple Developer ID yet, so macOS asks once
 # (System Settings, Privacy & Security, Open Anyway). No secret is used anywhere in this file.
@@ -9,13 +9,50 @@ name: build-mac
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Which of GitHub's Apple Silicon Macs to use (try another when none is free)
+        type: choice
+        default: macos-15
+        options: [macos-15, macos-26]
+      publish_run:
+        description: "Leave empty to build. To make a PUBLIC test release, the number of a finished build run"
+        default: ''
+      publish_tag:
+        description: "Only with the box above: the version, such as v0.1.0-test.1"
+        default: ''
 
 permissions:
   contents: read
 
 jobs:
+  # Publishes the very file an earlier run built and checked. Nothing is built again.
+  publish:
+    if: inputs.publish_run != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: ${{ inputs.publish_run }}
+      TAG: ${{ inputs.publish_tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish the test version
+        run: |
+          [[ "$RUN" =~ ^[0-9]+$ && "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-test\.[0-9]+$ ]]
+          [ "$(gh api "repos/$GH_REPO/actions/runs/$RUN" -q '.name + " " + .conclusion')" = "build-mac success" ]
+          SHA="$(gh api "repos/$GH_REPO/actions/runs/$RUN" -q .head_sha)"
+          gh run download "$RUN" -n just-click-mac-arm64-dmg -D out
+          ls -la out; (cd out && shasum -a 256 Just-Click-mac-arm64.dmg)
+          gh release create "$TAG" out/Just-Click-mac-arm64.dmg --prerelease --target "$SHA" --title "Just Click for Mac, ${TAG#v} (early test version)" --notes-file build/dmg/release-notes.md
+
   mac:
-    runs-on: macos-15
+    if: inputs.publish_run == ''
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 45
     env:
       # No Developer ID: electron-builder must not look for one; afterPack ad-hoc signs.
@@ -73,8 +110,27 @@ jobs:
           codesign --force --sign - vendor/hands-mac/nus-hands
           lipo -archs vendor/hands-mac/nus-hands
           otool -L vendor/hands-mac/nus-hands
-          printf '%s\n' '{"id":1,"op":"ping"}' '{"id":2,"op":"fg","ignorePid":1}' '{"id":3,"op":"ax.focused"}' '{"id":4,"op":"nope"}' '{"id":5,"op":"keys.press","keys":[999]}' | perl -e 'alarm 15; exec @ARGV' vendor/hands-mac/nus-hands | tee hands-smoke.txt
-          grep -q '"ev":"ready"' hands-smoke.txt && grep -q '"id":1' hands-smoke.txt && grep -q 'unknown op nope' hands-smoke.txt
+          printf '%s\n' '{"id":1,"op":"ping"}' '{"id":2,"op":"fg","ignorePid":1}' '{"id":3,"op":"ax.focused"}' '{"id":4,"op":"nope"}' '{"id":5,"op":"keys.press","keys":[999]}' '{"id":6,"op":"mouse.count"}' '{"id":7,"op":"ax.list","max":20,"budgetMs":500}' | perl -e 'alarm 15; exec @ARGV' vendor/hands-mac/nus-hands | tee hands-smoke.txt
+          grep -q '"ev":"ready"' hands-smoke.txt && grep -q '"id":1' hands-smoke.txt && grep -q 'unknown op nope' hands-smoke.txt && grep -q '"id":7' hands-smoke.txt && ! grep -qE 'unknown op (mouse|ax)' hands-smoke.txt
+
+      # Reading the screen on a Mac: a second small Swift helper that only reads (companion/src/mac/nus-eyes).
+      # Homework mode and drawing depend on it, so a failed compile fails the build.
+      - name: Build the eyes helper (Swift)
+        run: |
+          mkdir -p vendor/eyes-mac
+          swiftc -O -swift-version 5 -target arm64-apple-macos12.0 companion/src/mac/nus-eyes/main.swift -o vendor/eyes-mac/nus-eyes
+          codesign --force --sign - vendor/eyes-mac/nus-eyes
+          lipo -archs vendor/eyes-mac/nus-eyes
+          otool -L vendor/eyes-mac/nus-eyes
+          perl -e 'alarm 15; exec @ARGV' vendor/eyes-mac/nus-eyes --screen-access | tee eyes-access.txt
+          grep -qxE 'on|off' eyes-access.txt
+
+      # The real reader on pictures of two homework pages: it must read them, tell the next problem
+      # from the same one, and put a mark on the right words.
+      - name: Read two homework pages with the real helper
+        env:
+          NUS_EYES_REQUIRED: '1'
+        run: node --test companion/test/mac-eyes.test.js
 
       - uses: actions/cache@v4
         id: model-cache
@@ -88,24 +144,8 @@ jobs:
           mkdir -p vendor/whisper-models
           curl -fL --retry 3 -o vendor/whisper-models/ggml-base.en-q5_1.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en-q5_1.bin
 
-      # Fable, the Knot's own voice: the Kokoro v1.0 archive the app itself knows (its URL and sha256
-      # are in companion/src/voice/index.js), unpacked once and kept between runs.
-      - uses: actions/cache@v4
-        id: voice-cache
-        with:
-          path: vendor/voice/kokoro-multi-lang-v1_0
-          key: kokoro-multi-lang-v1_0-v1
-
-      - name: Fetch Fable (Kokoro v1.0)
-        if: steps.voice-cache.outputs.cache-hit != 'true'
-        run: |
-          curl -fL --retry 3 -o "$RUNNER_TEMP/kokoro.tar.bz2" https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_0.tar.bz2
-          echo "60703707bc05ccd48d60e1eb723f38b07d6e474795a0b6a588d7220400e0f7a4  $RUNNER_TEMP/kokoro.tar.bz2" | shasum -a 256 -c -
-          mkdir -p vendor/voice
-          tar -xjf "$RUNNER_TEMP/kokoro.tar.bz2" -C vendor/voice
-
       - name: Mac tests
-        run: node --test companion/test/mac-hands.test.js companion/test/mac-beta.test.js companion/test/screen-points.test.js companion/test/whisper-runnable.test.js companion/test/tour.test.js companion/test/listen.test.js companion/test/listen-resident.test.js
+        run: node --test companion/test/mac-hands.test.js companion/test/mac-beta.test.js companion/test/mac-dictation.test.js companion/test/mac-release.test.js companion/test/screen-points.test.js companion/test/whisper-runnable.test.js companion/test/tour.test.js companion/test/listen.test.js companion/test/listen-resident.test.js
 
       - name: Whole test suite (report only; some tests are Windows-shaped)
         continue-on-error: true
@@ -117,25 +157,25 @@ jobs:
       - name: What was built
         run: |
           ls -la dist-companion
-          du -sh "dist-companion/mac-arm64/Nus Companion.app"
-          ls "dist-companion/mac-arm64/Nus Companion.app/Contents/Resources"
+          du -sh "dist-companion/mac-arm64/Just Click.app"
+          ls "dist-companion/mac-arm64/Just Click.app/Contents/Resources"
           shasum -a 256 dist-companion/*.dmg
 
       - name: Scan the packed app
         continue-on-error: true
-        run: node scripts/package-security-check.js --profile=companion "dist-companion/mac-arm64/Nus Companion.app/Contents/Resources/app.asar"
+        run: node scripts/package-security-check.js --profile=companion "dist-companion/mac-arm64/Just Click.app/Contents/Resources/app.asar"
 
       - name: Signature and Gatekeeper report
         run: |
-          codesign -dv --verbose=2 "dist-companion/mac-arm64/Nus Companion.app" 2>&1 || true
+          codesign -dv --verbose=2 "dist-companion/mac-arm64/Just Click.app" 2>&1 || true
           echo "--- spctl (expected to reject: ad-hoc, not notarized) ---"
-          spctl --assess --type execute --verbose=2 "dist-companion/mac-arm64/Nus Companion.app" 2>&1 || true
+          spctl --assess --type execute --verbose=2 "dist-companion/mac-arm64/Just Click.app" 2>&1 || true
 
       # The speech engine, straight from the packed app, on a clip with known words made by macOS's
       # own voice.
       - name: Speech engine check (the packed binary)
         run: |
-          RES="dist-companion/mac-arm64/Nus Companion.app/Contents/Resources"
+          RES="dist-companion/mac-arm64/Just Click.app/Contents/Resources"
           ls -la "$RES/whisper" "$RES/whisper-models"
           say -o "$RUNNER_TEMP/settings.aiff" "Open the settings page and turn on dark mode for me please."
           afconvert -f WAVE -d LEI16@16000 -c 1 "$RUNNER_TEMP/settings.aiff" "$RUNNER_TEMP/settings.wav"
@@ -144,13 +184,40 @@ jobs:
           echo "### Speech engine heard: $HEARD" >> "$GITHUB_STEP_SUMMARY"
           echo "$HEARD" | grep -qi "settings"
 
-      # The built app starts the way a double-click starts it. publik points at a closed port and the
-      # usage counts are off, so the run makes no install and counts as nobody.
+      # What a person does with the download: open it, copy the app out, and start that copy. The seal
+      # must still hold after the copy, or macOS calls the app damaged and offers no Open Anyway.
+      - name: Install from the dmg
+        run: |
+          DMG="$(ls dist-companion/*.dmg)"
+          hdiutil verify "$DMG"
+          hdiutil attach -nobrowse -noautoopen -mountpoint "$RUNNER_TEMP/jc-dmg" "$DMG"
+          ls -la "$RUNNER_TEMP/jc-dmg"
+          [ "$(readlink "$RUNNER_TEMP/jc-dmg/Applications")" = /Applications ]
+          ditto "$RUNNER_TEMP/jc-dmg/Just Click.app" "$RUNNER_TEMP/installed/Just Click.app"
+          hdiutil detach "$RUNNER_TEMP/jc-dmg"
+          codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/installed/Just Click.app"
+
+      - name: Picture of the installer window
+        continue-on-error: true
+        run: |
+          open dist-companion/*.dmg
+          sleep 8
+          screencapture -x installer-window.png
+
+      - uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: installer-window
+          path: installer-window.png
+          retention-days: 7
+
+      # The installed copy starts the way a double-click starts it. NUS_HELLO=0 skips
+      # the first-run hello, which types into a document.
       - name: The built app starts
         run: |
-          APP="$PWD/dist-companion/mac-arm64/Nus Companion.app"
+          APP="$RUNNER_TEMP/installed/Just Click.app"
           LOG="$RUNNER_TEMP/open-check.log"; : > "$LOG"
-          open -n -a "$APP" --stdout "$LOG" --stderr "$LOG" --env NUS_STATS=0 --env DO_NOT_TRACK=1 --env PUBLIK_TELEMETRY=off --env NUS_HELLO=0 --env PUBLIK_ORIGIN=http://127.0.0.1:9 --args --remote-debugging-port=9555 "--data-dir=$RUNNER_TEMP/open-check-profile"
+          open -n -a "$APP" --stdout "$LOG" --stderr "$LOG" --env NUS_HELLO=0 --args --remote-debugging-port=9555 "--data-dir=$RUNNER_TEMP/open-check-profile"
           up=0
           for i in $(seq 1 60); do
             curl -s http://127.0.0.1:9555/json/version >/dev/null && { up=1; break; }
@@ -158,13 +225,13 @@ jobs:
           done
           echo "the app answered on its debugging port: $up"
           head -8 "$LOG" || true
-          pkill -f "Nus Companion.app/Contents/MacOS" || true
+          pkill -f "Just Click.app/Contents/MacOS" || true
           echo "### The built app started: $up" >> "$GITHUB_STEP_SUMMARY"
           [ $up = 1 ]
 
       - uses: actions/upload-artifact@v4
         with:
-          name: nus-companion-mac-arm64-dmg
+          name: just-click-mac-arm64-dmg
           path: dist-companion/*.dmg
           if-no-files-found: error
           retention-days: 7

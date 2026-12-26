@@ -69,7 +69,7 @@ function findWhisper(userData) {
 const VOCAB_MAX = 14;
 function vocabularyPrompt(words) {
   const seen = new Set();
-  const out = ['Nūs Companion'];
+  const out = ['Just Click'];
   for (const w of out) seen.add(w.toLowerCase());
   for (const raw of Array.isArray(words) ? words : []) {
     const w = String(raw || '').replace(/\s+/g, ' ').trim();
@@ -160,7 +160,7 @@ function createListener({ userData, onPartial, onFinal, onCommand, log, transcri
   const promptFor = () => { try { return vocabularyPrompt(typeof vocabulary === 'function' ? vocabulary() : vocabulary); } catch (_) { return vocabularyPrompt([]); } };
   const tmpDir = path.join(userData || os.tmpdir(), 'voice-tmp');
   let seg = []; let segMs = 0; let speechMs = 0; let quietMs = 0; let preRoll = [];
-  let lastPartialAtMs = 0; let busy = false; let speechEndedAt = 0; let gen = 0;
+  let lastPartialAtMs = 0; let busy = false; let speechEndedAt = 0; let beganAt = 0; let gen = 0;
   let lastPartial = { gen: -1, speechMs: 0, text: '' };
   let epoch = 0;
   // The partial whisper-cli in flight: its segment, how much speech it heard,
@@ -245,6 +245,7 @@ function createListener({ userData, onPartial, onFinal, onCommand, log, transcri
   async function finish(reason) {
     if (speechMs < CFG.minSpeechMs) { resetSegment(); return; }
     const pcm = Buffer.concat(seg); const ms = segMs; const heardAt = speechEndedAt || Date.now();
+    const began = beganAt;   // when these words started, for a circle opened while they were said
     const mine = gen; const session = epoch; const spoke = speechMs;
     const levels = ' speech~' + Math.round(loudSum / Math.max(1, loudN)) + ' quiet~' + Math.round(quietSum / Math.max(1, quietN));
     loudSum = 0; loudN = 0; quietSum = 0; quietN = 0;
@@ -280,7 +281,7 @@ function createListener({ userData, onPartial, onFinal, onCommand, log, transcri
       say('[listen] final ' + spent + 'ms (' + reason + ', reused partial,' + levels + ', whisper' + note + ') "' + whole + '"');
       // reason: 'pause' or 'max' means the person may still be mid-sentence;
       // 'flush' means the key came up and this is the end of what they said.
-      if (onFinal) onFinal(whole, { heardAt, seg: mine, reason });
+      if (onFinal) onFinal(whole, { heardAt, began, seg: mine, reason });
     };
     const up = engineCan('ready');
     const notUp = !up && engineCan('wanted') ? ', ' + finalEngine.name + ' not loaded' : '';
@@ -291,7 +292,7 @@ function createListener({ userData, onPartial, onFinal, onCommand, log, transcri
       if (session !== epoch) return;
       if (better && better.text) {
         say('[listen] final ' + (Date.now() - t0) + 'ms (' + reason + ', ' + Math.round(ms) + 'ms audio,' + levels + ', ' + finalEngine.name + ') "' + better.text + '"');
-        if (onFinal) onFinal(better.text, { heardAt, seg: mine, reason });
+        if (onFinal) onFinal(better.text, { heardAt, began, seg: mine, reason });
         return;
       }
       const note = better ? ', ' + finalEngine.name + ' ' + better.why : notUp;
@@ -299,7 +300,7 @@ function createListener({ userData, onPartial, onFinal, onCommand, log, transcri
       const text = await stt(pcm, ms);
       if (session !== epoch) return;
       say('[listen] final ' + (Date.now() - t0) + 'ms (' + reason + ', ' + Math.round(ms) + 'ms audio,' + levels + ', whisper' + note + ') "' + text + '"');
-      if (text && onFinal) onFinal(text, { heardAt, seg: mine, reason });
+      if (text && onFinal) onFinal(text, { heardAt, began, seg: mine, reason });
     } finally { busy = false; }
   }
 
@@ -317,7 +318,7 @@ function createListener({ userData, onPartial, onFinal, onCommand, log, transcri
         while (preRoll.length > 1 && total > CFG.preRollMs) { total -= preRoll[0].length / BYTES_PER_MS; preRoll.shift(); }
         return;
       }
-      seg = preRoll.concat([]); segMs = seg.reduce((n, b) => n + b.length, 0) / BYTES_PER_MS; preRoll = [];
+      seg = preRoll.concat([]); segMs = seg.reduce((n, b) => n + b.length, 0) / BYTES_PER_MS; preRoll = []; beganAt = Date.now();
     }
     seg.push(buf); segMs += ms;
     if (loud) { speechMs += ms; quietMs = 0; speechEndedAt = Date.now(); } else { quietMs += ms; }

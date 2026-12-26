@@ -87,13 +87,13 @@ function weekLine(context, { now = Date.now(), generatedAt } = {}) {
   const today = startOfDay(now);
   const asOf = Number.isFinite(made) && startOfDay(made) < today ? ' as of ' + MONTHS[new Date(made).getMonth()] + ' ' + new Date(made).getDate() : '';
   const label = (it) => it.title + (it.course ? ' (' + it.course + ')' : '') + ' ' + dayName(it.due, today);
-  if (!items.length) return complete ? 'This week, from the Nūs desktop app' + asOf + ': nothing due in the next 7 days.' : '';
+  if (!items.length) return complete ? 'This week, from the planner' + asOf + ': nothing due in the next 7 days.' : '';
   if (complete) {
     const n = items.length;
     const rest = items.slice(1, 5).map(label);
-    return 'This week, from the Nūs desktop app' + asOf + ': ' + n + ' deadline' + (n === 1 ? '' : 's') + ', next is ' + label(items[0]) + (rest.length ? '; then ' + rest.join('; ') : '') + (n > 5 ? '; and ' + (n - 5) + ' more' : '') + '.';
+    return 'This week, from the planner' + asOf + ': ' + n + ' deadline' + (n === 1 ? '' : 's') + ', next is ' + label(items[0]) + (rest.length ? '; then ' + rest.join('; ') : '') + (n > 5 ? '; and ' + (n - 5) + ' more' : '') + '.';
   }
-  return 'This week, from the Nūs desktop app' + asOf + ', top deadlines only, there may be more: ' + items.slice(0, 5).map(label).join('; ') + '.';
+  return 'This week, from the planner' + asOf + ', top deadlines only, there may be more: ' + items.slice(0, 5).map(label).join('; ') + '.';
 }
 
 // Reads the bridge at most once per change (file time) and per day.

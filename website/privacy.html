@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy — Just Click</title>
+  <meta name="description" content="See what Pip saves on your Mac, what your AI provider receives, and how to remove saved items.">
+  <link rel="icon" href="curious.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body id="top">
+  <header>
+    <a class="brand" href="index.html">
+      <svg width="30" height="32" viewBox="0 0 30 32" fill="none" aria-hidden="true">
+        <path d="M10 11 28 19 20 21 16 30Z" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/>
+        <path d="M6 6 3 3M12 5l1-4M5 12l-4 1M17 9l4-3M8 17l-2 4" stroke="#FE8A22" stroke-width="2.3" stroke-linecap="round"/>
+      </svg>
+      Just Click
+    </a>
+    <nav aria-label="Privacy">
+      <a href="index.html">Home</a>
+      <a href="setup.html">Mac setup</a>
+      <a href="#delete">Delete saved data</a>
+    </nav>
+  </header>
+  <main class="guide">
+    <div class="intro">
+      <div>
+        <h1>Privacy with Pip</h1>
+        <p>Pip turns your voice into text on your Mac. When you ask your AI for help, the words of your question go to that provider.</p>
+      </div>
+      <div class="hello"><img src="curious.png" width="288" height="288" alt="Pip looking curious"></div>
+    </div>
+
+    <section>
+      <h2>What your AI receives</h2>
+      <div>
+        <p>Claude Code sends requests to <strong>Anthropic</strong>. ChatGPT Codex sends them to <strong>OpenAI</strong>. Check your choice in <strong>Settings → What Pip runs on</strong>. If you haven’t chosen a plan, Pip can use an installed tool, checking for Claude Code first, then Codex.</p>
+        <h3>Questions and screenshots</h3>
+        <p>Pip can answer a general question with text alone. When you ask about your screen or use Hands to work in an app, Pip can include a screenshot. Follow-up questions can include earlier messages.</p>
+        <p>In <strong>homework mode</strong>, Pip can send another screenshot when it looks like you’ve moved to a new problem, even if you haven’t asked another question.</p>
+        <aside><strong>Before you circle something</strong><br>The image sent with your question includes the whole screen and a close-up of the area you circled. Hide anything private before you start.</aside>
+        <h3>Notes, files and chats</h3>
+        <p>Pip can include saved facts and relevant passages from folders you’ve added or your notes. When you ask about imported chats, matching passages can go to your AI too.</p>
+        <p>If you drop a file on Pip and ask about it, the request includes the file name and up to 30,000 characters of extracted text, or the image you dropped.</p>
+        <h3>Testing a plan</h3>
+        <p><strong>Test it</strong> sends a short request for the word “OK” without a screenshot.</p>
+      </div>
+    </section>
+
+    <section>
+      <h2>What stays on your Mac</h2>
+      <div>
+        <p>Pip processes microphone audio on your Mac. The AI gets the text of a spoken question instead of the recording.</p>
+        <p>Just Click stores reminders, diary entries, remembered facts and imported chats on your Mac. You can review diary entries in <strong>Saved → List → Diary</strong>.</p>
+        <p>By default, <strong>Save transcripts</strong> is on and <strong>Save session audio</strong> is off. You can change both in <strong>Settings → Privacy</strong>.</p>
+        <aside><strong>Automatic imports are on by default.</strong> Pip checks Downloads for supported export ZIPs, including ChatGPT and Claude chats. To stop this, open <strong>Settings → Your notes and AI chats</strong> and turn off <strong>Import exports from Downloads by itself</strong>.</aside>
+      </div>
+    </section>
+
+    <section>
+      <h2>Mac permissions</h2>
+      <dl class="reference">
+        <dt>Screen &amp; System Audio Recording</dt>
+        <dd>Lets Pip see the screen you’re asking about.</dd>
+        <dt>Microphone</dt>
+        <dd>Lets you speak to Pip. Hold the talk keys and release to send. A quick tap keeps Pip listening until the next press. You can type instead.</dd>
+        <dt>Accessibility <span>(optional)</span></dt>
+        <dd>Lets Pip click and type in other apps when you ask for help with an action.</dd>
+        <dt>Automation (TextEdit)</dt>
+        <dd>Lets Pip open a new TextEdit document and type a greeting on first launch.</dd>
+      </dl>
+    </section>
+
+    <section>
+      <h2>What gets downloaded</h2>
+      <div>
+        <p>The Mac app includes the small Whisper speech model and Pip’s default voice. If the voice files are missing, turning on Pip’s voice can download them again.</p>
+        <p>Choosing <strong>Larger speech model</strong> in Settings downloads Parakeet, an optional speech recognition model of about 465 MB. If you leave it enabled and its files go missing, Pip can download it again at startup.</p>
+        <p>If you install Claude Code or ChatGPT Codex through Just Click, Terminal shows the installer command for your choice. Pressing <kbd>Return</kbd> runs it.</p>
+      </div>
+    </section>
+
+    <section id="delete">
+      <h2>Turn Pip off or delete saved data</h2>
+      <div>
+        <p>Click Pip in the menu bar and choose <strong>Turn off Just Click</strong> or <strong>Pause for an hour</strong>. Turning Pip off leaves your saved items in place.</p>
+        <dl class="reference">
+          <dt>Diary entries</dt>
+          <dd>In <strong>Saved → List → Diary</strong>, choose <strong>Delete all</strong> and confirm.</dd>
+          <dt>Remembered facts</dt>
+          <dd>In <strong>Settings → What Just Click knows about you</strong>, choose <strong>Forget</strong> next to the fact.</dd>
+          <dt>Imported chats</dt>
+          <dd>In <strong>Settings → Your notes and AI chats</strong>, choose <strong>Forget all imported chats</strong> and confirm. This leaves the original ZIP and your saved facts in place.</dd>
+          <dt>Tasks and projects</dt>
+          <dd>In <strong>Settings → What Pip can do</strong>, choose <strong>Delete all tasks and projects</strong> and confirm.</dd>
+        </dl>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <a href="index.html">Back to Just Click</a>
+    Based on Nūs Companion by Pranav Desu, Apache 2.0
+  </footer>
+</body>
+</html>

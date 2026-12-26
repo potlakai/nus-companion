@@ -70,7 +70,7 @@ test('win-back: day 3 a tip for something not tried, day 7 the waiting project, 
   done();
 });
 
-test('win-back stays quiet for someone who keeps using Nus', () => {
+test('win-back stays quiet for someone who keeps using Just Click', () => {
   const { r, clock, done } = rig(at(2026, 11, 2));
   for (let i = 0; i < 20; i++) { r.noteEngaged(); assert.equal(r.winback(), null); clock.t += DAY_MS; }
   done();

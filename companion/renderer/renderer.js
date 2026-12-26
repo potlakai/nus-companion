@@ -22,6 +22,7 @@
   let settings = null;
   let standalone = false;
   let busy = false;
+  let pttAgain = false;   // this press ends with another press, not by letting go
   let guideState = null;  // main-owned guide session state, null outside a session
   let quickOpen = false;  // the one-line quick ask by the Knot
   let aiEl = null;       // current streaming <div class="ai-text">
@@ -114,8 +115,8 @@
     const shortcutBtn = $('#shortcut-assist');
     if (shortcutBtn && !recordingShortcut) shortcutBtn.textContent = shortcutParts(assistShortcut).join(' + ');
     const placeholder = $('#placeholder');
-    if (standalone && placeholder) { placeholder.textContent = 'Ask Nūs anything, or hold the talk key'; return; }
-    if (placeholder) placeholder.innerHTML = 'Ask Nūs anything, or ' + shortcutKeycapsHtml(assistShortcut) + ' for What should I do?';
+    if (standalone && placeholder) { placeholder.textContent = 'Ask Pip anything, or hold the talk key'; return; }
+    if (placeholder) placeholder.innerHTML = 'Ask Pip anything, or ' + shortcutKeycapsHtml(assistShortcut) + ' for What should I do?';
   }
 
   // minimal, safe markdown: fenced code, bullets, inline code, bold, paragraphs
@@ -216,7 +217,7 @@
   // must not drop to a third of its frame rate for never being focused.
   // The Knot and its one thread are one engine (knot-engine.js): the approved
   // motion design, driven from here through two handles.
-  const engine = window.NusKnotEngine ? NusKnotEngine.mount({ body: $('#knot-canvas'), thread: $('#strand-layer') }) : null;
+  const engine = window.NusKnotEngine ? NusKnotEngine.mount({ body: $('#knot-canvas'), thread: $('#strand-layer'), pip: 'pip/' }) : null;
   const knot3d = engine ? engine.knot : null;
   if (knot3d) $('#orb').classList.add('k3d');
   // A read-only handle for DevTools and the CDP checks (verify-polish.cjs):
@@ -231,6 +232,8 @@
   let guardGlow = null;
   // The game (play.js), made further down once the Knot's layout exists.
   let play = null;
+  // The Stop button beside the Knot, made further down (declared early: syncKnotUi asks).
+  let syncStop = null;
   // The tour's card now up (declared early for the same reason: the Knot holds
   // its attentive state while one is).
   let tourCard = null;
@@ -255,20 +258,20 @@
     const acking = Date.now() < ackUntil;
     const state = guideState ? (guideState === 'winding' && tourCard ? 'ready' : GUIDE_KNOT[guideState] || 'ready') : (busy || acking) ? 'thinking' : listening ? 'listening' : (panelOpen || quickOpen || tourCard) ? 'ready' : 'idle';
     const copy = (guideState && {
-      listening: ['Nūs listening', 'Release to send'],
-      transcribing: ['Nūs working', 'Got it, one moment'],
-      reading: ['Nūs reading your screen', 'Blue means looking'],
-      unwinding: ['Nūs unwinding', 'Following the thread'],
-      pointing: ['Nūs pointing', 'Esc or click me to wind back'],
-      nudging: ['Nūs has a note', 'Not now snoozes it for today'],
-      explaining: ['Nūs answering', 'Esc or click me to close'],
-      keeping: ['Nūs keeping that', 'Stored for later'],
-      done: ['Nūs done', 'Winding back'],
+      listening: ['Pip listening', pttAgain ? 'Press again to send' : 'Release to send'],
+      transcribing: ['Pip working', 'Got it, one moment'],
+      reading: ['Pip reading your screen', 'Blue means looking'],
+      unwinding: ['Pip unwinding', 'Following the thread'],
+      pointing: ['Pip pointing', 'Esc or click me to wind back'],
+      nudging: ['Pip has a note', 'Not now snoozes it for today'],
+      explaining: ['Pip answering', 'Esc or click me to close'],
+      keeping: ['Pip keeping that', 'Stored for later'],
+      done: ['Pip done', 'Winding back'],
     }[guideState]) || {
-      idle: ['Nūs idle', 'Quietly available'],
-      listening: ['Nūs listening', 'Screen + voice active'],
-      thinking: ['Nūs thinking', 'Working through context'],
-      ready: ['Nūs ready', 'Command layer open']
+      idle: ['Pip idle', 'Quietly available'],
+      listening: ['Pip listening', 'Screen + voice active'],
+      thinking: ['Pip thinking', 'Working through context'],
+      ready: ['Pip ready', 'Command layer open']
     }[state];
 
     toolbar.dataset.knotState = state;
@@ -289,6 +292,7 @@
       knot3d.setState(body);
     }
     syncIsland(state);
+    if (syncStop) syncStop(state);
     // Play never runs under a task: a guide step, an answer on its way or the mic
     // open ends the game on the spot.
     if (play && play.active && (guideState || busy || acking || listening)) stopPlay('task');
@@ -384,10 +388,13 @@
   // start and end come from the utterance's own events. A cancel fires `error`,
   // not `end`, and some voices fire neither, hence both handlers and a timer.
   let speakingNow = false, speakWatch = null;
+  // The lesson card lights up the sentence being said, and its Stop is the one Stop.
+  const lessonCard = window.JcLessonCard ? window.JcLessonCard.create({ el: $('#lesson-card'), nus, stop: () => $('#stop-now').click(), changed: () => syncKnotUi() }) : null;
   function setSpeaking(on) {
     clearTimeout(speakWatch); speakWatch = null;
     if (speakingNow === on) return;
     speakingNow = on;
+    if (lessonCard) lessonCard.speaking(on);
     if (on && typeof trMark === 'function') trMark('speech');
     syncKnotUi();
   }
@@ -427,6 +434,7 @@
   // A sentence began to play (or will never be played): its marks go down now.
   function sentenceStarted(key) {
     if (key == null) return;
+    if (lessonCard) lessonCard.said(key);
     sayWaiting.delete(key);
     const waiting = marksWaiting.get(key);
     if (waiting) { marksWaiting.delete(key); drawMarks(waiting); }
@@ -442,7 +450,42 @@
   });
   nus.on('guide:marks:clear', () => clearMarks(false));
 
+  // ---- circle something and ask (circle.js; main: circleStart) ------------
+  // Main says start, where a click landed (ring), asked (the question is in) and end.
+  const circle = window.JcCircle ? window.JcCircle.createLayer(document, {
+    done: ({ id, points, tap }) => { const z = zoomFactor(); nus.guideAsk({ action: 'circle-done', id, tap, points: points.map(([x, y]) => [x * z, y * z]) }); },
+    cancel: (id) => nus.guideAsk({ action: 'circle-cancel', id }),
+  }) : null;
+  let circleAsking = false;   // the ask line is open about a circle: closing it unasked lets the circle go
+  function circleLineClosed() { circleAsking = false; if (quickOpen) closeQuickAsk(); }
+  nus.on('circle', (p) => {
+    if (!circle || !p) return;
+    if (p.type === 'start') { clearMarks(true); circleLineClosed(); circle.start(p); setIgnoreSafe(false); }
+    else if (p.type === 'ring' && p.rect) circle.ring(p.id, markRect(p.rect));
+    else if (p.type === 'asked') { circleLineClosed(); hideBubble(); }
+    else if (p.type === 'end') { const was = circle.id != null; circle.end(); circleLineClosed(); if (was) releaseKeys(); }
+  });
+
+  // Main waits for a tour line to end before the next (companion/index.js tourSay), so it is told how
+  // the line it sent ended: 'said' to its end, 'cut', or 'silent' when it was never spoken.
+  let tourLineId = null;
+  function tourLineOver(how) { if (tourLineId == null) return; const line = tourLineId; tourLineId = null; if (nus.guideAsk) nus.guideAsk({ action: 'line-over', line, how }); }
+  // The recordings end right on the last word, so a breath follows each tour line before it counts as
+  // said. He is still speaking through it, so Stop and Esc work between two lines too.
+  const TOUR_BREATH_MS = 650;
+  function tourBreath(gen) {
+    if (tourLineId == null || gen !== voiceGen || sayQueue.length) return false;
+    clearTimeout(speakWatch); speakWatch = null;
+    setTimeout(() => {
+      if (gen !== voiceGen) return;
+      tourLineOver('said'); sayBusy = false; sayNext();
+      // The next line, if there is one, takes over before this.
+      setTimeout(() => { if (gen === voiceGen && !sayBusy) setSpeaking(false); }, 250);
+    }, TOUR_BREATH_MS);
+    return true;
+  }
   function stopSpeaking() {
+    tourLineOver('cut');
     releaseMarks();
     sayQueue.length = 0; sayBusy = false; voiceGen++;
     try { speechSynthesis.cancel(); } catch (_) {}
@@ -475,10 +518,10 @@
     const u = trackSpeech(new SpeechSynthesisUtterance(line), line.length);
     if (voice) u.voice = voice;
     u.rate = 1.05;
-    const onEnd = u.onend, onError = u.onerror;
+    const onEnd = u.onend, onError = u.onerror, gen = voiceGen;
     const done = () => { sayBusy = false; sayNext(); };
-    u.onend = () => { if (onEnd) onEnd(); done(); };
-    u.onerror = () => { if (onError) onError(); done(); };
+    u.onend = () => { if (tourBreath(gen)) return; if (onEnd) onEnd(); done(); };
+    u.onerror = () => { if (tourBreath(gen)) return; if (onError) onError(); done(); };
     sayBusy = true;
     speechSynthesis.speak(u);
   }
@@ -498,7 +541,7 @@
     voiceSource = src;
     setSpeaking(true);
     speakWatch = setTimeout(() => setSpeaking(false), buf.duration * 1000 + 400);
-    src.onended = () => { if (voiceSource === src) voiceSource = null; setSpeaking(false); sayBusy = false; sayNext(); };
+    src.onended = () => { if (voiceSource === src) voiceSource = null; if (tourBreath(gen)) return; setSpeaking(false); sayBusy = false; sayNext(); };
     if (voiceCtx.state === 'suspended') voiceCtx.resume().catch(() => {});
     src.start();
   }
@@ -510,11 +553,11 @@
       if (item.own) {
         const gen = voiceGen;
         // Already made (it was queued while the line before it played), or make it now.
-        (item.audio ? Promise.resolve(item.audio) : item.promise || nus.voiceSay(item.line)).then((audio) => { if (gen !== voiceGen) { sayBusy = false; sayNext(); return; } if (!audio) throw new Error('no audio'); if (item.first) vlog('voice: said in Fable: "' + item.line.slice(0, 40) + '"'); playPcm(audio, gen, item.sid); }).catch(() => { if (gen !== voiceGen) { sayBusy = false; sayNext(); return; } if (item.first) vlog('voice: said in the Windows voice (Fable failed): "' + item.line.slice(0, 40) + '"'); sentenceStarted(item.sid); speakSystem(item.line); });
+        (item.audio ? Promise.resolve(item.audio) : item.promise || nus.voiceSay(item.line)).then((audio) => { if (gen !== voiceGen) { sayBusy = false; sayNext(); return; } if (!audio) throw new Error('no audio'); if (item.first) vlog('voice: said in our voice: "' + item.line.slice(0, 40) + '"'); playPcm(audio, gen, item.sid); }).catch(() => { if (gen !== voiceGen) { sayBusy = false; sayNext(); return; } if (item.first) vlog('voice: said in the system voice (ours failed): "' + item.line.slice(0, 40) + '"'); sentenceStarted(item.sid); speakSystem(item.line); });
         // Make the next line ahead while this one plays.
         const next = sayQueue[0];
         if (next && next.own && !next.promise) next.promise = nus.voiceSay(next.line).then((a) => { next.audio = a; return a; });
-      } else { if (item.first) vlog('voice: said in the Windows voice (' + (ownVoice && ownVoice.installed ? 'Fable not ready' : 'Fable not installed') + '): "' + item.line.slice(0, 40) + '"'); sentenceStarted(item.sid); speakSystem(item.line); }
+      } else { if (item.first) vlog('voice: said in the system voice (' + (ownVoice && ownVoice.installed ? 'ours not ready' : 'ours not installed') + '): "' + item.line.slice(0, 40) + '"'); sentenceStarted(item.sid); speakSystem(item.line); }
     } catch (_) { sayBusy = false; sentenceStarted(item.sid); }
   }
   // The acknowledgement ("On it.") is said the moment main knows the ask; the
@@ -525,7 +568,8 @@
   // A log line about speech never stops the speech.
   function vlog(m) { try { if (nus.log) nus.log(m); } catch (_) { /* never in the way */ } }
   function say(text, opts) {
-    const first = !!(opts && opts.restart);
+    const first = !!(opts && opts.restart), tourId = opts && opts.line != null ? opts.line : null;
+    if (tourId != null) { tourLineOver('cut'); tourLineId = tourId; if (!companionVoiceEnabled || pttHeld) tourLineOver(pttHeld ? 'cut' : 'silent'); }
     if (!companionVoiceEnabled || pttHeld) { if (first && text) vlog('voice: not said (' + (pttHeld ? 'the talk key was held' : 'speech is off') + '): "' + String(text).slice(0, 40) + '"'); return; }
     if (!text) return;
     let restart = !opts || opts.restart !== false;
@@ -534,10 +578,10 @@
     if (opts && opts.ack) ackHoldUntil = Date.now() + ACK_HOLD_MS;
     else if (restart && Date.now() < ackHoldUntil) { restart = false; ackHoldUntil = 0; }
     // A new step's first line: marks still waiting on the old lines belong to nothing now.
-    if (restart) { sayWaiting.clear(); marksWaiting.clear(); sayQueue.length = 0; sayBusy = false; voiceGen++; try { speechSynthesis.cancel(); } catch (_) {} if (voiceSource) { try { voiceSource.stop(); } catch (_) {} voiceSource = null; } if (nus.voiceStop) nus.voiceStop(); }
+    if (restart) { if (tourId == null) tourLineOver('cut'); sayWaiting.clear(); marksWaiting.clear(); sayQueue.length = 0; sayBusy = false; voiceGen++; try { speechSynthesis.cancel(); } catch (_) {} if (voiceSource) { try { voiceSource.stop(); } catch (_) {} voiceSource = null; } if (nus.voiceStop) nus.voiceStop(); }
     // A ready-made line plays in the Knot's voice even while the model is
     // still loading: it is a file, not a synthesis.
-    const own = Boolean(nus.voiceSay && ownVoice && (ownVoice.ready || (opts && opts.cached && ownVoice.installed)));
+    const own = Boolean(nus.voiceSay && !(opts && opts.system) && ((ownVoice && ownVoice.ready) || (opts && opts.cached)));
     const item = { line, own, first, sid: opts && opts.sid != null ? opts.sid : null };
     if (item.sid != null) sayWaiting.add(item.sid);
     if (own) item.promise = nus.voiceSay(line).then((a) => { item.audio = a; return a; });
@@ -634,18 +678,6 @@
   }
   $('#send-btn').addEventListener('click', send);
   input.addEventListener('keydown', (e) => {
-    // Full-vault query. Bound here rather than globally because it needs the
-    // composer text. Slow (15 to 30s), so it is a between-calls tool. Desktop
-    // only: the standalone Companion has no vault server to ask.
-    if (!standalone && isCmdOrCtrl(e) && e.shiftKey && (e.key === 'D' || e.key === 'd')) {
-      e.preventDefault();
-      const text = input.value.trim();
-      if (!text) { showStatus('Type a question first, then ' + cmdKey + '+Shift+D to ask the whole vault.'); return; }
-      input.value = ''; syncPlaceholder();
-      setBusy(true);
-      nus.deepQuery(text);
-      return;
-    }
     const captured = keyEventToAccelerator(e);
     if (!standalone && captured.accelerator && captured.accelerator.toLowerCase() === assistShortcut.toLowerCase()) {
       e.preventDefault(); runMode('guide', ''); return;
@@ -975,11 +1007,12 @@
   // next press hears from the first frame; after that it closes.
   const MIC_WARM_MS = 45000;
   let micIdleTimer = null;
-  nus.on('ptt:state', ({ held }) => {
-    pttHeld = !!held;
+  nus.on('ptt:state', ({ held, once }) => {
+    pttHeld = !!held; if (held) pttAgain = !!once;
     if (pttHeld && play && play.active) stopPlay('task');
     tourPtt(pttHeld);
     if (islandOn) syncKnotUi(); else syncIsland(lastIslandState);
+    if (syncStop) syncStop($('#toolbar').dataset.knotState);
     clearTimeout(micIdleTimer); micIdleTimer = null;
     // The talk key: a new ask is coming, and the screen it is about should be clean of the last one's marks.
     if (pttHeld) clearMarks(true);
@@ -1081,12 +1114,6 @@
   scrim.addEventListener('click', (e) => { if (e.target === scrim) closeSettings(); });
 
   function fillSettings() {
-    document.querySelectorAll('#provider-seg button').forEach((b) => b.classList.toggle('on', b.dataset.provider === settings.provider));
-    $('#key-openai').value = settings.apiKeys.openai || '';
-    $('#key-anthropic').value = settings.apiKeys.anthropic || '';
-    $('#key-typesafe').value = settings.apiKeys.typesafe || '';
-    $('#key-gemini').value = settings.apiKeys.gemini || '';
-    $('#key-nvidia').value = settings.apiKeys.nvidia || '';
     $('#resume-context').value = settings.resumeContext || '';
     $('#pack-path').value = settings.packPath || '';
     $('#spar-path').value = settings.sparPath || '';
@@ -1097,10 +1124,7 @@
     $('#stealth-mode').checked = settings.stealth === true;
     $('#share-nus-context').checked = !!settings.shareNusContextWithProvider;
     $('#report-to-nus').checked = !!settings.reportToNus;
-    const m = settings.models[settings.provider] || { fast: '', smart: '' };
-    $('#model-fast').value = m.fast; $('#model-smart').value = m.smart;
     syncAssistShortcutLabels();
-    $('#s-status').textContent = statusText();
     refreshPackStatus();
     refreshNusContext();
   }
@@ -1113,10 +1137,10 @@
       const status = await nus.nusContextStatus();
       el.classList.toggle('linked', !!status.ok);
       el.textContent = status.ok
-        ? 'Nūs desktop linked · context refreshed ' + new Date(status.updatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-        : 'Nūs desktop offline · open the desktop app once to create shared context';
+        ? 'Planner linked · context refreshed ' + new Date(status.updatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+        : 'Planner offline · open the desktop app once to create shared context';
     } catch (_) {
-      el.textContent = 'Nūs desktop link unavailable';
+      el.textContent = 'Planner link unavailable';
     }
   }
 
@@ -1153,26 +1177,7 @@
     settings.resumeContext = '';
     await nus.settingsSet({ resumeContext: '' });
   });
-  function statusText() {
-    const k = settings.apiKeys;
-    const has = [k.openai && 'OpenAI', k.anthropic && 'Anthropic', k.gemini && 'Gemini', k.nvidia && 'Nvidia'].filter(Boolean);
-    const stt = k.openai ? 'Whisper' : (k.gemini ? 'Gemini' : 'none');
-    const base = 'Active: ' + settings.provider + ' · keys: ' + (has.join(', ') || 'none set') + ' · transcription: ' + stt;
-    return (settings._migrationNote && !has.length) ? settings._migrationNote + '\n' + base : base;
-  }
-  document.querySelectorAll('#provider-seg button').forEach((b) => b.addEventListener('click', () => {
-    settings.provider = b.dataset.provider;
-    document.querySelectorAll('#provider-seg button').forEach((x) => x.classList.toggle('on', x === b));
-    const m = settings.models[settings.provider] || { fast: '', smart: '' };
-    $('#model-fast').value = m.fast; $('#model-smart').value = m.smart;
-    $('#s-status').textContent = statusText();
-  }));
   async function saveSettings() {
-    settings.apiKeys.typesafe = $('#key-typesafe').value.trim();
-    settings.apiKeys.openai = $('#key-openai').value.trim();
-    settings.apiKeys.anthropic = $('#key-anthropic').value.trim();
-    settings.apiKeys.gemini = $('#key-gemini').value.trim();
-    settings.apiKeys.nvidia = $('#key-nvidia').value.trim();
     settings.resumeContext = $('#resume-context').value.trim();
     settings.packPath = $('#pack-path').value.trim();
     settings.sparPath = $('#spar-path').value.trim();
@@ -1183,9 +1188,6 @@
     settings.persistTranscripts = $('#persist-transcripts').checked;
     settings.saveAudio = $('#save-audio').checked;
     settings.stealth = $('#stealth-mode').checked;
-    if (!settings.models[settings.provider]) settings.models[settings.provider] = {};
-    settings.models[settings.provider].fast = $('#model-fast').value.trim();
-    settings.models[settings.provider].smart = $('#model-smart').value.trim();
     await nus.settingsSet(settings);
     syncRehearsalCluster();
   }
@@ -1296,6 +1298,7 @@
     if (e.key === 'Escape' && knotMenu && knotMenu.open) { knotMenu.close(); return; }
     if (e.key === 'Escape' && knotPanel && knotPanelBack()) return;
     if (e.key === 'Escape' && taskPanel && taskPanel.back()) return;
+    if (e.key === 'Escape' && circle && circle.id != null) { nus.guideAsk({ action: 'circle-cancel', id: circle.id }); return; }
     if (e.key === 'Escape' && guideActive()) { dismissGuide('esc'); return; }
     if (e.key === 'Escape' && quickOpen) { closeQuickAsk(); return; }
     if (isCmdOrCtrl(e)) {
@@ -1311,7 +1314,7 @@
   }
   function overPillAt(cssX, cssY) {
     const el = document.elementFromPoint(cssX, cssY);
-    return !!(el && el.closest && el.closest('#island.live, #island .tp, #knot-panel, #knot-menu'));
+    return !!(el && el.closest && el.closest('#island.live, #island .tp, #knot-panel, #knot-menu, #stop-now'));
   }
   function overUIAt(cssX, cssY) {
     // A modal covers the window and owns every click while it is up. Never let
@@ -1320,8 +1323,10 @@
     if (modalOpen() || dragging || fileDragActive) return true;
     // The game on: the whole screen is the court (play.js).
     if (play && play.active) return true;
+    // Circling: no click may reach the page (circle.js gives up by itself).
+    if (circle && circle.drawing) return true;
     const el = document.elementFromPoint(cssX, cssY);
-    return !!(el && el.closest && el.closest('#knot-shell, #island .tp, #panel-wrap, #settings-scrim, #onboard-scrim, #daily-line, #guide-bubble, #keep-chip, #quick-ask, #knot-hint, #tour, #tour-tuck, #notch-panel') || overPillAt(cssX, cssY));
+    return !!(el && el.closest && el.closest('#knot-shell, #island .tp, #panel-wrap, #settings-scrim, #onboard-scrim, #daily-line, #guide-bubble, #keep-chip, #quick-ask, #knot-hint, #lesson-card, #tour, #tour-tuck, #notch-panel') || overPillAt(cssX, cssY));
   }
   // Main says when a finger is in use: the overlay then stays click-through, so a
   // tap off the controls reaches the app, and taps on them come by the touch pad.
@@ -1374,7 +1379,7 @@
   // A finger has no hover, so on a touchscreen an invisible window catches taps on
   // these controls and they arrive here (companion/src/touch-pad.js). The same list
   // as overUIAt and overPillAt. Nothing runs without a touchscreen.
-  const TOUCH_CONTROLS = '#play-hud, #knot-shell, #island .tp, #panel-wrap, #settings-scrim, #onboard-scrim, #daily-line, #guide-bubble, #keep-chip, #quick-ask, #knot-hint, #tour, #tour-tuck, #island.live, #knot-panel, #knot-menu, #notch-panel';
+  const TOUCH_CONTROLS = '#play-hud, #knot-shell, #island .tp, #panel-wrap, #settings-scrim, #onboard-scrim, #daily-line, #guide-bubble, #keep-chip, #quick-ask, #knot-hint, #lesson-card, #tour, #tour-tuck, #island.live, #knot-panel, #knot-menu, #notch-panel, #stop-now';
   if (navigator.maxTouchPoints > 0 && nus.touchPadRects && window.NusTouchForward) {
     const padZoom = () => Math.pow(1.2, (nus.getZoomLevel && nus.getZoomLevel()) || 0);
     const padForward = window.NusTouchForward.create({ doc: document, view: window, zoom: padZoom });
@@ -1423,16 +1428,57 @@
   }
   function tourSend(action, text) { if (nus.guideAsk) nus.guideAsk({ action, text: text || '' }); }
   function tourButton(a) {
-    const b = document.createElement('button'); b.type = 'button'; b.textContent = a.label; if (a.primary) b.className = 'primary'; b.disabled = !!a.disabled;
-    b.addEventListener('click', (e) => { e.stopPropagation(); trMark('click'); if (a.id === 'tour-desktop') { if (nus.desktopTour) nus.desktopTour(); tourSend('tour-finish'); return; } tourSend(a.id); });
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = a.label; if (a.primary) b.className = 'primary'; b.disabled = !!a.disabled; b.dataset.id = a.id;
+    b.addEventListener('click', (e) => { e.stopPropagation(); trMark('click'); if (a.id === 'tour-desktop') { if (nus.desktopTour) nus.desktopTour(); tourSend('tour-finish'); return; } if (a.id === 'tour-next' && tourTyped()) { trMid.querySelector('.tr-input').requestSubmit(); return; } tourSend(a.id); if (a.id === 'tour-perm-hear') permHear(); });
     return b;
+  }
+  // The permissions card's microphone test, opened only by its button: is anything heard within six seconds.
+  // Nothing is kept or sent on, only the word 'heard', 'silent' or 'failed'. Stop, or the card going, ends it.
+  let permHearEnd = null;
+  async function permHear() {
+    if (permHearEnd) return;
+    let stream = null, ctx = null, timer = null, over = false;
+    const end = (how) => {
+      if (over) return;
+      over = true; permHearEnd = null; clearInterval(timer);
+      if (stream) stream.getTracks().forEach((t) => t.stop());
+      if (ctx) ctx.close().catch(() => {});
+      tourSend('tour-perm-heard', how);
+    };
+    permHearEnd = end;
+    try {
+      const got = await openMicStream();
+      if (!micStream) micOpenId = null;   // this one is only the test's
+      if (over) { got.getTracks().forEach((t) => t.stop()); return; }
+      stream = got;
+      ctx = new AudioContext();
+      if (ctx.state === 'suspended') await ctx.resume();
+      if (over) return;
+      const an = ctx.createAnalyser(); an.fftSize = 1024; ctx.createMediaStreamSource(stream).connect(an);
+      const buf = new Float32Array(an.fftSize), t0 = Date.now(); let loud = 0;
+      timer = setInterval(() => {
+        an.getFloatTimeDomainData(buf);
+        let sum = 0; for (const v of buf) sum += v * v;
+        if (Math.sqrt(sum / buf.length) > 0.012) loud++;
+        if (loud >= 4) end('heard'); else if (Date.now() - t0 > 6000) end('silent');
+      }, 60);
+    } catch (e) { nus.log('mic test: ' + (e && e.name)); end('failed'); }
   }
   function renderTourMid(card) {
     trMid.innerHTML = ''; tourBars = null;
     const add = (tag, cls, text) => { const el = document.createElement(tag); if (cls) el.className = cls; if (text != null) el.textContent = text; trMid.appendChild(el); return el; };
     if (card.kind === 'mic') { tourBars = add('canvas', 'tr-bars'); tourBars.width = 340; tourBars.height = 56; add('div', 'tr-note tr-device', 'Microphone: ' + (card.device || micLabel() || 'the Windows default')); add('div', 'tr-mics'); renderTourMics(); }
     if (card.keys && card.keys.length) { const k = add('div', 'tr-keys'); for (const key of card.keys) { const el = document.createElement('kbd'); el.textContent = key; k.appendChild(el); } }
+    if (card.recording) { const k = trMid.querySelector('.tr-keys'); if (k) k.classList.add('recording'); }
     if (card.chip) add('div', 'tr-chip', card.chip);
+    // Short rows, a key or a name and what it does: the ways to stop, and the last card's reminder.
+    if (card.ways) {
+      const list = add('dl', 'tr-ways');
+      for (const w of card.ways) {
+        const dt = document.createElement('dt'); for (const key of w.keys || []) { const el = document.createElement('kbd'); el.textContent = key; dt.appendChild(el); } if (w.label) dt.textContent = w.label;
+        const dd = document.createElement('dd'); dd.textContent = w.text; list.appendChild(dt); list.appendChild(dd);
+      }
+    }
     if (card.qa) { const list = add('div', 'tr-qa'); for (const row of card.qa) { const q = document.createElement('div'); q.className = 'tr-q' + (row.current ? ' on' : ''); q.textContent = row.q; list.appendChild(q); if (row.a) { const a = document.createElement('div'); a.className = 'tr-a'; a.textContent = 'You: ' + row.a; list.appendChild(a); } } }
     // Card 5: the two homes, each a small picture of the screen with the Knot in it.
     if (card.choices) {
@@ -1441,6 +1487,7 @@
         const b = document.createElement('button'); b.type = 'button'; b.className = 'tr-choice' + (c.on ? ' on' : ''); b.dataset.pic = c.pic || '';
         const pic = document.createElement('span'); pic.className = 'tr-pic'; pic.innerHTML = '<i></i>'; b.appendChild(pic);
         const lab = document.createElement('span'); lab.className = 'tr-choice-label'; lab.textContent = c.label; b.appendChild(lab);
+        if (c.text) { const text = document.createElement('span'); text.className = 'tr-choice-text'; text.textContent = c.text; b.appendChild(text); }
         b.addEventListener('click', (e) => { e.stopPropagation(); trMark('click'); tourSend(c.id); });
         row.appendChild(b);
       }
@@ -1457,28 +1504,41 @@
     if (card.rows) {
       const list = add('div', 'tr-perms');
       for (const r of card.rows) {
-        const row = document.createElement('div'); row.className = 'tr-perm' + (r.on ? ' on' : ''); row.dataset.id = r.id;
+        const row = document.createElement('div'); row.className = 'tr-perm' + (r.warn ? ' warn' : r.on ? ' on' : r.next ? ' next' : ''); row.dataset.id = r.id;
         const words = document.createElement('div'); words.className = 'tr-perm-words';
         const name = document.createElement('b'); name.textContent = r.label; words.appendChild(name);
         const why = document.createElement('span'); why.className = 'tr-perm-why'; why.textContent = r.why; words.appendChild(why);
-        const state = document.createElement('span'); state.className = 'tr-perm-state'; state.textContent = r.word; words.appendChild(state);
+        if (r.word) { const state = document.createElement('span'); state.className = 'tr-perm-state'; state.textContent = r.word; words.appendChild(state); }
         row.appendChild(words);
         if (r.action) row.appendChild(tourButton(r.action));
+        if (r.hint) { const hint = document.createElement('p'); hint.className = 'tr-perm-hint'; hint.textContent = r.hint; row.appendChild(hint); }
+        if (r.box) { const box = document.createElement('p'); box.className = 'tr-perm-box'; box.textContent = r.box; row.appendChild(box); }
+        if (r.steps && r.steps.length) { const ol = document.createElement('ol'); ol.className = 'tr-perm-steps'; for (const t of r.steps) { const li = document.createElement('li'); li.textContent = t; ol.appendChild(li); } row.appendChild(ol); }
         list.appendChild(row);
       }
     }
     if (card.input) {
       const f = add('form', 'tr-input'); const inp = document.createElement('input'); inp.type = card.input.secret ? 'password' : 'text'; inp.placeholder = card.input.placeholder || ''; inp.maxLength = card.input.secret ? 4096 : 160; inp.spellcheck = false; inp.autocomplete = 'off';
-      const b = document.createElement('button'); b.type = 'submit'; b.textContent = card.input.label || 'Send'; f.appendChild(inp); f.appendChild(b);
-      f.addEventListener('submit', (e) => { e.preventDefault(); const v = inp.value.trim(); if (!v) return; inp.value = ''; trMark('click'); tourSend(card.input.action, v); });
+      f.appendChild(inp);
+      if (card.input.label) { const b = document.createElement('button'); b.type = 'submit'; b.textContent = card.input.label; f.appendChild(b); }
+      else { f.dataset.next = '1'; inp.addEventListener('input', tourTypedNext); }
+      f.addEventListener('submit', (e) => { e.preventDefault(); const v = inp.value.trim(); if (!v) return; inp.value = ''; tourTypedNext(); trMark('click'); tourSend(card.input.action, v); });
     }
     if (card.note) add('div', 'tr-note', card.note);
   }
-  function renderTourActions(actions) { trActions.innerHTML = ''; for (const a of actions || []) trActions.appendChild(tourButton(a)); }
+  function renderTourActions(actions) { trActions.innerHTML = ''; for (const a of actions || []) trActions.appendChild(tourButton(a)); tourTypedNext(); }
+  // A box with no button of its own (the name) is sent by the card's Continue, which lights once something is typed.
+  function tourTyped() { const i = trMid.querySelector('.tr-input[data-next] input'); return i ? i.value.trim() : ''; }
+  function tourTypedNext() {
+    const b = trActions.querySelector('[data-id="tour-next"]'), a = b && ((tourCard && tourCard.actions) || []).find((x) => x.id === 'tour-next');
+    if (a) b.disabled = !!a.disabled && !tourTyped();
+  }
   function renderTourHead(card) {
     // The hello card comes before the counted cards: no step, no dots.
-    trKicker.textContent = card.step >= 1 ? 'Step ' + card.step + ' of ' + card.of : '';
-    trDots.innerHTML = ''; if (card.step >= 1) for (let i = 1; i <= card.of; i++) { const d = document.createElement('i'); if (i === card.step) d.className = 'on'; trDots.appendChild(d); }
+    // The permissions card comes before them too. card.place is where a card is on this computer's way.
+    const at = card.kind === 'perms' || card.step < 1 ? null : card.place || { n: card.step, of: card.of };
+    trKicker.textContent = at ? 'Step ' + at.n + ' of ' + at.of : '';
+    trDots.innerHTML = ''; if (at) for (let i = 1; i <= at.of; i++) { const d = document.createElement('i'); if (i === at.n) d.className = 'on'; trDots.appendChild(d); }
     renderTourProgress(card.progress);
   }
   // The voice download, a thin line under the dots while it runs.
@@ -1669,6 +1729,7 @@
 
   function showTourCard(card) {
     if (!card) return;
+    if (permHearEnd) permHearEnd('stopped');
     if (card.trace) tourTrace.on = true;
     trMark('card');
     const first = !tourCard || !isShown(tourEl);
@@ -1717,6 +1778,8 @@
       if (p.toggle) { tourCard.toggle = p.toggle; const b = trMid.querySelector('.tr-switch'); if (b) { b.classList.toggle('on', !!p.toggle.on); b.setAttribute('aria-checked', String(!!p.toggle.on)); } }
       let mid = false;
       if (p.qa) { tourCard.qa = p.qa; mid = true; }
+      if (p.recording !== undefined) { tourCard.recording = p.recording; tourCard.keys = p.keys; tourCard.chip = ''; tourCard.input = null; mid = true; }
+      if (p.stopHearing && permHearEnd) permHearEnd('stopped');
       if (p.input !== undefined) { tourCard.input = p.input; mid = true; }
       if (p.rows) { tourCard.rows = p.rows; mid = true; }
       if (mid) renderTourMid(tourCard);
@@ -1724,6 +1787,7 @@
     });
   }
   function endTourCard(p) {
+    if (permHearEnd) permHearEnd('stopped');
     const done = !!(p && p.reason === 'done');
     tourCard = null; clearTimeout(tourMicTimer); setTourMic(false);
     trCancel();
@@ -1736,9 +1800,21 @@
   }
   // The held key shows on the sheet while a card waits for words.
   function tourPtt(held) {
-    if (!tourCard || !isShown(tourEl) || (tourCard.kind !== 'key' && tourCard.kind !== 'questions' && tourCard.kind !== 'guide')) return;
-    trStatus.textContent = held ? 'Listening, release to send' : 'Thinking';
+    if (!tourCard || tourCard.recording || !isShown(tourEl) || (tourCard.kind !== 'key' && tourCard.kind !== 'questions' && tourCard.kind !== 'guide')) return;
+    trStatus.textContent = held ? (pttAgain ? 'Listening, press again to send' : 'Listening, release to send') : 'Thinking';
   }
+  // "Use other keys" on the talk key card: the next keys pressed are the new ones (talk-key.js).
+  window.addEventListener('keydown', (e) => {
+    if (!tourCard || !tourCard.recording || !isShown(tourEl)) return;
+    // Tab, and Enter or Space on their own, still work the card's buttons.
+    if (e.key === 'Tab' || ((e.key === 'Enter' || e.key === ' ') && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey)) return;
+    e.preventDefault(); e.stopPropagation();
+    if (e.repeat) return;
+    if (e.key === 'Escape') { tourSend('tour-key-keep'); return; }
+    const k = window.NusTalkKey.fromEvent(e, nus.platform === 'darwin');
+    if (k.error) trStatus.textContent = k.error;
+    else if (k.accelerator) tourSend('tour-key-set', k.accelerator);
+  }, true);
   // The mic card: the bars are the live level; half a second of voice lights Continue.
   function setTourMic(on) {
     on = !!on;
@@ -1821,6 +1897,7 @@
   nus.on('tour:card', showTourCard);
   nus.on('tour:update', updateTourCard);
   nus.on('tour:end', endTourCard);
+
   $('#logo-btn').addEventListener('click', () => tourSend('tour-start'));
   nus.on('tour:start', () => tourSend('tour-start'));
   // Read and drive handles for the CDP checks and captures, like __nusMotion.
@@ -2207,7 +2284,7 @@
     const bounds = () => ({ w: window.innerWidth, h: window.innerHeight, m: KNOT_MARGIN });
     // What it looks like and sounds like. Both are made here, on the first game,
     // and hold nothing between games (play-fx.js, play-sound.js).
-    const pal = (KSPEC.character && KSPEC.character.accent && KSPEC.character.accent.palette) || { idle: '#F5F5F7', listening: '#C58AFF', thinking: '#FFC76A', speaking: '#59B9FF', done: '#72DDA8', error: '#FF706B' };
+    const pal = (KSPEC.character && KSPEC.character.accent && KSPEC.character.accent.palette) || { idle: '#FAEEDA', listening: '#FE8A22', thinking: '#FEC63A', speaking: '#83BFFF', done: '#65D6A1', error: '#FF7474' };
     playFx = window.NusPlayFx ? window.NusPlayFx.create({ doc: document, view: window, spec: KSPEC.host.play, palette: pal, font: getComputedStyle(document.body).fontFamily }) : null;
     // Silent with Sound cues off, while the mic is live or the Knot speaks.
     playSound = window.NusPlaySound ? window.NusPlaySound.create({ enabled: () => cues.isEnabled() && !pttHeld && !speakingNow && !captureOn() }) : null;
@@ -2390,6 +2467,7 @@
     clearCircle(); lastTargetRect = null;
     // Out of the notch to show something: it flies home to the notch.
     if (notchLoose) { notchHome(after); return; }
+    setIslandClear(null);
     if (skateHome) { const home = skateHome; skateHome = null; moveKnotTo(home, { persist: false, retarget: true, onDone: () => { if (after) after(); } }); }
     else if (after) after();
   }
@@ -2468,6 +2546,9 @@
       let dx = tip.x - cx, dy = tip.y - cy;
       const d = Math.hypot(dx, dy) || 1; dx /= d; dy /= d;
       placeAt(bubble, tip.x + dx * 16, tip.y + dy * 16, dx, dy);
+      // It would lie over the pill's words, or over the arrow up from a pill that stepped below: under both instead.
+      const b = islandShown(), left = parseFloat(bubble.style.left), top = parseFloat(bubble.style.top);
+      if (b && (islOff.y > 0 || (left < b.x + b.w && left + bubble.offsetWidth > b.x && top < b.y + b.h && top + bubble.offsetHeight > b.y))) bubble.style.top = Math.max(b.y + b.h, target.y + target.h + RING_ROOM) + ISLAND.drop + 'px';
     } else if (bubbleAnchor === 'tip' && tip) {
       // Perched on a window corner: the bubble sits just inside it.
       const dx = window.innerWidth / 2 > tip.x ? 1 : -1;
@@ -2482,14 +2563,18 @@
     const W = window.innerWidth, H = window.innerHeight, bw = el.offsetWidth, bh = el.offsetHeight, m = 8, pad = 22;
     const pos = knotPos || { x: 0, y: 0 }, knotR = 64, cx = target.x + target.w / 2, cy = target.y + target.h / 2;
     const away = pos.x <= cx ? 1 : -1;
+    const isl = islandShown();
     const spots = [
       { x: away > 0 ? target.x + target.w + pad : target.x - pad - bw, y: cy - bh / 2 },
       { x: cx - bw / 2, y: target.y + target.h + pad },
       { x: cx - bw / 2, y: target.y - pad - bh },
       { x: away > 0 ? target.x - pad - bw : target.x + target.w + pad, y: cy - bh / 2 },
+      // A control as wide as the screen: under it, beside Pip.
+      { x: pos.x + knotR + m, y: target.y + target.h + pad }, { x: pos.x - knotR - m - bw, y: target.y + target.h + pad },
     ];
     const clearOf = (s, x0, y0, x1, y1) => s.x >= x1 || s.x + bw <= x0 || s.y >= y1 || s.y + bh <= y0;
-    const fits = (s) => s.x >= m && s.y >= m && s.x + bw <= W - m && s.y + bh <= H - m && clearOf(s, pos.x - knotR, pos.y - knotR, pos.x + knotR, pos.y + knotR);
+    const fits = (s) => s.x >= m && s.y >= m && s.x + bw <= W - m && s.y + bh <= H - m && clearOf(s, pos.x - knotR, pos.y - knotR, pos.x + knotR, pos.y + knotR)
+      && (!isl || clearOf(s, isl.x - m, isl.y - m, isl.x + isl.w + m, isl.y + isl.h + m));
     const best = spots.find(fits) || spots[0];
     el.style.left = Math.max(m, Math.min(W - bw - m, best.x)) + 'px';
     el.style.top = Math.max(m, Math.min(H - bh - m, best.y)) + 'px';
@@ -2701,20 +2786,12 @@
   // thread is pointing at: the line then asks about that control.
   let quickAbout = null;
   const QUICK_PLACEHOLDER = quickInput.placeholder;
-  // feedback: the line is a note to Pranav (the tray's Tell Pranav, or the
-  // check-in's Tell him); what is typed goes to him, not to the model.
-  let quickFeedback = false;
-  // contact: the line takes an email address for Pranav's updates list (the
-  // contact card's Leave my email). It goes to the main process as that, never as an ask.
-  let quickContact = false;
-  function openQuickAsk(about, feedback, contact) {
+  function openQuickAsk(about) {
     if (play && play.active) stopPlay('task');
     quickOpen = true;
     const wait = claimKnotSlot(quickAsk);
     quickAbout = about || null;
-    quickContact = !!contact && !quickAbout;
-    quickFeedback = !!feedback && !quickAbout && !quickContact;
-    quickInput.placeholder = quickContact ? 'Your email, then Enter' : quickFeedback ? 'Tell Pranav what to fix or build' : quickAbout ? 'Ask about "' + quickAbout + '"' : QUICK_PLACEHOLDER;
+    quickInput.placeholder = quickAbout ? 'Ask about "' + quickAbout + '"' : QUICK_PLACEHOLDER;
     // Live at once: the line takes the keys from the first frame, whatever the
     // thread is still doing.
     openSlotSurface(quickAsk, () => placeByKnot(quickAsk), { origin: originAt(quickAsk, slotPoint) }, wait);
@@ -2744,10 +2821,9 @@
   }
   function closeQuickAsk() {
     quickOpen = false;
+    if (circleAsking) { circleAsking = false; nus.guideAsk({ action: 'circle-cancel', id: circle.id }); }
     if (knotMenu && knotMenu.source === 'knot') knotMenu.close();
     quickAbout = null;
-    quickFeedback = false;
-    quickContact = false;
     quickInput.placeholder = QUICK_PLACEHOLDER;
     hideSurface(quickAsk, syncSlotFold);
     $('#toolbar').classList.remove('quick-open');
@@ -2763,20 +2839,18 @@
     e.preventDefault();
     const text = quickInput.value.trim();
     const about = quickAbout;
-    const toPranav = quickFeedback;
-    const address = quickContact;
-    if (address) { closeQuickAsk(); if (text && nus.guideAsk) nus.guideAsk({ text, source: 'typed', contact: true }); return; }
-    if (!text) { closeQuickAsk(); if (!about && !toPranav && !standalone) runMode('guide', ''); return; }
-    if (toPranav) { closeQuickAsk(); if (nus.guideAsk) nus.guideAsk({ text, source: 'typed', feedback: true }); return; }
+    if (!text) { closeQuickAsk(); if (!about && !standalone) runMode('guide', ''); return; }
     // The acknowledgement comes first, inside the frame of the keypress; the
     // line closes alongside it.
+    circleAsking = false;
     ack();
     closeQuickAsk();
     if (nus.guideAsk) nus.guideAsk({ text, source: 'typed', about: !!about });
   });
   // Ctrl+Shift+T (main): the thread is already on the control under the
   // cursor; the composer opens for a question about it.
-  nus.on('quick:open', (p) => openQuickAsk(p && p.context ? String(p.context) : null, !!(p && p.feedback), !!(p && p.contact)));
+  nus.on('quick:open', (p) => openQuickAsk(p && p.context ? String(p.context) : null));
+  nus.on('quick:open', (p) => { circleAsking = !!(p && p.circle); });
   nus.on('assignment:takeover', () => {
     closeQuickAsk();
     pendingBubble = null;
@@ -2836,6 +2910,8 @@
   const knotHint = $('#knot-hint');
   let hintTimer = null;
   function showHint(p) {
+    // A note that is over ("Looking up: ..." once stopped) goes, and only that one.
+    if (p && p.clear) { if (isShown(knotHint) && knotHint.textContent === p.clear) hideHint(); if (islandOn && islLine.textContent === p.clear) islandLine('', 1); return; }
     if (!p || !p.text) return;
     // A tour card is up: the live "You: ..." words and any hint go on the
     // card's status line, never in a box under the sheet (live 2026-11-03).
@@ -2878,7 +2954,7 @@
   nus.on('guide:hint', showHint);
   // A sentence of the current step, spoken as soon as the model wrote it;
   // the first one of a step clears whatever the last step was still saying.
-  nus.on('guide:say', (p) => { if (p && p.text) say(p.text, { restart: !!p.first, ack: !!p.ack, cached: !!p.cached, sid: p.sid != null ? String(p.sessionId || '') + ':' + p.sid : null }); });
+  nus.on('guide:say', (p) => { if (p && p.text) say(p.text, { restart: !!p.first, ack: !!p.ack, cached: !!p.cached, system: !!p.system, sid: p.sid != null ? String(p.sessionId || '') + ':' + p.sid : null, line: p.line }); });
   nus.on('assignment:voice', p => {
     companionVoiceEnabled = !!(p && p.enabled);
     if (!companionVoiceEnabled) stopSpeaking();
@@ -2927,7 +3003,7 @@
   islandEl.id = 'island';
   islandEl.setAttribute('role', 'status');
   islandEl.setAttribute('aria-live', 'polite');
-  islandEl.innerHTML = '<span class="isl-text"><span class="isl-row"><i class="isl-dot" aria-hidden="true"></i><b class="isl-word"></b></span><span class="isl-step"></span><span class="isl-line"></span></span><span class="isl-count"></span><span class="isl-esc" aria-hidden="true"><kbd>Esc</kbd>to stop</span><span class="isl-bar" aria-hidden="true"><i></i></span><span class="isl-slot"></span>';
+  islandEl.innerHTML = '<span class="isl-text"><span class="isl-row"><i class="isl-dot" aria-hidden="true"></i><b class="isl-word"></b><span class="isl-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span><svg class="isl-look" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12z"/><circle cx="12" cy="12" r="3"/></svg></span><span class="isl-step"></span><span class="isl-line"></span></span><span class="isl-count"></span><span class="isl-esc" aria-hidden="true"><kbd>Esc</kbd>to stop</span><span class="isl-bar" aria-hidden="true"><i></i></span><span class="isl-slot"></span>';
   islandEl.style.width = ISLAND.idle + 'px';
   document.body.insertBefore(islandEl, document.body.firstChild);
   const islWord = islandEl.querySelector('.isl-word'), islLine = islandEl.querySelector('.isl-line');
@@ -2936,6 +3012,7 @@
   // The width the pill is committed at (it always rides an explicit width), and
   // the move it is making, if any.
   let islWidth = ISLAND.idle, islAnim = null, islTimeScale = 1;   // timeScale > 1 only for captures
+  let islOff = { x: 0, y: 0 }, islClear = null;   // how far it has stepped aside, and from what
   function islandBox() {
     const r = islandEl.getBoundingClientRect();
     if (r.width) return r;
@@ -2964,7 +3041,43 @@
   }
   function dockKnot(opts = {}) {
     if (notchLoose) return;   // out showing something: it docks again when the guide ends
-    applyKnotPos(islandDock(islWidth), { dock: true, silent: !!opts.silent });
+    const at = islandDock(islWidth), off = notchGeo ? { x: 0, y: 0 } : islOff;   // in the plain pill Pip goes where it has stepped to
+    applyKnotPos({ x: at.x + off.x, y: at.y + off.y }, { dock: true, silent: !!opts.silent });
+  }
+  // Out of the way (2026-12-25). While Pip shows something, what has to be seen (the control, the ring
+  // and the arrow, and Pip when out of the notch) stays clear of the pill: it steps sideways, or below
+  // (pill.js stepAside), and goes back when the guide ends. In the plain pill Pip rides along.
+  function islandGoal() {
+    const w = islAnim ? islAnim.to : islWidth, h = Math.max(ISLAND.h, islandEl.offsetHeight);
+    const cx = notchGeo ? notchGeo.cx : window.innerWidth / 2, top = notchGeo ? notchGeo.y + notchGeo.h : ISLAND.top;
+    return { x: cx - w / 2, y: top, w, h };
+  }
+  // Where the pill is, or is on its way to. Null when none is showing.
+  function islandShown() {
+    if (!islandOn || !islandEl.offsetWidth) return null;
+    const g = islandGoal();
+    return { x: g.x + islOff.x, y: g.y + islOff.y, w: g.w, h: g.h };
+  }
+  const RING_ROOM = KSPEC.character.lasso.gap + KSPEC.character.lasso.thrown + 6, PIP_ROOM = 62;
+  function setIslandClear(rect, pip) {
+    if (!rect) islClear = null;
+    else {
+      let l = rect.x - RING_ROOM, t = rect.y - RING_ROOM, r = rect.x + rect.w + RING_ROOM, b = rect.y + rect.h + RING_ROOM;
+      if (pip) { const k = PIP_ROOM * (KNOT_SCALES[lastKnotSize] || 1); l = Math.min(l, pip.x - k); t = Math.min(t, pip.y - k); r = Math.max(r, pip.x + k); b = Math.max(b, pip.y + k); }
+      islClear = { x: l, y: t, w: r - l, h: b - t };
+    }
+    syncIslandAside();
+  }
+  function syncIslandAside() {
+    const live = islandOn && islClear && (!notchGeo || islandEl.classList.contains('live'));
+    const to = live ? pill.stepAside(islandGoal(), islClear, { w: window.innerWidth, h: window.innerHeight }, notchGeo ? ISLAND.drop : ISLAND.asideDrop) : { x: 0, y: 0 };
+    if (to.x === islOff.x && to.y === islOff.y) return;
+    islOff = to;
+    islandEl.style.setProperty('--isl-dx', to.x + 'px'); islandEl.style.setProperty('--isl-dy', to.y + 'px');
+    islandEl.classList.toggle('low', to.y > 0);
+    // The pill's own move docks Pip when it ends.
+    if (islandOn && !notchLoose && !islAnim) dockKnot();
+    setTimeout(() => { reportIslandRect(); if (isShown(bubble)) positionBubble(); }, 260);
   }
   // What the pill would be with its words laid out, idle at the least.
   function islandNaturalWidth() {
@@ -3039,7 +3152,7 @@
   }
   // The words, in the order they outrank each other: the key held, Hands at
   // work (its spoken line rides under the word), the voice, a guide step, thought.
-  const ISLAND_WORDS = { listening: 'Listening, release to send', transcribing: 'Thinking', reading: 'Reading', thinking: 'Thinking', keeping: 'Keeping', unwinding: 'Pointing', pointing: 'Pointing', nudging: 'Note', explaining: 'Answering', done: 'Done' };
+  const ISLAND_WORDS = { listening: 'Listening', transcribing: 'Thinking', reading: 'Reading your screen', thinking: 'Thinking', keeping: 'Keeping', unwinding: 'Pointing', pointing: 'Pointing', nudging: 'Note', explaining: 'Explaining', done: 'Done' };
   const ISLAND_TONES = { listening: 'listening', transcribing: 'thinking', reading: 'reading', thinking: 'thinking', keeping: 'thinking', unwinding: 'thinking', pointing: 'thinking', nudging: 'thinking', explaining: 'thinking', done: 'thinking' };
   let handsState = { active: false, waiting: false };
   let lastIslandState = 'idle';
@@ -3048,7 +3161,7 @@
     lastIslandState = state;
     let word = '', tone = 'idle';
     if (pttHeld || guideState === 'listening' || state === 'listening') { word = ISLAND_WORDS.listening; tone = 'listening'; }
-    else if (handsState.active) { word = handsState.waiting ? 'Hands is waiting for you' : 'Hands is working'; tone = 'hands'; }
+    else if (handsState.active) { word = handsState.waiting ? 'Pip needs a yes' : 'Pip is working'; tone = 'hands'; }
     else if (speakingNow) { word = 'Speaking'; tone = 'speaking'; }
     else if (guideState && ISLAND_WORDS[guideState]) { word = ISLAND_WORDS[guideState]; tone = ISLAND_TONES[guideState]; }
     else if (state === 'thinking') { word = 'Thinking'; tone = 'thinking'; }
@@ -3078,6 +3191,56 @@
     const key = JSON.stringify(payload);
     if (key !== reportedKnotWord) { reportedKnotWord = key; nus.guideAsk(payload); }
   }
+  // ---- the Stop button -----------------------------------------------------
+  // Up whenever something is running: reading, thinking, talking, pointing,
+  // clicking. One press ends all of it (main: stopEverything). It appears after
+  // a short beat, so an instant answer never flashes a button.
+  const stopNow = $('#stop-now');
+  const STOP_AFTER_MS = 250, STOP_GAP = 8;
+  const STOPPABLE = new Set(['transcribing', 'reading', 'thinking', 'unwinding', 'pointing']);
+  let stopTimer = null, stopWanted = false;
+  function stoppable(state) {
+    return !pttHeld && (state === 'thinking' || busy || speakingNow || (lessonCard && lessonCard.busy()) || handsState.active || captureOn() || STOPPABLE.has(guideState));
+  }
+  // Beside the Knot on whichever side is free: off the screen's edge, and off
+  // the card that is up. In the island it hangs off the pill's right end.
+  function placeStop() {
+    if (stopNow.classList.contains('hidden')) return;
+    const W = window.innerWidth, H = window.innerHeight, w = stopNow.offsetWidth, h = stopNow.offsetHeight;
+    const r = islandOn ? islandBox() : orbEl.getBoundingClientRect();
+    const mx = r.left + (r.right - r.left) / 2, my = r.top + (r.bottom - r.top) / 2;
+    const spots = islandOn ? [[r.right + STOP_GAP, my - h / 2], [r.left - STOP_GAP - w, my - h / 2], [mx - w / 2, r.bottom + STOP_GAP]]
+      : [[mx - w / 2, r.bottom + 14], [mx - w / 2, r.top - h - 14], [r.left - STOP_GAP - w, my - h / 2], [r.right + STOP_GAP, my - h / 2]];
+    const cards = [bubble, quickAsk, knotHint, keepChip, tourEl, $('#lesson-card')].filter((el) => isShown(el)).map((el) => el.getBoundingClientRect());
+    if (islandOn && islClear) cards.push({ left: islClear.x, top: islClear.y, right: islClear.x + islClear.w, bottom: islClear.y + islClear.h });
+    const fits = ([x, y]) => x >= 4 && y >= 4 && x + w <= W - 4 && y + h <= H - 4 && !cards.some((c) => x < c.right && x + w > c.left && y < c.bottom && y + h > c.top);
+    const [x, y] = spots.find(fits) || spots[0];
+    stopNow.style.left = Math.round(Math.max(4, Math.min(W - w - 4, x))) + 'px';
+    stopNow.style.top = Math.round(Math.max(4, Math.min(H - h - 4, y))) + 'px';
+  }
+  let stopFollow = null;
+  // Esc does what Stop does, so main holds Esc for just as long, and while the talk key listens.
+  // Not for a recorded meeting: that would keep Esc from every other app for an hour.
+  let escWanted = false;
+  function syncEsc(state) {
+    const want = pttHeld || (stoppable(state) && !captureOn());
+    if (want !== escWanted) { escWanted = want; if (nus.guideAsk) nus.guideAsk({ action: 'stoppable', on: want }); }
+  }
+  syncStop = (state) => {
+    syncEsc(state);
+    const want = stoppable(state);
+    if (want === stopWanted) return;
+    stopWanted = want;
+    clearTimeout(stopTimer); clearInterval(stopFollow);
+    if (!want) { stopNow.classList.add('hidden'); return; }
+    stopTimer = setTimeout(() => { stopNow.classList.remove('hidden'); placeStop(); stopFollow = setInterval(placeStop, 200); }, STOP_AFTER_MS);
+  };
+  function stopHere() { stopSpeaking(); clearAck(); setBusy(false); }
+  stopNow.addEventListener('click', () => {
+    if (nus.stopEverything) nus.stopEverything();
+    stopHere();
+  });
+  nus.on('stop:all', stopHere);
   // Main says when Hands has the mouse and when it is waiting on a card.
   // Hands start sounds as it takes the mouse, Hands stop as it gives it back
   // (right before the spoken "Done"); a run over 20 s also gets the two done
@@ -3087,6 +3250,7 @@
   function setHandsState(active, waiting) {
     const was = handsState.active;
     handsState = { active: !!active, waiting: !!waiting };
+    if (knot3d) knot3d.setAsking(handsState.waiting);
     if (handsState.active && !was) { handsSince = Date.now(); cues.play('hands-start'); }
     if (!handsState.active && was) {
       cues.play('hands-stop');
@@ -3110,6 +3274,7 @@
     islandEl.classList.toggle('live', text || !!islCount.textContent || !!(taskPanel && taskPanel.open));
     syncFreePill();
     if (islandOn || pillFree) islandGrowTo(taskPanel && taskPanel.open ? ISLAND.panel : heldWidth(islandNaturalWidth()));
+    syncIslandAside();
     if (notchGeo) notchThreadSync(false);
   }
   // ---- the pill during a task (pill.js) ------------------------------------
@@ -3220,7 +3385,8 @@
     // Answered in the list or by voice: the Knot's copy of the card goes too.
     if (p && p.type === 'answered' && isShown(bubble) && bubble.dataset.task === 'hands') hideBubble();
   });
-  if (nus.settingsGet) nus.settingsGet().then((s) => { if (taskPanel && s && s._ptt) taskPanel.setKey(s._ptt); if (knotPanel && s && s._ptt) knotPanel.setKey(s._ptt); }).catch(() => {});
+  if (nus.settingsGet) nus.settingsGet().then((s) => { if (taskPanel && s && s._ptt) taskPanel.setKey(s._ptt, s._pttOnce); if (knotPanel && s && s._ptt) knotPanel.setKey(s._ptt, s._pttOnce); }).catch(() => {});
+  nus.on('settings:changed', (s) => { if (s && s._ptt) for (const p of [taskPanel, knotPanel]) if (p) p.setKey(s._ptt, s._pttOnce); });
   // An open list folds once the pointer has left it. The Knot riding the pill counts as with it.
   const listPresence = taskPanel && window.NusTaskPanel.presence({
     leaveMs: window.NusTaskPanel.FOLD_AFTER_MS,
@@ -3265,6 +3431,7 @@
     if (on) { hideHint(); dockKnot(); }
     else {
       islLine.textContent = ''; islWord.textContent = '';
+      setIslandClear(null);
       islAnim = null; islWidth = ISLAND.idle; islandEl.style.width = ISLAND.idle + 'px'; orbEl.style.transform = '';
       appEl.style.translate = '';
       reportedIslandRect = ''; if (nus.assignmentPainted) nus.assignmentPainted({ hint: null });
@@ -3310,13 +3477,13 @@
   const notchPanelEl = document.createElement('div');
   notchPanelEl.id = 'notch-panel';
   notchPanelEl.hidden = true;
-  notchPanelEl.innerHTML = '<input class="np-ask" type="text" maxlength="500" placeholder="Ask anything, then Enter" aria-label="Ask Nus"><div class="np-head">Today</div><div class="np-rows"></div><div class="np-tasks" hidden></div><div class="np-foot"></div>';
+  notchPanelEl.innerHTML = '<input class="np-ask" type="text" maxlength="500" placeholder="Ask anything, then Enter" aria-label="Ask Pip"><div class="np-head">Today</div><div class="np-rows"></div><div class="np-tasks" hidden></div><div class="np-foot"></div>';
   document.body.appendChild(notchPanelEl);
   const npAsk = notchPanelEl.querySelector('.np-ask'), npRows = notchPanelEl.querySelector('.np-rows');
   const npTasks = notchPanelEl.querySelector('.np-tasks'), npFoot = notchPanelEl.querySelector('.np-foot');
-  let notchPanelOpen = false, notchList = null, notchKey = 'Control+Alt+Space';
-  if (nus.settingsGet) nus.settingsGet().then((s) => { if (s && s._ptt) notchKey = s._ptt; }).catch(() => {});
-  nus.on('settings:changed', (s) => { if (s && s._ptt) notchKey = s._ptt; });
+  let notchPanelOpen = false, notchList = null, notchKey = 'Control+Shift+Space', notchOnce = false;
+  if (nus.settingsGet) nus.settingsGet().then((s) => { if (s && s._ptt) { notchKey = s._ptt; notchOnce = !!s._pttOnce; } }).catch(() => {});
+  nus.on('settings:changed', (s) => { if (s && s._ptt) { notchKey = s._ptt; notchOnce = !!s._pttOnce; } });
   function npLine(cls, text) { const n = document.createElement('div'); n.className = cls; n.textContent = text; return n; }
   // Everything from the list goes in as text, never as markup: a task is in the person's own words.
   function renderNotchPanel() {
@@ -3333,7 +3500,7 @@
     const listed = taskPanel ? window.NusTaskPanel.listed(taskPanel.tasks) : [];
     npTasks.hidden = !listed.length;
     if (listed.length) npTasks.textContent = 'Tasks: ' + window.NusTaskPanel.countLine(listed);
-    npFoot.textContent = 'Or hold ' + window.NusTaskPanel.keyLabel(notchKey) + ' and say it';
+    npFoot.textContent = (notchOnce ? 'Or press ' : 'Or hold ') + window.NusTaskPanel.keyLabel(notchKey) + ' and say it';
     reportNotchPanelRect();
   }
   nus.on('notch:list', (p) => { notchList = p || { rows: [] }; if (notchPanelOpen) renderNotchPanel(); });
@@ -3468,6 +3635,7 @@
     notchThreadSync(true);
   }
   function notchHome(after) {
+    setIslandClear(null);
     let fired = false;
     const done = () => { if (fired) return; fired = true; notchLooseEnd(); if (after) after(); };
     if (!notchGeo || !islandOn) { done(); return; }
@@ -3771,6 +3939,7 @@
     // the guide ends (2026-12-01). The plain pill keeps the thread, as below.
     if (!silent && islandOn && notchGeo && !dragging && knotPos && knot3d && !perchWorthy(rect, frame)) {
       stepsThisGuide = wasOut ? stepsThisGuide + 1 : 1;
+      setIslandClear(rect, clampPos(spotBeside(rect)));
       notchFly(spotBeside(rect), { lasso: rect, region });
       return;
     }
@@ -3782,6 +3951,7 @@
       moveKnotTo(spotBeside(rect), { persist: false, keepGuide: true, lasso: rect, region });
       return;
     }
+    setIslandClear(perchWorthy(rect, frame) ? null : rect);
     const point = () => {
       // Inside one walkthrough the reach motif can be kept to the first step.
       stepsThisGuide = wasOut ? stepsThisGuide + 1 : 1;
@@ -3821,6 +3991,7 @@
     hideBubble();
     pendingBubble = null;
     if (strand && strand.getState() !== 'idle') { retractOnly = true; cues.play('rewind'); strand.rewind(); }
+    if (!notchLoose) setIslandClear(null);
   });
   nus.on('guide:bubble', onGuideBubble);
   function onGuideBubble(p) {
@@ -3842,7 +4013,7 @@
     // "Done" is for a walkthrough that finished. A dismissal, a timeout or an
     // error just winds back; a cheerful chord after those would be wrong.
     const finished = !!(p && (p.summary || p.offerKeep));
-    if (finished) { cues.play('done'); if (knot3d && knot3d.gesture) knot3d.gesture('done'); }
+    if (finished) { cues.play('done'); if (knot3d && knot3d.gesture) knot3d.gesture('done'); if (knot3d && knot3d.show) knot3d.show('celebrating'); }
     const after = () => { if (p && p.offerKeep) showKeepChip(p.sessionId || null); };
     if (strand && strand.getState() !== 'idle') { afterRewind = after; setGuideState('winding'); if (!finished) cues.play('rewind'); strand.rewind(); }
     else endGuide(after);
@@ -3857,7 +4028,8 @@
     if (!strand || guideActive() || quickOpen) { tourSend('tour-start'); return; }
     noteActivity();
     introUp = true;
-    showBubble({ intro: true, anchor: 'knot', task: 'ask', kicker: 'hello', text: 'I am the Knot. I stay close, I listen, and I send a loose end to whatever needs your attention.', actions: [{ id: 'tour', label: 'Show me around', primary: true }] });
+    if (knot3d && knot3d.show) knot3d.show('greeting', 6);
+    showBubble({ intro: true, anchor: 'knot', task: 'ask', kicker: 'hello', text: 'I am Pip. I stay close, I listen, and I send a loose end to whatever needs your attention.', actions: [{ id: 'tour', label: 'Show me around', primary: true }] });
     // Left alone, it carries on to the tutorial by itself.
     clearTimeout(introTimer);
     introTimer = setTimeout(() => { if (introUp && isShown(bubble)) { hideBubble(); setTimeout(() => tourSend('tour-start'), 400); } }, 9000);
@@ -3910,8 +4082,6 @@ function createPreviewBridge() {
   document.documentElement.classList.add('preview-mode');
   const listeners = new Map();
   const settings = {
-    provider: 'gemini', apiKeys: { openai: '', anthropic: '', gemini: '', nvidia: '', typesafe: '' },
-    models: { gemini: { fast: 'gemini-2.0-flash', smart: 'gemini-2.5-pro' } },
     shortcuts: { assist: 'CommandOrControl+Return' }, smart: false, onboarded: true,
     resumeContext: '', packPath: '', sparPath: '', speakReplies: false, shareNusContextWithProvider: false,
     _founderTools: false, _standalone: false,
@@ -3926,7 +4096,6 @@ function createPreviewBridge() {
     packStatus: async () => ({ live: { ok: false, path: '' }, spar: { ok: false, path: '' } }),
     nusContextStatus: async () => ({ ok: true, updatedAt: new Date().toISOString() }),
     sparReset: async () => true,
-    deepQuery: async () => '',
     ask: () => {}, micPcm: () => {}, systemPcm: () => {}, setIgnoreMouse: () => {}, openPane: () => {}, log: () => {},
     guideAsk: () => {}, guideDismiss: () => {}, guideKeep: () => {}, guideSkip: () => {}, strandArrived: () => {},
     knotCornerSet: async () => true,

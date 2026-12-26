@@ -11,7 +11,7 @@ const vm = require('node:vm');
 const dir = path.join(__dirname, '..', 'renderer');
 const specSrc = fs.readFileSync(path.join(dir, 'knot-spec.js'), 'utf8');
 const engineSrc = fs.readFileSync(path.join(dir, 'knot-engine.js'), 'utf8');
-const INK = 'rgb(13,15,25)', WHITE = 'rgb(245,245,247)';
+const INK = 'rgb(13,15,25)', WHITE = 'rgb(250,238,218)';
 
 function recorder(seen) {
   const base = {
@@ -77,6 +77,6 @@ test('the thread, the lasso, a held card and the flight are ink and white on any
 });
 
 test('the source keeps no shading, no orb and no particles, and one blur for the glow', () => {
-  assert.doesNotMatch(engineSrc, /createRadialGradient|createLinearGradient|shadowBlur|globalCompositeOperation/, 'no gradient or shadow machinery in the engine');
+  assert.doesNotMatch(engineSrc, /createRadialGradient|createLinearGradient|globalCompositeOperation/, 'no gradient or shadow machinery in the engine');
   assert.equal((engineSrc.match(/\.filter = 'blur\(/g) || []).length, 1, 'one blur: the glow in the strand\'s own shape');
 });

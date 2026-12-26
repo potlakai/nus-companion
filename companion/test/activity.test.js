@@ -81,7 +81,7 @@ test('Home asks for it over its own channel and shows it as an Activity tab unde
   assert.match(html, /<div id="saved-activity" class="saved-view"><\/div>/);
   const home = read('home', 'home.js');
   assert.match(home, /else if\(saved==='activity'\) \{/);
-  assert.match(home, /<th>When<\/th><th>What<\/th><th>Result<\/th><th>Took<\/th><th>AI<\/th><th>Cost<\/th><th>Details<\/th>/);
+  assert.match(home, /<th>When<\/th><th>What<\/th><th>Result<\/th><th>Took<\/th><th>AI<\/th><th>Details<\/th>/);
   assert.match(home, /esc\(a\.today\.line\)/);
   assert.doesNotMatch(home, /JSON\.stringify/, 'no raw JSON on the page');
 });

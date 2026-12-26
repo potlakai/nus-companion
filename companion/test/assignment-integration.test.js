@@ -21,7 +21,7 @@ test('actual listener routes early voice commands while assignment, selection an
 });
 test('actual watcher idle wiring keeps running with open mic and clears only real owners', () => {
   const expr = source.match(/idle: \(\) => (Boolean\(win[^\n]+),/)[1];
-  const state = { win: { isDestroyed:()=>false, isVisible:()=>true }, guide:null, selection:null, harness:{active:false}, ptt:{held:true}, state:{busy:true}, activeNudge:{} };
+  const state = { win: { isDestroyed:()=>false, isVisible:()=>true }, tutor:null, guide:null, selection:null, harness:{active:false}, ptt:{held:true}, state:{busy:true}, activeNudge:{} };
   assert.equal(vm.runInNewContext(expr,state),true);
   state.selection = {}; assert.equal(vm.runInNewContext(expr,state),false);
   state.selection = null; state.guide = {active:()=>true}; assert.equal(vm.runInNewContext(expr,state),false);
@@ -38,7 +38,7 @@ test('actual assignment handoff clears selection, composer and mic without flush
 });
 
 test('mode off also clears a one-off answer made before mode activation', () => {
-  const off=source.slice(source.indexOf('function assignmentOff()'),source.indexOf('// After a spoken command'));
-  let stopped=0; const ctx={assignmentTimer:null,assignmentPulseTimer:null,probe:null,guide:null,assignment:{isOn:()=>false,view:{answer:'42'},stop:()=>stopped++},flash(){},clearInterval};
+  const off=source.slice(source.indexOf('function assignmentOff(quiet)'),source.indexOf('// After a spoken command'));
+  let stopped=0; const ctx={assignmentTimer:null,assignmentPulseTimer:null,probe:null,eyes:null,guide:null,assignment:{isOn:()=>false,view:{answer:'42'},stop:()=>stopped++},flash(){},clearInterval};
   vm.runInNewContext(off+'; assignmentOff();',ctx); assert.equal(stopped,1);
 });

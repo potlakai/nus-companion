@@ -58,7 +58,7 @@ function stepLine(action, ctx, agent) {
 function carried(task, resumed) {
   if (task.context && Array.isArray(task.context.history)) return task.context.history;
   if (!resumed || !task.progress || !task.progress.line) return undefined;
-  return [{ prose: 'Before Nūs closed, the last step was: ' + clip(task.progress.line, 100) + '. Check the screen and do not redo finished steps.', results: [] }];
+  return [{ prose: 'Before Just Click closed, the last step was: ' + clip(task.progress.line, 100) + '. Check the screen and do not redo finished steps.', results: [] }];
 }
 
 const KEEP_GOING_OPTIONS = [{ id: 'keep-going', label: 'Keep going', primary: true }, { id: 'stop', label: 'Stop' }];

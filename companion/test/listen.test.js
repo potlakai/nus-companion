@@ -71,7 +71,7 @@ function joinRig() {
   const a = main.indexOf('const MID_PHRASE_MS = 1500;'), b = main.indexOf('function flash(text, ms)');
   assert.ok(a > 0 && b > a);
   const routed = [];
-  const ctx = { ptt: { held: true, finals: 0 }, routed, setTimeout, clearTimeout, heardSegment() {}, handsOn: () => false, handsFollowUp: () => false, carriesText: () => false,
+  const ctx = { ptt: { held: true, finals: 0 }, routed, setTimeout, clearTimeout, stopCheck: () => () => false, heardSegment() {}, handsOn: () => false, handsFollowUp: () => false, carriesText: () => false,
     endsMidPhrase: require('../src/reflex/rules').endsMidPhrase, trimCutOff: require('../src/reflex/rules').trimCutOff, routeUtterance: (t, s, at) => routed.push([t, at]) };
   vm.runInNewContext(main.slice(a, b).replace('MID_PHRASE_MS = 1500', 'MID_PHRASE_MS = 40'), ctx);
   return ctx;
@@ -167,11 +167,11 @@ test('a new press takes over from the wait, and key up leaves it running', () =>
   const main = require('fs').readFileSync(require('path').join(__dirname, '..', 'index.js'), 'utf8');
   assert.match(main, /if \(ptt\.midTimer\) \{ clearTimeout\(ptt\.midTimer\); ptt\.midTimer = null; \} else ptt\.heldText = null;/);
   assert.match(main, /if \(!ptt\.heldText || ptt\.midTimer\) return;/);
-  assert.match(main, /onFinal: joinFinal/);
+  assert.match(main, /onFinal: \(text, meta\) => \{[\s\S]{0,300}?joinFinal\(text, meta\);/);
   assert.match(main, /onPartial: \(text, meta\) => \{ showHeard\(text\); if \(ptt\.heldText \|\| /, 'the next words of a held sentence fire nothing on their own');
 });
 
-test('the Knot heard back is nothing: its own lines, whole, and never a person\'s ask or answer', () => {
+test('Pip heard back is nothing: its own lines, whole, and never a person\'s ask or answer', () => {
   const { heardBack, ACKS } = require('../src/voice/lines');
   for (const t of ['After this one.', 'after this one', 'After this one. After this one.', 'Sure, doing that.', 'On it.', 'Let me look', 'Let me check.', 'Okay, reading it.', 'Sure, writing it.', 'Looking.', 'Still on the last task.']) assert.equal(heardBack(t), true, t);
   for (const t of ['Sure.', 'sure', 'yes', 'next', 'After this one open Notepad', 'do this after this one', 'Let me look at that', 'On it now, open Word', '', 'keep going']) assert.equal(heardBack(t), false, t);

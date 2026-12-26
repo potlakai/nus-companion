@@ -48,7 +48,7 @@ const LAUNCHES = new Set(['open_app', 'open_site']);
 // one of these verbs is typing, and nothing from there on is kept.
 const TYPE_VERBS = ['type', 'write', 'enter', 'dictate'];
 // Words that can come before the verb without making it a different ask.
-const POLITE = /^(?:hey|ok|okay|so|um|uh|please|nus|can you|could you|would you|will you|now|just|also|and|then)\b[\s,]*/i;
+const POLITE = /^(?:hey|ok|okay|so|um|uh|please|nus|pip|just click|can you|could you|would you|will you|now|just|also|and|then)\b[\s,]*/i;
 // Where a new part of an ask can start: after a comma or the end of a
 // sentence, and after "and" or "then" ("and then" is both, one after the other).
 const CLAUSE_BREAK = /[,.;:!?]+|\b(?:and|then)\b/gi;

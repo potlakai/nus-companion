@@ -25,6 +25,6 @@ test('the display is not changed, and the window uses this rectangle', () => {
   overlayArea(display);
   assert.equal(display.workArea.height, 1080);
   const main = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8');
-  const fn = main.slice(main.indexOf('function overlayBounds()'), main.indexOf('// Where the Knot sits on the current display'));
+  const fn = main.slice(main.indexOf('function overlayBounds()'), main.indexOf('// Where Pip sits on the current display'));
   assert.match(fn, /return process\.platform === 'win32' \? overlayArea\(display\) : display\.workArea;/);
 });

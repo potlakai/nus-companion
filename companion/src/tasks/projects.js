@@ -165,7 +165,7 @@ function notedLine(project) {
 }
 
 // ---- what a task hands over -------------------------------------------------
-const NEXT_BY_STATE = { interrupted: 'Carry on from where Nūs closed', needs_input: 'Answer the waiting question', failed: 'Try that step again', cancelled: 'Pick up where you stopped it', queued: 'Start it', preparing: 'Carry on', running: 'Carry on', verifying: 'Check the result', review: 'Look over the result' };
+const NEXT_BY_STATE = { interrupted: 'Carry on from where Just Click closed', needs_input: 'Answer the waiting question', failed: 'Try that step again', cancelled: 'Pick up where you stopped it', queued: 'Start it', preparing: 'Carry on', running: 'Carry on', verifying: 'Check the result', review: 'Look over the result' };
 
 function nextStepFor(task) {
   if (!task) return '';

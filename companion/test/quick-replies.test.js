@@ -34,7 +34,7 @@ test('the acknowledgements are the short lines from the plan, one per kind of as
 test('small talk gets one word back, and an ask after it still goes through', () => {
   const cases = [
     ['Thanks.', 'Anytime.', ''], ['thank you', 'Anytime.', ''], ['Thank you so much!', 'Happy to.', ''],
-    ['Good job.', 'Thanks.', ''], ['Good job Nūs', 'Thanks.', ''], ['Oh that was pretty fast. Good job.', 'Thanks.', ''],
+    ['Good job.', 'Thanks.', ''], ['Good job Just Click', 'Thanks.', ''], ['Oh that was pretty fast. Good job.', 'Thanks.', ''],
     ['That was pretty good.', 'Thanks.', ''], ["You're the best", 'Thanks.', ''], ['Perfect.', 'Thanks.', ''], ['nice', 'Thanks.', ''],
     ['Perfect, thank you.', 'Anytime.', ''], ['great job on the outline', 'Thanks.', ''],
     ['Thanks, now open Word.', 'Anytime.', 'open Word.'], ['Nice, turn it down a bit', 'Thanks.', 'turn it down a bit'],
@@ -213,7 +213,7 @@ test('the ack goes out before the action, the model or the screen read', () => {
   // The reflex layer: decided, then the ack, then the keys or the launch.
   const reflexSrc = read('src', 'reflex', 'index.js');
   const fire = reflexSrc.slice(reflexSrc.indexOf('async function fire('), reflexSrc.indexOf('// People pause after the verb'));
-  assert.ok(fire.indexOf('onWillFire(d)') > 0 && fire.indexOf('onWillFire(d)') < fire.indexOf('await exec.run(d)'));
+  assert.ok(fire.indexOf('onWillFire(d)') > 0 && fire.indexOf('onWillFire(d)') < fire.indexOf('await exec.run(d, stopped)'));
   assert.match(main, /onWillFire: \(d\) => \{ const k = ackForIntent\(d\.intent\); if \(k && d\.final && reflexTurn\) sayAck\(k, reflexTurn\.source, reflexTurn\.heardAt\); \}/);
   // Hands, the guide, the page and homework.
   const answer = main.slice(main.indexOf('function routeAnswer('), main.indexOf('const ANSWER_SYSTEM'));
@@ -242,7 +242,7 @@ test('a reflex ack is said before the volume key is pressed', async () => {
 test('the usage ledger carries the ack time, and a spoken quick action gets its own row', () => {
   const ledger = main.slice(main.indexOf('function getLedger()'), main.indexOf('function guideSystemPrompt('));
   assert.match(ledger, /timings: Object\.assign\(\{\}, rec\.timings \|\| \{\}, \{ ack: a\.ms \}\)/);
-  assert.match(main, /getLedger\(\)\.record\(\{ feature: 'reflex', provider: jev\.ready\(\) \? 'jev' : 'rules', outcome: f\.ok \? 'ok' : 'error', ms: f\.totalMs, timings: \{ ack: a\.ms, first_speech: a\.ms, jev: f\.jevMs \}/);
+  assert.match(main, /getLedger\(\)\.record\(\{ feature: 'reflex', provider: 'rules', outcome: f\.ok \? 'ok' : 'error', ms: f\.totalMs, timings: \{ ack: a\.ms, first_speech: a\.ms, jev: f\.jevMs \}/);
   const v = activityView([{ at: new Date().toISOString(), feature: 'reflex', outcome: 'ok', ms: 640, timings: { ack: 610, first_speech: 610 } }]);
   assert.equal(v.rows[0].feature, 'Quick action');
   assert.match(read('src', 'usage-ledger.js'), /ack: ms from the end of the person's words/);
@@ -252,7 +252,7 @@ test('the voice serves ready-made lines from the files and makes them at install
   const say = main.slice(main.indexOf("companionIpc.handle('companion:voice:say'"), main.indexOf("companionIpc.on('companion:voice:stop'"));
   assert.ok(say.indexOf('getLines().get(line)') < say.indexOf('getVoice().synth(line)'), 'the file before the model');
   assert.match(say, /getLines\(\)\.put\(line, a\)/);
-  assert.match(main, /voiceInstall: \(name\) => getVoice\(\)\.install\(name\)\.then\(\(st\) => \{ if \(st && st\.installed\) prerenderLines\('install'\);/);
+  assert.match(main, /function voiceGet\(name\) \{ return getVoice\(\)\.install\(name\)\.then\(\(st\) => \{ if \(st && st\.own\.installed\) prerenderLines\('install'\);/);
   assert.match(main, /setTimeout\(\(\) => prerenderLines\('start'\), 30000\)/);
   assert.match(main, /dir: path\.join\(app\.getPath\('userData'\), 'voice', 'lines'\)/);
   // The hello in the Knot's voice is kept too.
@@ -262,7 +262,7 @@ test('the voice serves ready-made lines from the files and makes them at install
 test('the reply after an ack queues behind it; without an ack a new reply still cuts in', () => {
   const body = ui.slice(ui.indexOf('  let companionVoiceEnabled ='), ui.indexOf('  async function runMode('));
   const spoken = []; let cancels = 0;
-  const ctx = { settings: { speakReplies: true }, pttHeld: false, voice: null, plainify: (t) => t, Date,
+  const ctx = { window: {}, settings: { speakReplies: true }, pttHeld: false, voice: null, plainify: (t) => t, Date,
     SpeechSynthesisUtterance: function (t) { this.text = t; }, speechSynthesis: { cancel() { cancels++; }, speak: (u) => spoken.push(u) },
     nus: { on() {} }, syncKnotUi() {}, setTimeout, clearTimeout };
   vm.runInNewContext(body, ctx);
@@ -276,9 +276,9 @@ test('the reply after an ack queues behind it; without an ack a new reply still 
   vm.runInNewContext('say("Next thing.", { restart: true });', ctx);
   assert.ok(cancels > c0);
   // A ready-made line plays in the Knot's voice even while the model loads.
-  assert.match(ui, /ownVoice\.ready \|\| \(opts && opts\.cached && ownVoice\.installed\)/);
+  assert.match(ui, /ownVoice\.ready\) \|\| \(opts && opts\.cached\)/);
   // (0.1.38: the line also carries its sentence number, for marks drawn as it is spoken.)
-  assert.match(ui, /say\(p\.text, \{ restart: !!p\.first, ack: !!p\.ack, cached: !!p\.cached, sid: [^}]+\}\)/);
+  assert.match(ui, /say\(p\.text, \{ restart: !!p\.first, ack: !!p\.ack, cached: !!p\.cached, system: !!p\.system, sid: [^}]+\}\)/);
 });
 
 test('small talk and hello are answered by code, before Hands, the reflex layer or a model', () => {
@@ -292,11 +292,11 @@ test('small talk and hello are answered by code, before Hands, the reflex layer 
   assert.match(main, /function sayHello\(source, heardAt\) \{ sayShort\(helloLine\(\), source, heardAt, 'hello'\); \}/);
 });
 
-test('"stop" and "I got it from here" cut the Knot off', () => {
+test('"stop" and "I got it from here" cut Pip off', () => {
   for (const t of ['stop', 'Stop.', 'stop talking', 'I got it from here.', "I've got it", 'okay I got it from here', 'I can take it from here', "I'll take it from here", 'got it', 'be quiet', 'shh', "I'm good"]) assert.equal(classifyUtterance(t).kind, 'dismiss', t);
   for (const t of ['I got it working, now open Word', 'stop the music', 'how do I stop this']) assert.equal(classifyUtterance(t).kind, 'ask', t);
   const route = main.slice(main.indexOf('async function routeUtterance('), main.indexOf('function routeUtteranceSlow('));
-  assert.match(route, /if \(classifyUtterance\(text\)\.kind === 'dismiss' && !\(assignment && assignment\.isOn\(\)\)\) \{ routeLog\('-> stop: "' \+ String\(text\)\.slice\(0, 60\) \+ '"'\); hushSpeech\('voice'\);/);
+  assert.match(route, /if \(classifyUtterance\(text\)\.kind === 'dismiss' && \(saysStop\(text\) \|\| !\(assignment && assignment\.isOn\(\)\)\)\) \{ routeLog\('-> stop: "' \+ String\(text\)\.slice\(0, 60\) \+ '"'\); stopEverything\('voice'\); return; \}/);
   assert.ok(route.indexOf("classifyUtterance(text).kind === 'dismiss'") < route.indexOf('r.handle(text'));
   assert.match(read('preload.js'), /'voice:hush'/);
   assert.match(ui, /nus\.on\('voice:hush', \(\) => stopSpeaking\(\)\)/);
@@ -356,10 +356,10 @@ test('a reply cut off says no more of its lines; the next reply speaks', () => {
   const start = main.slice(main.indexOf('function pttStart()'), main.indexOf('async function pttStop('));
   assert.match(start, /speechTurn\+\+;/);
   // A plain answer cut off shows no bubble afterwards.
-  assert.match(main, /if \(speechStoppedAt > t0\) \{ outcome = 'stopped'; return; \}/);
+  assert.match(main, /if \(speechStoppedAt > t0 \|\| stopped\(\)\) \{ outcome = 'stopped'; return; \}/);
 });
 
-test('the words so far show by the Knot while the key is held, and are masked from screenshots', () => {
+test('the words so far show by Pip while the key is held, and are masked from screenshots', () => {
   const heard = main.slice(main.indexOf('const HEARD_MAX'), main.indexOf('function guidePointing()'));
   const sent = [];
   const ctx = { ptt: { held: true, heard: '' }, send: (c, p) => sent.push([c, p]), String };

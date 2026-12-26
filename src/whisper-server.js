@@ -33,6 +33,7 @@ const http = require('http');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn: nodeSpawn } = require('child_process');
+const { track } = require('./children');
 
 const IDLE_MS = 10 * 60 * 1000;
 const START_TIMEOUT_MS = 10000;
@@ -147,7 +148,7 @@ function createWhisperServer({ exe, model, threads, spawn = nodeSpawn, request =
     prefix = '/p' + crypto.randomBytes(12).toString('hex');
     route = '/i' + crypto.randomBytes(12).toString('hex');
     const args = ['-m', model, '-t', nThreads, '-l', 'en', '-nf', '-bo', '1', '-bs', '1', '-nt', '--host', '127.0.0.1', '--port', String(port), '--request-path', prefix, '--inference-path', route];
-    const c = spawn(exe, args, { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore'] });
+    const c = track(spawn(exe, args, { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore'] }));
     child = c;
     let exited = false;
     c.on('exit', (code) => { exited = true; if (child === c) { child = null; if (state === 'ready') log('[whisper-server] exited (' + code + ')'); if (state !== 'missing') state = 'off'; } });

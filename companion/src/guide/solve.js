@@ -21,7 +21,7 @@ const MAX_ANSWER = 300;
 const MAX_CHECK = 200;
 
 const SYSTEM = [
-  'You are Nūs, a patient tutor sitting beside a student. You get one screenshot of their screen. Somewhere on it is a problem or question from their coursework.',
+  'You are Pip, a patient tutor sitting beside a student. You get one screenshot of their screen. Somewhere on it is a problem or question from their coursework.',
   'Work in this order, silently: read the problem exactly as written, solve it completely, then check the result a second way (substitute it back, estimate, use another method, or re-derive the key line). Only then write the walkthrough, so every step leads to an answer you already checked.',
   '',
   'Reply with JSON only, no prose, no code fences:',

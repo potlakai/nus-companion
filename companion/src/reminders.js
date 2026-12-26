@@ -13,7 +13,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const LEAD = '^\\s*(?:(?:hey|ok|okay|so|um|uh|please|nus|can you|could you|would you|will you|just|now|and)[\\s,]+)*';
+const LEAD = '^\\s*(?:(?:hey|ok|okay|so|um|uh|please|nus|pip|just click|can you|could you|would you|will you|just|now|and)[\\s,]+)*';
 const NUM_WORDS = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, 'twenty five': 25, 'twenty-five': 25, thirty: 30, forty: 40, 'forty five': 45, 'forty-five': 45, fifty: 50, sixty: 60, ninety: 90, couple: 2, 'a couple of': 2, few: 3, 'a few': 3 };
 const NUM = '(\\d+(?:\\.\\d+)?|a couple of|a few|twenty[- ]five|forty[- ]five|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|ninety)';
 const UNIT = '(seconds?|secs?|minutes?|mins?|hours?|hrs?)';
@@ -195,6 +195,14 @@ function createReminders({ file, now = () => Date.now(), setTimer = setTimeout, 
     changed();
     return item;
   }
+  // One that came due and could not be shown yet: kept, and due again at the next start.
+  function hold(item) {
+    if (!item || items.some((r) => r.id === item.id)) return;
+    const { late, ...kept } = item;
+    items.push(kept);
+    save();
+    try { onChange(list()); } catch (_) { /* host gone */ }
+  }
   function remove(id) {
     const before = items.length;
     items = items.filter((r) => r.id !== String(id));
@@ -250,7 +258,7 @@ function createReminders({ file, now = () => Date.now(), setTimer = setTimeout, 
   }
   function stop() { if (timer) { clearTimer(timer); timer = null; } }
 
-  return { add, remove, cancel, list, start, stop, tick, file };
+  return { add, hold, remove, cancel, list, start, stop, tick, file };
 }
 
 // The words for "what are my reminders".

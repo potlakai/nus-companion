@@ -4,7 +4,7 @@
 // that are plain Node here: the app list, launching, file search, and the Accessibility card.
 //
 // Slice 1 and 2 of ventures/nus/conditor/mac-beta/HANDS-ON-MAC-ESTIMATE.md: Hands clicks by the
-// screenshot's x and y (no control list yet; that is slice 3), opens apps and sites, and types.
+// screenshot's x and y and by the controls the Accessibility API lists, opens apps and sites, and types.
 //
 // Coordinates. The agent works in the screenshot's pixels on the display's origin (what
 // screen-points.js calls screen space, the Windows probe's physical pixels). The helper works in
@@ -21,10 +21,11 @@ const HELPER = 'nus-hands';
 const ACCESS_URL = 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility';
 
 // The helper in the app (Resources/hands/nus-hands) or, from a source checkout, vendor/hands-mac.
-function helperPath({ resourcesPath, appRoot, fsImpl = fs } = {}) {
+// Pip's eyes (src/eyes/mac.js) is a second helper, found the same way under its own names.
+function helperPath({ resourcesPath, appRoot, fsImpl = fs, name = HELPER, folder = 'hands', vendor = 'hands-mac' } = {}) {
   const candidates = [];
-  if (resourcesPath) candidates.push(path.join(resourcesPath, 'hands', HELPER));
-  if (appRoot) candidates.push(path.join(appRoot, 'vendor', 'hands-mac', HELPER));
+  if (resourcesPath) candidates.push(path.join(resourcesPath, folder, name));
+  if (appRoot) candidates.push(path.join(appRoot, 'vendor', vendor, name));
   for (const p of candidates) { try { if (fsImpl.existsSync(p)) return p; } catch (_) { /* next */ } }
   return null;
 }
@@ -33,22 +34,22 @@ function helperPath({ resourcesPath, appRoot, fsImpl = fs } = {}) {
 // unnotarized helper even after the person allowed the app. As with whisper (src/whisper-server.js
 // runnableCopy), the helper runs from a copy in the app's own data folder, which carries no flag.
 // macOS still counts it as Nus Companion's (it is started by the app), for Accessibility too.
-function runnableHelper(bin, userData, { platform = process.platform, fsImpl = fs, log = () => {} } = {}) {
+function runnableHelper(bin, userData, { platform = process.platform, fsImpl = fs, log = () => {}, name = HELPER } = {}) {
   if (platform !== 'darwin' || !bin || !userData) return bin;
   try {
     const st = fsImpl.statSync(bin);
-    const stamp = crypto.createHash('sha1').update(HELPER + '-' + st.size + '-' + Math.round(Number(st.mtimeMs) || 0)).digest('hex').slice(0, 12);
+    const stamp = crypto.createHash('sha1').update(name + '-' + st.size + '-' + Math.round(Number(st.mtimeMs) || 0)).digest('hex').slice(0, 12);
     const dir = path.join(userData, 'hands-bin', stamp);
-    const to = path.join(dir, HELPER);
+    const to = path.join(dir, name);
     if (fsImpl.existsSync(to) && fsImpl.statSync(to).size === st.size) return to;
     fsImpl.mkdirSync(dir, { recursive: true });
     fsImpl.copyFileSync(bin, to + '.part');
     fsImpl.chmodSync(to + '.part', 0o755);
     fsImpl.renameSync(to + '.part', to);
-    log('copied the Hands helper to the data folder');
+    log('copied the ' + name + ' helper to the data folder');
     return to;
   } catch (e) {
-    log('could not copy the Hands helper, running it from the app: ' + (e && e.message));
+    log('could not copy the ' + name + ' helper, running it from the app: ' + (e && e.message));
     return bin;
   }
 }
@@ -108,7 +109,7 @@ function axToElement(el) {
 // sidecar: createProbe({ exe }) started on the helper. Ops keep their Windows names; mouse
 // coordinates go out in points and frames come back in screen pixels.
 const POINT_OPS = new Set(['mouse.click', 'mouse.move', 'mouse.scroll', 'ax.frompoint']);
-const MAC_OPS = new Set(['ping', 'fg', 'win.activate', 'mouse.click', 'mouse.move', 'mouse.scroll', 'mouse.drag', 'keys.press', 'keys.text', 'ax.focused', 'ax.frompoint', 'keys.media', 'win.snap']);
+const MAC_OPS = new Set(['ping', 'fg', 'win.activate', 'mouse.click', 'mouse.move', 'mouse.scroll', 'mouse.drag', 'keys.press', 'keys.text', 'ax.focused', 'ax.frompoint', 'ax.list', 'ax.words', 'mouse.count', 'keys.media', 'win.snap']);
 function outbound(points, op, params) {
   const q = Object.assign({}, params || {});
   if (POINT_OPS.has(op) && q.x != null && q.y != null) Object.assign(q, pointToMac(points, q.x, q.y));
@@ -128,6 +129,10 @@ function inbound(points, op, r) {
   if (out.rect) out.rect = rectToScreen(points, out.rect);
   if (out.under && out.under.rect) out.under = Object.assign({}, out.under, { rect: rectToScreen(points, out.under.rect) });
   if (out.element && out.element.rect) out.element = Object.assign({}, out.element, { rect: rectToScreen(points, out.element.rect) });
+  for (const key of ['elements', 'containers']) if (Array.isArray(out[key])) out[key] = out[key].filter((e) => e && e.rect).map((e) => Object.assign({}, e, { rect: rectToScreen(points, e.rect) }));
+  if (Array.isArray(out.words)) out.words = out.words.filter((w) => w && w.rect).map((w) => Object.assign({}, w, { rect: rectToScreen(points, w.rect) }));
+  if (out.typing) out.typing = rectToScreen(points, out.typing);
+  if (out.selection && out.selection.rect) out.selection = Object.assign({}, out.selection, { rect: rectToScreen(points, out.selection.rect) });
   // An app with no window on screen (TextEdit on its file sheet a moment before it draws) still
   // counts as the front app: its pid stands in for a window number.
   if (op === 'fg' && !out.hwnd && out.ok && out.pid) out.hwnd = 'pid:' + out.pid;
@@ -148,16 +153,45 @@ function createMacHands({ sidecar, points }) {
     },
   };
 }
-// What actions.js calls `probe` (reads only): the front window, the field with focus and the
-// control under a point, from the same helper. No control list (uia.list) until slice 3.
-function createMacProbe(hands) {
+// What actions.js and the guide call `probe` (reads only): the front window, the field with focus,
+// the control under a point and the list of controls, from the same helper.
+// selfPid: Just Click's own windows are never read.
+const LIST_MAX = 150, LIST_BUDGET_MS = 900;
+function listed(el) {
+  const e = axToElement(el);
+  return Object.assign(e, { id: el.id, automationId: String(el.automationId || '') }, el.state ? { state: String(el.state) } : {});
+}
+// The control a saved step or a label names: the same scores as the Windows helper (100 the name,
+// 80 begins with it, 60 holds it), a matching kind breaking a tie.
+function findByName(elements, name, type) {
+  const norm = (s) => String(s || '').toLowerCase().replace(/[…]|\.\.\.$/g, '').replace(/\s+/g, ' ').trim();
+  const want = norm(name);
+  let best = null, score = 0;
+  if (!want) return { element: null, score };
+  for (const e of elements) {
+    const n = norm(e.name);
+    const s = !n ? 0 : n === want ? 100 : n.startsWith(want) ? 80 : n.includes(want) ? 60 : 0;
+    if (s && (s > score || (s === score && type && e.type === type && best.type !== type))) { best = e; score = s; }
+  }
+  return { element: best, score };
+}
+function createMacProbe(hands, { selfPid = -1 } = {}) {
+  const list = async (params, ms) => {
+    const p = params || {};
+    const r = await hands.request('ax.list', { pid: p.pid, selfPid, max: p.max || LIST_MAX, budgetMs: Math.min(p.budgetMs || LIST_BUDGET_MS, LIST_BUDGET_MS) }, ms || 3000);
+    if (!r || !r.ok) throw new Error((r && r.error) || 'the controls could not be read');
+    return Object.assign({}, r, { elements: (r.elements || []).map(listed) });
+  };
   return {
-    available: true,
-    request(op, params, ms) {
+    get available() { return hands.available !== false; },
+    async request(op, params, ms) {
       if (op === 'fg') return hands.request('fg', params, ms);
       if (op === 'uia.focused') return hands.request('ax.focused', {}, ms).then((r) => ({ element: axToElement(r && r.element) }));
-      if (op === 'uia.frompoint') return hands.request('ax.frompoint', { x: params && params.x, y: params && params.y }, ms).then((r) => ({ element: axToElement(r && r.element) }));
-      return Promise.reject(new Error(op + ' is not on a Mac yet'));
+      if (op === 'uia.frompoint') return hands.request('ax.frompoint', Object.assign({ x: params && params.x, y: params && params.y }, selfPid > 0 ? { ignorePid: selfPid } : {}), ms).then((r) => ({ element: axToElement(r && r.element) }));
+      if (op === 'uia.list') return list(params, ms);
+      if (op === 'words') return hands.request('ax.words', { pid: params && params.pid, selfPid, budgetMs: (params && params.budgetMs) || 700 }, ms || 2500);
+      if (op === 'uia.find') { const r = await list(params, ms); return findByName(r.elements, params && params.name, params && params.type); }
+      throw new Error(op + ' is not on a Mac yet');
     },
   };
 }
@@ -244,17 +278,20 @@ function accessState({ setting, helper, trusted }) {
 }
 // The plain card by the Knot, asked only when the person turns Hands on (never at first start).
 // With an ad-hoc signed app every new build is a new app to macOS, so a switch flipped for an
-// earlier copy no longer counts: the card says to flip it off and on.
+// earlier copy no longer counts. Turning it off and on does not help, so the card leads to the
+// permissions card, whose Allow clears the old entry (companion/src/mac-perms.js).
 const ACCESS_LINES = {
   title: 'Hands needs one more permission on a Mac',
-  hint: 'In System Settings, Privacy & Security, Accessibility, switch on Nus Companion. Then quit Nūs from its menu bar icon and open it again. If it is already on from an earlier copy, switch it off and on again.',
+  hint: 'Press Allow, then turn on Just Click in the list that opens. If it already looks on, that switch belongs to an older version, and Allow clears it.',
+  again: 'I cannot click or type for you yet. To allow it, click my icon in the menu bar and choose Mac permissions.',
   noHelper: 'Hands is not in this Mac build yet.',
   ready: 'Hands is on. Ask me to do something in an app, like "open TextEdit and write my to-do list". Press Esc to stop me.',
+  dictationTitle: 'Typing what you say needs one more permission on a Mac',
   keysTitle: 'Typing and pressing keys for you needs one more permission on a Mac',
 };
 // keys: asked by a quick command ("type hello", "new tab"), not by the Hands switch.
-function accessCard(state, { keys = false } = {}) {
-  if (state === 'needs-access') return { text: keys ? ACCESS_LINES.keysTitle : ACCESS_LINES.title, hint: ACCESS_LINES.hint, kicker: 'one more step', anchor: 'knot', task: 'hands', sessionId: 'hands-access', actions: [{ id: 'hands-access-open', label: 'Open System Settings', primary: true }, { id: 'dismiss', label: 'Not now' }] };
+function accessCard(state, { keys = false, dictation = false } = {}) {
+  if (state === 'needs-access') return { text: dictation ? ACCESS_LINES.dictationTitle : keys ? ACCESS_LINES.keysTitle : ACCESS_LINES.title, hint: ACCESS_LINES.hint, kicker: 'one more step', anchor: 'knot', task: 'hands', sessionId: 'hands-access', actions: [{ id: 'hands-access-open', label: 'Allow', primary: true }, { id: 'dismiss', label: 'Not now' }] };
   if (state === 'no-helper') return { text: ACCESS_LINES.noHelper, hint: '', anchor: 'knot', task: 'hands', sessionId: 'hands-access', actions: [{ id: 'dismiss', label: 'OK' }] };
   return null;
 }
@@ -303,7 +340,9 @@ function createReflexProbe({ hands, apps, selfPid = -1 }) {
 // presses nothing while the person holds a key. So "you were using the keyboard" is waited out:
 // tried again every quarter second for up to three seconds, then given up.
 const HELD_TRIES = 12, HELD_WAIT_MS = 250;
-function createReflexHands({ hands, selfPid = -1, onNoAccess, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = () => {} }) {
+// stopCount goes up with every Stop: keys still waiting for the person's hands to leave the
+// keyboard, or for the look at the front window, are then not pressed.
+function createReflexHands({ hands, selfPid = -1, onNoAccess, stopCount = () => 0, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = () => {} }) {
   async function front() { try { const f = await hands.request('fg', { ignorePid: selfPid }, 1500); return f && f.ok !== false && f.pid ? f : null; } catch (_) { return null; } }
   // The sidecar (src/win/probe.js) rejects with the helper's own words whenever an answer carries
   // an error, so "Accessibility is off" and "you were using the keyboard" arrive here as thrown
@@ -317,24 +356,27 @@ function createReflexHands({ hands, selfPid = -1, onNoAccess, sleep = (ms) => ne
       return { ok: false, error: m };
     }
   }
-  async function send(op, params, ms) {
+  async function send(op, params, ms, born) {
+    const stopped = () => born !== stopCount();
+    if (stopped()) return { ok: false, error: 'stopped' };
     let r = await once(op, params, ms);
-    for (let i = 0; i < HELD_TRIES && r && r.stopped === 'person'; i++) { await sleep(HELD_WAIT_MS); r = await once(op, params, ms); }
+    for (let i = 0; i < HELD_TRIES && r && r.stopped === 'person'; i++) { await sleep(HELD_WAIT_MS); if (stopped()) return { ok: false, error: 'stopped' }; r = await once(op, params, ms); }
     if (r && r.trusted === false && r.ok === false) { log('quick command not done: Accessibility is off'); if (onNoAccess) { try { onNoAccess(); } catch (_) { /* a card, never a failure */ } } return Object.assign({}, r, { refused: 'accessibility' }); }
     if (r && r.ok === false && r.error) log('quick command not done: ' + String(r.error).slice(0, 140));
     return r;
   }
   return {
     async request(op, params, ms) {
+      const born = stopCount();
       if (op === 'ping') return hands.request('ping', {}, ms);
       if (op === 'win.activate') return hands.request('win.activate', Object.assign({ selfPid }, params || {}), ms);
-      if (op === 'keys.text') { const fg = await front(); return send('keys.text', Object.assign({}, params || {}, { selfPid }, fg ? { pid: fg.pid } : {}), ms); }
+      if (op === 'keys.text') { const fg = await front(); return send('keys.text', Object.assign({}, params || {}, { selfPid }, fg ? { pid: fg.pid } : {}), ms, born); }
       if (op === 'keys.chord' || op === 'keys.press') {
         const fg = await front();
         const to = reflexChord(params && params.keys, fg);
         // The volume and play keys go to the system, not to an app.
         const target = to.op === 'keys.media' ? {} : Object.assign({ selfPid }, fg ? { pid: fg.pid } : {});
-        return send(to.op, Object.assign({}, to.params, target), ms);
+        return send(to.op, Object.assign({}, to.params, target), ms, born);
       }
       return Promise.reject(new Error(op + ' is not on a Mac'));
     },

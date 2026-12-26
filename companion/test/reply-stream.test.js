@@ -87,3 +87,10 @@ test('an empty or tagless reply gives null or a bare instruction', () => {
   assert.equal(prose.reply.instruction, 'I cannot tell from this screen.');
   assert.equal(prose.reply.target, null);
 });
+
+test('bold stars are taken out, whole or cut by a sentence end, and other stars stay', () => {
+  const words = (t) => parseReply(t).reply.instruction;
+  assert.equal(words('Click **Export List**, top left. [POINT:none]'), 'Click Export List, top left.');
+  assert.equal(words('**Click Export List.** Then press **Save** to keep it.'), 'Click Export List. Then press Save to keep it.');
+  assert.equal(words('In Python 2**3 is 8 and f(**kwargs) takes any names.'), 'In Python 2**3 is 8 and f(**kwargs) takes any names.');
+});

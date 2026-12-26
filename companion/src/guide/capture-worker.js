@@ -6,7 +6,14 @@ app.setPath('userData', path.join(app.getPath('temp'), 'nus-assignment-capture-'
 const { captureDisplay } = require('../screen');
 const { captureForModel } = require('./capture-model');
 let queue = Promise.resolve();
-process.on('disconnect', () => app.quit());
+// This is the whole app started again, so a Mac gives it a "Just Click" icon in the Dock beside the real
+// one, and quitting that one left Pip on the screen (2026-12-25). An accessory app has no icon there.
+// Asked for again once ready, in case it was too early the first time.
+function noDockIcon() { if (process.platform === 'darwin') { try { app.setActivationPolicy('accessory'); } catch (_) { /* older Electron */ } } }
+noDockIcon();
+app.whenReady().then(noDockIcon);
+// The app is gone: so is this, even with a capture still running.
+process.on('disconnect', () => { app.quit(); setTimeout(() => app.exit(0), 1500); });
 process.on('message', message => {
   if (!message || (message.type !== 'capture' && message.type !== 'model')) return;
   queue = queue.then(async () => {

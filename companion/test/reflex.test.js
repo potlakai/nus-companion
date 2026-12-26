@@ -277,9 +277,9 @@ test('a sentence whose transcript arrives late is not swallowed by the next one'
   await reflex.handle('Open Chrome.', { final: false, uttId: 8 });                       // sentence 2, early
   assert.deepStrictEqual(fires.map((f) => f.intent), ['open_app']);
   // Sentence 1's final lands now. whisper dropped the comma: two commands, one clause.
-  const out = await reflex.handle('Create a new node type Hello from Nūs.', { final: true, uttId: 7 });
+  const out = await reflex.handle('Create a new node type Hello from Just Click.', { final: true, uttId: 7 });
   assert.deepStrictEqual(fires.map((f) => f.intent), ['open_app', 'new_item', 'type_text'], 'both halves of sentence 1 ran');
-  assert.ok(ops.includes('keys.text:Hello from Nūs'));
+  assert.ok(ops.includes('keys.text:Hello from Just Click'));
   assert.strictEqual(out.handled, true);
   await reflex.handle('Open Chrome and search', { final: true, uttId: 8 });               // sentence 2's final
   assert.strictEqual(fires.filter((f) => f.intent === 'open_app').length, 1, 'Chrome is not opened twice');
@@ -304,18 +304,18 @@ test('said in one breath: the front command fires mid-sentence, and nothing is t
   assert.deepStrictEqual(fires.map((f) => f.intent), ['open_app'], 'Notepad opens on the partial, not 3.6 s later');
   await reflex.handle('Open notepad create a new node', { final: false, uttId: 3 });
   // whisper doubled the last sentence, with different capitals.
-  await reflex.handle('Open Notepad, create a new node. Type hello from Nūs. Type Hello from Nūs.', { final: true, uttId: 3 });
+  await reflex.handle('Open Notepad, create a new node. Type hello from Just Click. Type Hello from Just Click.', { final: true, uttId: 3 });
   assert.deepStrictEqual(fires.map((f) => f.intent), ['open_app', 'new_item', 'type_text']);
   assert.strictEqual(ops.filter((o) => o.startsWith('keys.text')).length, 1, 'typed once');
   const { clean } = require('../src/reflex/listen');
-  assert.strictEqual(clean('Type hello from Nūs. Type hello from Nūs.', 3000), 'Type hello from Nūs.');
+  assert.strictEqual(clean('Type hello from Just Click. Type hello from Just Click.', 3000), 'Type hello from Just Click.');
 
   // Same sentence, but whisper gives the final NO punctuation at all. The
   // partials cut it into pieces; the final must be cut into the same pieces,
   // or "piece 0 is done" swallows the whole sentence (caught live 2026-09-21).
   fires.length = 0; ops.length = 0;
   await new Promise((r) => setTimeout(r, 10));
-  const words10 = 'Open notepad create a new node type hello from Nūs'.split(' ');
+  const words10 = 'Open notepad create a new node type hello from Just Click'.split(' ');
   // A new app key so the launch cooldown from above does not apply: reuse Notepad after it.
   const reflex2 = createReflex({ probe: fakeProbe(ops), shell: { openExternal: async () => {} }, jevClient: jev4, onFire: (f) => fires.push(f), spawnFn: () => ({ unref() {} }) });
   await reflex2.start();
@@ -323,7 +323,7 @@ test('said in one breath: the front command fires mid-sentence, and nothing is t
   assert.deepStrictEqual(fires.map((f) => f.intent), ['open_app', 'new_item'], 'both finished commands ran while still speaking');
   await reflex2.handle(words10.join(' '), { final: true, uttId: 9 });
   assert.deepStrictEqual(fires.map((f) => f.intent), ['open_app', 'new_item', 'type_text'], 'and the final typed the text, once');
-  assert.ok(ops.includes('keys.text:hello from Nūs'));
+  assert.ok(ops.includes('keys.text:hello from Just Click'));
 });
 
 test('routines: offered after a run of actions, saved only on a yes, replayed on request', async () => {

@@ -12,6 +12,26 @@ test('finds LockDown Browser, campus and OEM, in a tasklist dump', () => {
   assert.equal(examProcess(''), null);
 });
 
+test('finds LockDown Browser among a Mac\'s program paths, whatever the edition, and nothing like it', () => {
+  const ps = (app) => ['/sbin/launchd', '/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder', app].join('\n');
+  assert.equal(examProcess(ps('/Applications/LockDown Browser.app/Contents/MacOS/LockDown Browser')), 'LockDown Browser');
+  assert.equal(examProcess(ps('/Applications/LockDown Browser OEM.app/Contents/MacOS/LockDown Browser OEM')), 'LockDown Browser OEM');
+  assert.equal(examProcess(ps('/Applications/Safari.app/Contents/MacOS/Safari')), null);
+  assert.equal(examProcess(ps('/Users/a/LockDown Browser notes/Reader.app/Contents/MacOS/Reader')), null);
+});
+
+test('the Settings switch turns the guard off and on at once', async () => {
+  let on = false;
+  const seen = [];
+  const guard = createExamGuard({ list: async () => row('LockDownBrowser.exe', 9), onExam: (n) => seen.push(n), enabled: () => on });
+  assert.equal(await guard.check(), null);
+  await guard.tick();
+  assert.deepEqual(seen, []);
+  on = true;
+  await guard.tick();
+  assert.deepEqual(seen, ['LockDownBrowser.exe']);
+});
+
 test('stands down once, the first time an exam browser appears', async () => {
   let dump = row('firefox.exe', 1);
   const seen = [];

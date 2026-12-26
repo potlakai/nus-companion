@@ -21,7 +21,6 @@ contextBridge.exposeInMainWorld('nus', {
   desktopTour: () => ipcRenderer.invoke('companion:desktop:tour'),
   nusContextStatus: () => ipcRenderer.invoke('companion:nus-context:status'),
   sparReset: () => ipcRenderer.invoke('companion:spar:reset'),
-  deepQuery: (text) => ipcRenderer.invoke('companion:deep:query', text),
   micPcm: (arrayBuffer) => ipcRenderer.send('companion:mic:pcm', arrayBuffer),
   pttPcm: (arrayBuffer) => ipcRenderer.send('companion:ptt:pcm', arrayBuffer),
   systemPcm: (arrayBuffer) => ipcRenderer.send('companion:system:pcm', arrayBuffer),
@@ -41,6 +40,9 @@ contextBridge.exposeInMainWorld('nus', {
   // The Knot's own voice: one line in, samples back (Int16 PCM); stop drops the rest.
   voiceSay: (text) => ipcRenderer.invoke('companion:voice:say', String(text || '')),
   voiceStop: () => ipcRenderer.send('companion:voice:stop'),
+  // The lesson card (lesson-card.js): what was pressed or typed on it, and where it sits.
+  tutor: (payload) => ipcRenderer.send('companion:tutor', payload),
+  stopEverything: () => ipcRenderer.send('companion:stop'),
   guideDismiss: (reason, sessionId) => ipcRenderer.send('companion:guide:dismiss', { reason: String(reason || ''), sessionId: sessionId == null ? '' : String(sessionId) }),
   guideKeep: (sessionId) => ipcRenderer.send('companion:guide:keep', { sessionId }),
   guideSkip: (sessionId) => ipcRenderer.send('companion:guide:skip', { sessionId }),
@@ -60,7 +62,7 @@ contextBridge.exposeInMainWorld('nus', {
   assignmentBench: (payload) => ipcRenderer.invoke('companion:assignment:bench', payload),
   on: (channel, cb) => {
     const allowed = ['mouse:forced', 'capture:state', 'llm:start', 'llm:token', 'llm:done', 'llm:error', 'llm:busy', 'status', 'transcript', 'spar:state', 'cursor:probe', 'touchpad:event', 'knot:set', 'tour:start', 'daily:line', 'capture:limit', 'cursor:away',
-      'assignment:takeover', 'assignment:paint', 'assignment:voice', 'guide:state', 'guide:target', 'guide:update', 'guide:retract', 'guide:bubble', 'guide:done', 'guide:hint', 'guide:say', 'guide:circle', 'guide:marks', 'guide:marks:clear', 'voice:state', 'voice:hush', 'knot:corner', 'knot:pos', 'knot:move', 'knot:size', 'knot:island', 'knot:notch', 'notch:list', 'hands:state', 'tasks:event', 'tasks:windows', 'tour:card', 'tour:update', 'tour:end', 'knot:backdrop', 'power:state', 'ptt:state', 'settings:changed', 'capture:policy', 'focus:guard', 'play:start', 'quick:open'];
+      'assignment:takeover', 'assignment:paint', 'assignment:voice', 'tutor:view', 'guide:state', 'guide:target', 'guide:update', 'guide:retract', 'guide:bubble', 'guide:done', 'guide:hint', 'guide:say', 'guide:circle', 'guide:marks', 'guide:marks:clear', 'voice:state', 'voice:hush', 'knot:corner', 'knot:pos', 'knot:move', 'knot:size', 'knot:island', 'knot:notch', 'notch:list', 'hands:state', 'tasks:event', 'tasks:windows', 'tour:card', 'tour:update', 'tour:end', 'knot:backdrop', 'power:state', 'ptt:state', 'settings:changed', 'capture:policy', 'focus:guard', 'play:start', 'quick:open', 'circle', 'stop:all'];
     if (!allowed.includes(channel)) return;
     ipcRenderer.on(channel, (_e, data) => cb(data));
   }

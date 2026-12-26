@@ -1,84 +1,60 @@
-# Nūs Companion
+# Just Click
 
-Ask about your screen by voice or text. The Knot points, guides and can act.
+A screen companion for schoolwork on the Mac. Pip, a small golden eagle, sits on your screen. Hold a key
+and ask about what you see: Pip answers, points at the right place, or walks you through it step by step.
 
-![The first run: Nūs opens Notepad and types a hello, then the Knot says hi from the corner of the screen](https://raw.githubusercontent.com/potlakai/nus-companion/main/docs/first-run.png)
+Just Click runs on **your own AI plan**: Claude through Claude Code, or ChatGPT through Codex. A free
+option is planned. There is no Just Click account to make, no API key to paste, and no usage tracking.
 
-The first time you start it, Nūs opens Notepad, types this, and the Knot says
-hello from the corner of your screen.
+> **Early test version.** [Download Just Click for Mac](https://github.com/higamer312/JustDoit/releases).
+> Some parts are still being fixed. macOS blocks it the first time you open it: [the setup guide](setup/macos.md)
+> shows what to click.
 
-The Nūs Companion is a Windows app (Electron), with a beta for Apple Silicon
-Macs. The Knot sits on your screen. Hold Ctrl+Alt (on a Mac,
-Control+Option+Space) and ask about what you see, and it answers, points at
-the right place, walks you through it step by step, or does it for you with
-Hands.
+## What you need
 
-## Get it
+- A Mac with Apple Silicon (M1 or newer) and macOS 13 or newer
+- One of these. Just Click helps you install it and sign in, under Settings, **What Pip runs on**:
+  - [Claude Code](https://code.claude.com/docs/en/setup), with a paid Claude plan
+  - [ChatGPT Codex](https://learn.chatgpt.com/docs/cli), with a ChatGPT plan
 
-Download it from the
-[latest release](https://github.com/potlakai/nus-companion/releases/latest),
-from https://publikhq.com/nus, or from https://potlakai.github.io/nus.
+The three Mac permissions, picking your AI, and what to do when something is stuck:
+[the setup guide](setup/macos.md).
 
-**Need help setting up Nūs? Let AI walk you through it.** Copy a ready-made
-prompt into Claude, ChatGPT or another AI assistant, and it guides you one step
-at a time: [the Windows prompt](setup/windows.md) or
-[the Mac prompt](setup/macos.md). It is optional; the steps below are the
-same thing, by hand.
+## You are in charge of it
 
-### Install on Windows
+| To do this | Do this |
+|---|---|
+| Stop what Pip is doing right now | The Stop button beside Pip, say "stop", or Esc |
+| Pause for an hour | Menu bar icon, **Pause for an hour** |
+| Turn it off | Menu bar icon, **Turn off**, or **On or off** in Settings |
+| Quit | Menu bar icon, **Quit** |
 
-Windows 10 and 11, x64.
+Off means off: no listening, no looking at the screen, no clicking and no questions to your plan until you
+turn it back on. Just Click closes by itself when LockDown Browser opens (**Settings**, **What Pip can do**
+has the switch). Before any other test that does not allow help, turn it off or quit it first.
 
-1. Download
-   [`Nus-Companion-Setup.exe`](https://github.com/potlakai/nus-companion/releases/latest/download/Nus-Companion-Setup.exe)
-   (about 500 MB). Not the Portable, `.yml` or `.blockmap` files.
-2. Open it. The installer is not code-signed yet, so Windows SmartScreen may
-   say "Windows protected your PC": click **More info**, then **Run anyway**.
-3. It installs without asking anything, for your user only, and starts by
-   itself. Later, find it in the Start menu or on the desktop as
-   **Nus Companion**.
-4. Sign in with publik in the window that opens (free, no AI key needed). You
-   do not need to buy publik's plan. Back in Nūs, click **Connect your plan**:
-   it is free and starts Nūs.
+## New versions
 
-No **Run anyway** button? Smart App Control or S mode blocks apps that are not
-signed yet; we do not ask you to turn those off. More fixes are in
-[the Windows prompt](setup/windows.md), and you can read it without an AI.
+When a new version is out, it shows up in **Settings**, **Updates**. Press **Download**, and it goes in once you quit
+Just Click, or at once with **Restart and update**. Just Click checks that the download really came from us first. Your
+settings and notes stay. Until Just Click is signed with Apple, your Mac asks you to allow its permissions again.
 
-### Install on a Mac (beta)
+## What leaves your Mac
 
-Apple Silicon (M1 or newer), macOS 12 or newer. Intel Macs are not supported.
+When you ask something, your question and, if it is about your screen, a picture of it go to the
+company behind the plan you picked: Anthropic for Claude or OpenAI for ChatGPT.
 
-1. Download
-   [`Nus-Companion-mac-arm64.dmg`](https://github.com/potlakai/nus-companion/releases/latest/download/Nus-Companion-mac-arm64.dmg)
-   (about 580 MB), open it, and drag **Nus Companion** into **Applications**.
-2. Open it from Applications. It is not signed with Apple yet, so macOS says it
-   could not verify it: click **Done**, then **System Settings**,
-   **Privacy & Security**, **Open Anyway**, and confirm.
-3. Sign in with publik in the window that opens.
-4. Allow the microphone and the screen when Nūs asks, and Accessibility the
-   first time it types for you.
+When a question needs a fact Pip is not sure of, he can look it up online through the same plan. A few search words are
+sent, and you see them as they go. With Claude Code, your Mac may also open some of the pages it found. To turn this off,
+use **Look things up online** in **Settings**.
 
-The Mac version does not update itself yet: download it again for a new
-version. Each new version asks for "Open Anyway" and the permissions again.
-More fixes, including "is damaged and can't be opened", are in
-[the Mac prompt](setup/macos.md).
+Once a day, Just Click asks GitHub whether a new version is out. Nothing about you is sent. To turn this off, use
+**Look for new versions** in **Settings**, **Updates**.
 
-## Who answers
+Turning speech into text, Pip's voice, and searching your own notes all happen on the Mac.
 
-You pick:
-- your own key (a free Gemini key, or Anthropic, OpenAI or Nvidia), or
-  Claude Code if it is installed and signed in, or
-- publik API, after Sign in with publik (from 0.1.18).
-
-When you ask, your question and a picture of your screen go to the AI you
-picked. Speech to text, text to speech and search over your own notes run on
-this computer.
-
-## What Nūs collects
-
-Anonymous usage stats (an install id, the version, which features are used,
-no content). You can turn them off in Settings.
+Pip's own voice is one download of about 123 MB. Just Click asks before it starts, during the setup, and works without it:
+Pip then uses the voice your Mac already has. A larger model for hearing you (465 MB) is optional, in **Settings**.
 
 ## Build from source
 
@@ -86,14 +62,17 @@ no content). You can turn them off in Settings.
 npm install
 npm run setup:voice
 npm run setup:embed
-npm run start:companion
+npm start
 ```
 
-`npm run dist:companion` builds the Windows installer. It needs the whisper.cpp
-binaries in `vendor/whisper` (from `npm run setup:voice`) and the icons in
-`build/`, which are not in this repo yet.
+`npm test` runs the tests. The Mac app is built on GitHub: Actions, **build-mac**, **Run workflow**.
 
-## Licence
+## Credit and licence
 
-Apache-2.0 for the code in this repo. "Nūs" and the Knot are trademarks of
-Pranav Desu. Third-party parts are listed in `THIRD-PARTY.md`.
+Just Click is a fork of [Nūs Companion](https://github.com/potlakai/nus-companion) by Pranav Desu, used under
+the Apache License 2.0. This version is changed: a new name and character,
+only your own plan for answers, no accounts or statistics, and an off switch. "Nūs" and the Knot are trademarks
+of Pranav Desu; Just Click is not made or endorsed by them.
+
+The code is under the same licence, in [`LICENSE`](LICENSE). Third-party parts are listed in
+[`THIRD-PARTY.md`](THIRD-PARTY.md). Pip, the Just Click name and the logo belong to Just Incorporated.

@@ -39,18 +39,18 @@ function fixture(o = {}) {
   const ctx = { window, performance: { now: () => now }, getComputedStyle: () => ({ getPropertyValue: () => '#7890ff' }), requestAnimationFrame: (fn) => { frames.set(++seq, fn); return seq; }, cancelAnimationFrame: (id) => frames.delete(id), Math, Number, Object, Array, String, Error, TypeError };
   vm.runInNewContext(specSrc, ctx); vm.runInNewContext(engineSrc, ctx);
   const spec = window.NusKnotSpec;
-  const engine = window.NusKnotEngine.mount({ body, thread, hooks: {
+  const engine = window.NusKnotEngine.mount({ body, thread, pip: o.pip, hooks: {
     onArrive: () => calls.push('arrive'), onRewound: () => calls.push('rewound'), onGestureEnd: (n) => calls.push('end:' + n),
     cue: (n) => calls.push('cue:' + n), place: (p, final) => { pos.x = p.x; pos.y = p.y; places.push(final ? 'final' : 'move'); },
   } });
   const run = (ms, step = FRAME) => { for (let t = 0; t < ms - 1e-6; t += step) { now += step; const batch = [...frames.values()]; frames.clear(); batch.forEach((fn) => fn(now)); } };
-  return { engine, knot: engine.knot, thread: engine.thread, spec, frames, calls, log, places, pos, classes, run, threadCanvas: thread, bodyCanvas: body };
+  return { engine, paths: window.NusKnotEngine.paths, knot: engine.knot, thread: engine.thread, spec, frames, calls, log, places, pos, classes, run, threadCanvas: thread, bodyCanvas: body };
 }
 const poseFinite = (p) => Object.values(p).every(Number.isFinite);
 // Objects made inside the vm have another realm's prototypes; compare by value.
 const plain = (v) => JSON.parse(JSON.stringify(v));
 
-test('the Knot never disappears: long idle after every state, the loop is alive and every point is finite', () => {
+test('Pip never disappears: long idle after every state, the loop is alive and every point is finite', () => {
   for (const s of ['listening', 'reading', 'error', 'working', 'thinking', 'speaking', 'ready']) {
     const f = fixture();
     f.knot.setState(s); f.run(3000);
@@ -90,7 +90,7 @@ test('a bad frame resets the pose and the loop keeps running', () => {
   assert.equal(f.knot.stats().errors, 0);
 });
 
-test('every gesture returns the Knot to its resting pose', () => {
+test('every gesture returns Pip to its resting pose', () => {
   for (const name of ['acknowledge', 'done', 'error', 'poke', 'nudge', 'wake', 'arrive', 'gulp', 'settle']) {
     const f = fixture(); f.run(500);
     f.knot.gesture(name, { dx: .7, dy: -.7 });
@@ -143,7 +143,7 @@ test('asleep it never redraws, keeps hovering, ignores idle ticks, and wake rest
   assert.equal(f.knot.stats().gesture, 'wake');
   f.run(300);
   assert.ok(f.knot.stats().bodyDraws > st.bodyDraws); assert.ok(!f.classes.has('knot-asleep'));
-  assert.equal(f.knot.wake(), false, 'waking an awake Knot is nothing');
+  assert.equal(f.knot.wake(), false, 'waking an awake Pip is nothing');
 });
 
 test('at rest it hovers in continuous motion, with no jump anywhere in the cycle', () => {
@@ -155,7 +155,7 @@ test('at rest it hovers in continuous motion, with no jump anywhere in the cycle
   assert.ok(biggest < .35, 'never more than a fraction of a pixel per frame: ' + biggest);
 });
 
-test('a non-idle state wakes a sleeping Knot', () => {
+test('a non-idle state wakes a sleeping Pip', () => {
   const f = fixture(); f.knot.sleep(); f.run(2300); assert.ok(f.knot.isAsleep());
   f.knot.setState('listening');
   assert.ok(!f.knot.isAsleep()); assert.equal(f.knot.getState(), 'listening'); assert.ok(f.frames.size >= 1);
@@ -221,7 +221,7 @@ test('pointing: the thread reaches in 0.74 s, taps, holds, and the body never mo
   const tip = f.thread.getTip();
   // The tip stops just short of the box, on the side facing the Knot.
   assert.ok(tip.x > 280 && tip.y > 180 && Math.hypot(tip.x - 280, tip.y - 180) < 30, 'tip ' + JSON.stringify(tip));
-  assert.deepEqual(plain(f.knot.getPosition()), plain(home), 'Curious loose end: the Knot stays home');
+  assert.deepEqual(plain(f.knot.getPosition()), plain(home), 'Curious loose end: Pip stays home');
   assert.ok(Math.abs(f.knot.stats().pose.unravel - 1) < .02, 'the strand is out');
   assert.ok(f.knot.stats().shape.loose > .98, 'it is the loop with its tail');
   f.thread.rewind(); assert.equal(f.thread.getState(), 'rewinding');
@@ -285,7 +285,7 @@ test('step to step: the tip swings to the next target, it does not go home first
   assert.deepEqual(f.calls.filter((c) => c === 'rewound'), []);
 });
 
-test('a short thread to a card by the Knot is quick, however long a long one takes', () => {
+test('a short thread to a card by Pip is quick, however long a long one takes', () => {
   const f = fixture(); f.run(100);
   let arrived = 0;
   const p = f.knot.getPosition();
@@ -330,7 +330,7 @@ test('the acrobat perches on the nearer top corner and signals arrival after the
   f.run(790); assert.equal(f.calls.filter((c) => c === 'arrive').length, 0);
   f.run(450);
   assert.equal(f.calls.filter((c) => c === 'arrive').length, 1); assert.ok(f.calls.includes('cue:perch'));
-  assert.deepEqual(plain(f.thread.getCorner()), { x: 1000, y: 200 }, 'the corner nearer the Knot');
+  assert.deepEqual(plain(f.thread.getCorner()), { x: 1000, y: 200 }, 'the corner nearer Pip');
   f.thread.rewind(); f.run(1000);
   assert.equal(f.thread.getState(), 'idle'); assert.equal(f.log.nonFinite, 0);
   assert.equal(f.thread.perch({ x: 0, y: 0, w: 10, h: 10 }, { x: 500, y: 500, w: 10, h: 10 }), false, 'no overlap, no perch');
@@ -399,17 +399,17 @@ test('travel and lasso are one move: it flies, the line starts before it lands, 
   let sawLineInFlight = false, slack = 0;
   for (let i = 0; i < 120; i++) { f.run(FRAME); if (f.knot.isTravelling() && f.thread.isLasso()) sawLineInFlight = true; slack = Math.max(slack, f.knot.stats().shape.slack); }
   assert.ok(sawLineInFlight, 'no pause between the flight and the throw');
-  assert.ok(slack > .4, 'the Knot unravels as the line pays out: ' + slack);
+  assert.ok(slack > .4, 'Pip unravels as the line pays out: ' + slack);
   assert.ok(!f.knot.isTravelling());
   assert.equal(f.calls.filter((c) => c === 'arrive').length, 1);
   assert.equal(f.thread.getState(), 'pointing');
   assert.deepEqual(plain(f.thread.getTarget()), RECT);
   const tip = f.thread.getTip();
-  assert.ok(tip.x > 960, 'the bubble side is away from the Knot: ' + JSON.stringify(tip));
+  assert.ok(tip.x > 960, 'the bubble side is away from Pip: ' + JSON.stringify(tip));
   assert.equal(f.log.nonFinite, 0); assert.equal(f.knot.stats().errors, 0);
 });
 
-test('the Knot ties back up when the lasso comes home', () => {
+test('Pip ties back up when the lasso comes home', () => {
   const f = fixture(); f.run(100);
   f.knot.travelTo({ x: 800, y: 560 }, { lasso: RECT }); f.run(2000);
   const out = f.knot.stats().shape.slack;
@@ -453,7 +453,7 @@ test('"circle it" throws the line again, silently, and refuses when there is no 
   assert.equal(f.calls.filter((c) => c === 'arrive').length, 1, 'arrival is not announced twice');
 });
 
-test('reduced motion: a guide step places the Knot and its lasso at once', () => {
+test('reduced motion: a guide step places Pip and its lasso at once', () => {
   const f = fixture({ reduced: true });
   assert.equal(f.knot.travelTo({ x: 800, y: 560 }, { lasso: RECT }), false);
   assert.ok(f.thread.isLasso()); assert.equal(f.thread.getProgress(), 1);
@@ -613,7 +613,7 @@ function turnsDrawn(f, ms) {
   return turns;
 }
 
-test('dragged in circles, the Knot does not unwind those turns when its tail later winds in or out', () => {
+test('dragged in circles, Pip does not unwind those turns when its tail later winds in or out', () => {
   const f = fixture({ x: 1500, y: 800 });
   f.run(1500);
   // Three circles of 160 px at one a second, the hand's speed fed in as a drag does.
@@ -632,4 +632,65 @@ test('dragged in circles, the Knot does not unwind those turns when its tail lat
   assert.ok(opening < 0.15, 'opening turned ' + opening.toFixed(2) + ' turns');
   assert.ok(closing < 0.15, 'closing turned ' + closing.toFixed(2) + ' turns');
   assert.equal(f.log.nonFinite, 0);
+});
+
+test('Pip points at the target, on whichever side it is, and asks while waiting for a yes', () => {
+  const f = fixture({ pip: 'pip/', x: 900, y: 500 });
+  const pose = () => plain(f.knot.getPipPose());
+  f.knot.setState('speaking'); f.run(200);
+  assert.deepEqual(pose(), { name: 'speaking', right: false });
+  f.knot.setState('idle'); f.run(200);
+  f.thread.setTarget({ x: 300, y: 400 }); f.run(1500);
+  assert.deepEqual(pose(), { name: 'pointing', right: false }, 'the art already points left');
+  f.thread.setTarget({ x: 1500, y: 400 }); f.run(1500);
+  assert.deepEqual(pose(), { name: 'pointing', right: true });
+  f.knot.setState('listening');
+  assert.equal(pose().name, 'curious', 'the person talking comes first');
+  f.knot.setState('idle');
+  f.knot.setAsking(true);
+  assert.deepEqual(pose(), { name: 'asking', right: false }, 'a yes comes before the target, and is never mirrored');
+  f.knot.setAsking(false);
+  assert.equal(pose().name, 'pointing');
+  f.thread.rewind(); f.run(3000);
+  assert.deepEqual(pose(), { name: 'idle', right: false });
+  assert.equal(f.knot.stats().errors, 0);
+});
+
+// Pip's arrow (2026-12-25): out of the wing, one round sweep, a solid point.
+test('Pip\'s arrow curves, and comes in square on the middle of what it points at', () => {
+  for (const at of [{ x: 300, y: 400 }, { x: 1500, y: 200 }, { x: 860, y: 80 }, { x: 900, y: 950 }, { x: 200, y: 500 }]) {
+    const f = fixture({ pip: 'pip/', x: 900, y: 500 }), rect = Object.assign({ w: 90, h: 34 }, at);
+    f.thread.setTarget(rect); f.run(1500);
+    const { sweepControl, sweepPath, arrowHead } = f.paths, tip = plain(f.thread.getTip()), mid = { x: at.x + 45, y: at.y + 17 };
+    assert.ok(tip.x < at.x || tip.x > at.x + 90 || tip.y < at.y || tip.y > at.y + 34, 'it stops short of the target');
+    const right = mid.x > 900 + 12, start = { x: 900 + (right ? 40 : -40), y: 505 };
+    const pts = sweepPath(start, sweepControl(start, tip, right, { w: 1920, h: 1080 }), tip, 96), m = pts[48], len = Math.hypot(tip.x - start.x, tip.y - start.y);
+    const off = Math.abs((tip.x - start.x) * (start.y - m.y) - (start.x - m.x) * (tip.y - start.y)) / len;
+    assert.ok(off > Math.min(80, len * .12), 'a sweep, not a stick: ' + off.toFixed(1) + ' px off a line of ' + len.toFixed(0));
+    const { shaft, head } = arrowHead(pts), way = { x: tip.x - shaft[shaft.length - 1].x, y: tip.y - shaft[shaft.length - 1].y }, to = { x: mid.x - tip.x, y: mid.y - tip.y };
+    const cos = (way.x * to.x + way.y * to.y) / (Math.hypot(way.x, way.y) * Math.hypot(to.x, to.y));
+    assert.ok(cos > .9, 'the point faces the target: ' + cos.toFixed(2));
+    assert.deepEqual(plain(head[0]), tip);
+    assert.equal(f.log.nonFinite, 0); assert.equal(f.knot.stats().errors, 0);
+  }
+});
+
+test('Pip moves into pointing and out of it: the wing unfolds, the arrow leaves its tip, and it folds once the arrow is home', () => {
+  const f = fixture({ pip: 'pip/', x: 900, y: 500 }), wing = () => f.knot.pipWing();
+  f.run(200); assert.equal(wing().out, 0);
+  f.thread.setTarget({ x: 1500, y: 400, w: 90, h: 34 });
+  let last = wing(), most = 0;
+  for (let i = 0; i < 30; i++) {
+    f.run(FRAME); const now = wing();
+    assert.ok(Math.abs(now.out - last.out) < .35 && Math.abs(now.right - last.right) < .2, 'never a cut');
+    most = Math.max(most, now.out); last = now;
+  }
+  assert.ok(most > 1.02, 'a little past its length'); assert.equal(last.out, 1); assert.equal(last.right, 1);
+  f.run(1000); f.thread.rewind(); f.run(50);
+  assert.equal(f.knot.getPipPose().name, 'pointing', 'still pointing while the arrow comes back');
+  f.run(1500); assert.equal(wing().out, 0); assert.equal(wing().right, 0);
+  // Reduced motion: there at once.
+  const r = fixture({ pip: 'pip/', x: 900, y: 500, reduced: true });
+  r.thread.setTarget({ x: 1500, y: 400, w: 90, h: 34 }); assert.equal(r.knot.pipWing().out, 1);
+  r.thread.rewind(); assert.equal(r.knot.pipWing().out, 0);
 });
