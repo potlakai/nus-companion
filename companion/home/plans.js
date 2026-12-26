@@ -36,7 +36,7 @@
       const text = limit ? 'The free models are used up for now. Try again later.' + get
         : wrong ? (reason(p) || (p.private ? 'OpenCode is installed, but it did not start. Try again.' : 'The OpenCode on this computer did not start.')) + get.replace('I’ll', 'Press the button and I’ll')
           : (p.state === 'installed' ? (p.private ? 'OpenCode is installed.' : 'You already have OpenCode, so there is nothing to download.') + ' I’ll check the connection.' : (theirs || 'Recommended if you want a free option without an account.') + get + ' Free models change and have limits.') + ' ' + sentTo(p);
-      const button = download ? b('download', 'Download and use OpenCode', true) : p.state === 'installed' ? b('setup', 'Set up and use OpenCode', true) : b(p.private ? 'setup' : 'test', 'Try again', true);
+      const button = download ? b('download', 'Download and use OpenCode', true) : p.state === 'installed' ? b('setup', 'Set up and use OpenCode', true) : b(p.private || fits ? 'setup' : 'test', 'Try again', true);
       return { word: limit ? 'Limit reached' : wrong ? 'Not working' : p.state === 'installed' ? 'Installed' : 'Free', tone: limit ? 'warn' : wrong ? 'bad' : '', text, buttons: [button, ...switchTo] };
     }
     // Their own copy, for Terminal and other apps: the official install, on top of the private one.

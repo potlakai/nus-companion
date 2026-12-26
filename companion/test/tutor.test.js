@@ -118,6 +118,46 @@ test('explain only teaches on another example, and its full working stays shut',
   assert.ok(!flat(r.sent).includes('secret'));
 });
 
+test('a class switched to explain only never shows their own problem worked, and switching back never passes the example off as theirs', async () => {
+  const lesson = reply({ ...SET[1], nudge: { say: 'Undo the 5 first.', math: [] } });
+  const r = rig({ settings: { defaultRule: 'hints' }, replies: [lesson, reply({ example: 'Solve 3x = 6', answer: 'x = 2', steps: [{ say: 'Divide by 3.', work: ['x = 2'] }] }), SET[0]] });
+  await r.t.help('');
+  r.set({ defaultRule: 'explain' }); r.t.refresh();
+  for (const id of [null, 'next', 'full', 'simpler', 'nudge']) { if (id) r.t.action(id); assert.ok(!/2x=18|x=9/.test(flat(r.view())), String(id)); }
+  assert.deepEqual(r.ids(), ['fresh']);
+  r.t.action('fresh'); await settle();
+  assert.match(r.calls[1].system, /explaining only/); assert.ok(flat(r.view()).includes('solve3x=6'));
+  r.set({ defaultRule: 'full' }); r.t.refresh(); r.t.action('full');
+  assert.ok(!flat(r.view()).includes('x=2')); assert.deepEqual(r.ids(), ['fresh']);
+  r.t.action('fresh'); await settle(); assert.ok(r.ids().includes('next'));
+  // Asked by voice while the card says so: a new look, never an answer about the old lesson.
+  const q = rig({ settings: { defaultRule: 'hints' }, replies: [lesson, reply({ example: 'Solve 3x = 6' })] });
+  await q.t.help(''); q.set({ defaultRule: 'explain' }); await q.t.ask('what is x');
+  assert.ok(!q.calls[1].text.includes('x = 9')); assert.match(q.calls[1].system, /explaining only/);
+});
+
+test('praise needs a sure answer, also when they only asked for help', async () => {
+  const done = (confidence) => reply({ ...SET[1], verdict: 'done', lines: [{ text: 'x = 9', ok: 'yes' }], confidence });
+  for (const how of ['help', 'check']) {
+    const low = rig({ replies: [done(0.2)] }); await low.t[how]('');
+    assert.equal(low.view().won, undefined, how); assert.ok(!low.said().join(' ').includes('right.'), how);
+    const sure = rig({ replies: [done(0.95)] }); await sure.t[how](''); assert.ok(sure.view().won, how);
+  }
+});
+
+test('a chemistry check that breaks is not a pass, and costs no second question', async () => {
+  const chem = { structures: [{ name: 'A', role: 'theirs', smiles: 'CCO' }] };
+  const r = rig({ replies: [reply({ verdict: 'done', lines: [{ text: 'CCO', ok: 'yes' }], chem })] });
+  r.t.d.checkChem = async () => { throw new Error('RDKit did not load'); };
+  await r.t.help('');
+  assert.equal(r.view().won, undefined); assert.equal(r.calls.length, 1);
+  const c = rig({ replies: [reply({ verdict: 'done', lines: [{ text: 'CCO', ok: 'yes' }], chem })] }); c.t.d.checkChem = r.t.d.checkChem;
+  await c.t.check(''); assert.equal(c.view().won, undefined); assert.match(flat(c.view()), /couldnotcheckthestructures/);
+  const full = rig({ replies: [reply({ chem })] }); full.t.d.checkChem = r.t.d.checkChem;
+  await full.t.help(''); full.t.action('next'); full.t.action('full');
+  assert.match(full.view().body.find((b) => b.type === 'answer').check, /could not check this structure/);
+});
+
 test('a rule made stricter in Settings counts at once, on the card that is up', async () => {
   const r = rig({ replies: [SET[0]] });
   await r.t.help(''); r.t.action('next'); r.t.action('full');
@@ -250,6 +290,13 @@ test('leaks: the answer as a result, not every number that looks like it', () =>
   assert.ok(leaks('Think of mitochondria.', 'mitochondria', 'Which organelle makes ATP?'));
   assert.ok(leaks('It is (1/2)xe^(2x) - 1.', '(1/2)x e^(2x) - 1', p));
   assert.ok(leaks('You get 3cos(3x) here.', '3 cos(3x)', 'Differentiate sin(3x)'));
+  for (const s of ["It's 9.", 'It’s 9.', 'So 9 is your answer.', '9 is the final answer.']) assert.ok(leaks(s, 'x = 9', p), s);
+  for (const s of ['B is correct.', '(B) is the right one.', "It's B.", 'So it is (b).']) assert.ok(leaks(s, 'B) mitochondria', 'Which organelle makes ATP?'), s);
+  assert.ok(leaks('The product is CO2.', 'carbon dioxide', 'What gas forms?', ['CO2', 'O=C=O']));
+  // Honest hints stay.
+  for (const s of ["There's 9 on neither side yet.", 'Count 9 lines down.', 'Line 9 is where to look.', "It's 90 degrees."]) assert.ok(!leaks(s, 'x = 9', p), s);
+  for (const s of ["It's a question about energy.", 'A is a letter in the list.', 'It is a small organelle.']) assert.ok(!leaks(s, 'A) mitochondria', 'Which organelle makes ATP?'), s);
+  assert.ok(!leaks('Balance the CO2 first.', 'x', 'How much CO2 forms?', ['CO2']));
   assert.equal(withoutAnswer('Undo the 5. Then x = 9.', { answer: 'x = 9', problem: p }, 'no'), 'Undo the 5.');
 });
 

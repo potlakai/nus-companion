@@ -90,6 +90,7 @@ function push(before, arrows) {
   }
   // Stereochemistry. One group in as another leaves is a backside attack: the atom turns over.
   const turned = [], loose = [];
+  let remade = false;   // a double bond is new or gone: E or Z is then not settled by the arrows
   for (let i = 0; i < g.atoms.length; i++) {
     const a = g.atoms[i];
     const was = neighbours(before, i), is = neighbours(g, i);
@@ -105,9 +106,9 @@ function push(before, arrows) {
   for (const b of g.bonds) {
     const had = bondBetween(before, b.a, b.b), same = had && had.bo === b.bo;
     if (b.stereo && !(same && (b.stereoAtoms || []).every((s) => bondBetween(g, b.a, s) || bondBetween(g, b.b, s)))) { b.stereo = ''; delete b.stereoAtoms; }
-    if (b.bo === 2 && !same) loose.push(b.a, b.b);
+    if (b.bo === 2 && !same) { loose.push(b.a, b.b); remade = true; }
   }
-  return { ok: true, why: '', graph: g, turned, loose: [...new Set(loose)] };
+  return { ok: true, why: '', graph: g, turned, loose: [...new Set(loose)], remade };
 }
 
 // "b:4-5" to "a:6" is how people draw it, and it leaves open whether atom 4 or 5 makes the
@@ -149,6 +150,12 @@ function checkArrows(kit, step) {
   const turned = r.turned.map((i) => called(r.graph, i));
   const pool = gives.slice(), wrong = split(to.graph).filter((p) => { const at = pool.indexOf(p); if (at >= 0) pool.splice(at, 1); return at < 0; });
   if (wrong.length && r.turned.length && !r.loose.length && kit.facts(to.graph).hasStereo) return { ok: false, why: 'a backside attack turns ' + turned.join(' and ') + ' over, which gives ' + gives.join(' and ') + ', not ' + wrong.join(' and '), gives, turned };
+  // A double bond no arrow touches keeps its E or Z.
+  if (wrong.length && !r.remade) {
+    const flat = (g) => kit.flattened(g), marks = (g) => kit.stereo(flat(g)).filter((x) => x.atoms.length === 2 && /^[EZ]$/.test(x.is)).map((x) => x.is).sort().join();
+    const is = marks(r.graph), said = marks(to.graph);
+    if (is && said && is.length === said.length && is !== said) return { ok: false, why: 'no arrow touches the double bond, so it keeps its shape and is ' + is + ': the arrows give ' + gives.join(' and ') + ', not ' + wrong.join(' and '), gives, turned };
+  }
   return { ok: true, why: '', gives, turned, settled: !wrong.length };
 }
 

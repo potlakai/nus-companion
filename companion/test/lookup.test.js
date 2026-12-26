@@ -195,3 +195,18 @@ test('wired: on by default with a switch, for questions only, never for Hands', 
   for (const f of fs.readdirSync(path.join(__dirname, '..', 'src', 'hands')).filter((n) => n.endsWith('.js'))) assert.doesNotMatch(read('src/hands/' + f), /lookup:/, f);
   assert.match(fs.readFileSync(path.join(__dirname, '..', '..', 'electron-builder.companion.config.js'), 'utf8'), /'src\/plans\/lookup\.js'/, 'it ships');
 });
+
+test('a full name saved as first and last name is never searched; the keys stay free while Pip is off', () => {
+  const main = read('index.js');
+  const cut = (name) => { const at = main.indexOf('function ' + name + '('); return main.slice(at, main.indexOf('\n}', at) + 2); };
+  const words = (facts, profile) => new Function('getMemory', cut('lookupPrivateWords') + '; return lookupPrivateWords();')(() => ({ facts, profile: () => profile }));
+  const apart = words([{ key: 'name.first', value: 'Jane' }, { key: 'name.last', value: 'Doe' }], { 'name.full': 'Jane Doe' });
+  assert.equal(cleanQuery('jane doe swimming', apart), ''); assert.equal(cleanQuery('jane goodall apes', apart), 'jane goodall apes');
+  assert.deepEqual(words([{ key: 'name.first', value: 'Jane' }], { 'name.full': 'Jane' }), []);
+  for (const on of [true, false]) {
+    let saved = null, taken = 0; const ptt = { accelerator: null };
+    const r = new Function('TalkKey', 'IS_MAC', 'modifierChord', 'RESERVED_SHORTCUTS', 'LEGACY_PTT_SHORTCUT', 'registeredAssistShortcut', 'dict', 'ptt', 'store', 'MAC_PTT_SHORTCUT', 'isOn', 'registerPttShortcut', 'STANDALONE', 'notifyDesktopState', cut('setPttShortcut') + "; return setPttShortcut('Control+Shift+K');")(
+      { normalize: (x) => x, check: () => ({ ok: true }) }, true, () => null, new Set(), 'x', null, {}, ptt, { setSettings: (s) => { saved = s; } }, 'Control+Shift+Space', () => on, () => { taken++; ptt.accelerator = 'Control+Shift+K'; }, false, () => {});
+    assert.equal(r.ok, true); assert.equal(saved.shortcuts.ptt, 'Control+Shift+K'); assert.equal(taken, on ? 1 : 0);
+  }
+});

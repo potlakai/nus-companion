@@ -127,6 +127,7 @@ class Tutor {
         if (!so || so.found !== true || (so.same && kind !== 'check') || so.unread || !so.answer || !Array.isArray(so.steps)) return;
         if (kind === 'check' && typeof so.confidence !== 'number') return;
         const lesson = readLesson(so);
+        if (lesson) lesson.rule = rule.id;
         if (!lesson || !lesson.nudge.say || lesson.verdict === 'done' || (kind === 'check' && lesson.verdict === 'none')) return;
         const up = () => { early = true; if (kind === 'check') this.judged(lesson, cap, true); else this.put(lesson, 'lesson', true); this.speak(); };
         if (!lesson.chem && !lesson.nudge.draw) { up(); return; }
@@ -139,6 +140,7 @@ class Tutor {
       const r = parseLesson(text);
       rec.outcome = r.ok ? 'ok' : r.reason;
       if (!r.ok) { if (kind !== 'auto') this.fail('I could not work this one out.', 'Scroll so the whole problem shows, then try again.'); return false; }
+      r.lesson.rule = rule.id;
       const lesson = await this.sound(r.lesson, req, cap, signal, gen, rec);
       if (gen !== this.gen) return false;
       return this.took(lesson, ask, before, cap, early);
@@ -162,9 +164,11 @@ class Tutor {
     await this.fit(lesson, found);
     return true;
   }
+  // Praise only for what it is sure of.
+  doubt(lesson) { if ((lesson.verdict === 'done' || lesson.verdict === 'right') && lesson.confidence < SURE) lesson.verdict = 'unsure'; }
   // What a check found, on the card.
   judged(lesson, cap, partial = false) {
-    if ((lesson.verdict === 'done' || lesson.verdict === 'right') && lesson.confidence < SURE) lesson.verdict = 'unsure';
+    this.doubt(lesson);
     this.put(lesson, 'checked', partial);
     const wrong = lesson.lines.find((l) => l.ok === 'no');
     if (wrong) Promise.resolve().then(() => this.d.mark(wrong.text, cap)).catch((e) => this.d.log('mark: ' + e.message));
@@ -175,20 +179,22 @@ class Tutor {
   async sound(first, req, cap, signal, gen, rec) {
     if (first.unread) return first;
     if (!first.found || first.same || !first.chem) return this.fit(first, null);
-    const look = async (lesson) => { try { return await this.d.checkChem(lesson.chem, { verdict: lesson.verdict }); } catch (e) { this.d.log('chemistry check: ' + e.message); return null; } };
+    const look = async (lesson) => { try { return await this.d.checkChem(lesson.chem, { verdict: lesson.verdict }); } catch (e) { this.d.log('chemistry check: ' + e.message); return { ok: false, failed: true, problems: [], facts: [], read: [], hidden: [], answers: [] }; } };
     let lesson = first, found = await look(first);
-    if (found && !found.ok && gen === this.gen) {
+    // A check that could not run says nothing about the chemistry: no second look, and no "it holds" either.
+    if (!found.ok && !found.failed && gen === this.gen) {
       this.d.log('chemistry did not hold: ' + found.problems.join('; '));
       rec.again = true;
       if (this.open && this.busy) { this.busy = 'Checking the chemistry'; this.show(); }
       try {
         const r = parseLesson(await this.d.complete({ ...buildRedoRequest(req, first, found), image: cap.dataUrl, closeUp: cap.closeUp, signal, careful: true }));
         // Looking again, it may see that a part cannot be read: then that is what the student hears.
+        if (r.ok) r.lesson.rule = first.rule;
         if (r.ok && r.lesson.unread) return r.lesson;
         if (r.ok && r.lesson.found && !r.lesson.same) {
           // Dropping the structures is not an answer to what was wrong with them.
           const second = r.lesson.chem ? await look(r.lesson) : null;
-          if (second && second.problems.length <= found.problems.length) { lesson = r.lesson; found = second; }
+          if (second && !second.failed && second.problems.length <= found.problems.length) { lesson = r.lesson; found = second; }
         }
       } catch (e) {
         if (e && e.name === 'AbortError') throw e;
@@ -211,11 +217,11 @@ class Tutor {
         lesson.shapes = (found.answers || []).slice(0, 2).map((a) => readDraw({ kind: 'molecule', smiles: a.smiles, stereo: true })).filter(Boolean);
       }
       if (!found.ok) {
-        lesson.check = 'I could not confirm this structure by calculating it again, so compare it with your notes.';
-        if (['done', 'right', 'mistake'].includes(lesson.verdict)) { lesson.verdict = 'unsure'; lesson.ask = { question: 'I worked this out twice and my structures still do not add up, so I can\'t say if yours is right.', options: [] }; for (const l of lesson.lines) if (l.ok !== 'yes') { l.ok = 'unsure'; l.why = ''; } }
+        lesson.check = found.failed ? 'I could not check this structure by calculating it just now, so compare it with your notes.' : 'I could not confirm this structure by calculating it again, so compare it with your notes.';
+        if (['done', 'right', 'mistake'].includes(lesson.verdict)) { lesson.verdict = 'unsure'; lesson.ask = { question: found.failed ? 'I could not check the structures by calculating them just now, so I can\'t say if yours is right.' : 'I worked this out twice and my structures still do not add up, so I can\'t say if yours is right.', options: [] }; for (const l of lesson.lines) if (l.ok !== 'yes') { l.ok = 'unsure'; l.why = ''; } }
       }
     }
-    if (this.rule().id === 'explain') return lesson;
+    if (lesson.rule === 'explain') return lesson;
     for (const h of [lesson.nudge, ...lesson.steps]) if (h.draw && await this.gives(h.draw, lesson, found)) h.draw = null;
     return lesson;
   }
@@ -258,7 +264,7 @@ class Tutor {
     }
     if (kind === 'check') {
       if (lesson.verdict === 'none') { this.put(lesson, 'lesson'); this.note = { text: 'I do not see any work of yours yet, so here is a nudge to start.' }; } else this.judged(lesson, cap);
-    } else this.put(lesson, lesson.verdict === 'done' || !lesson.nudge.say ? 'checked' : 'lesson');
+    } else if (lesson.verdict === 'done') { this.doubt(lesson); this.put(lesson, 'checked'); } else this.put(lesson, !lesson.nudge.say ? 'checked' : 'lesson');
     if (ask.want === 'full' && this.phase === 'lesson') { this.action('full'); return true; }
     this.show();
     this.speak();
@@ -286,6 +292,7 @@ class Tutor {
     if (id === 'nextproblem') { this.begin({ kind: 'next', question: '' }); return true; }
     if (id === 'ask') { this.ask(text); return true; }
     if (!L || !this.open) return false;
+    if (id === 'fresh') { this.help(''); return true; }
     if (id === 'example') { this.help('', { otherThan: L.example }); return true; }
     if (id === 'similar') { this.similar(); return true; }
     if (id === 'back') { this.d.stopVoice(); this.cancelAsk(); this.reply = null; this.show(); return true; }
@@ -310,6 +317,10 @@ class Tutor {
     return true;
   }
 
+  // Their own problem and an example of ours are never shown under the other's rule: the class, or its
+  // rule, was changed while this lesson was up.
+  outOfRule() { const L = this.lesson; return Boolean(L && L.rule && (L.rule === 'explain') !== (this.rule().id === 'explain')); }
+
   ruleLine() { const r = this.rule(); return (r.className || 'Your default rule') + ' is set to ' + r.label.toLowerCase() + ', so I stop here.'; }
 
   cancelAsk() { if (this.ctl && this.reply && !this.reply.a) { this.take(); this.ctl = null; } }
@@ -318,7 +329,7 @@ class Tutor {
   async ask(text) {
     const q = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 500);
     if (!q) return false;
-    if (!this.lesson) return this.help(q);
+    if (!this.lesson || this.outOfRule()) return this.help(q);
     const L = this.lesson, rule = this.rule();
     return this.answer(q, buildAskRequest({ question: q, lesson: L, seen: this.shown().map((h) => h.say), talk: this.talk, level: this.settings().level, ruleId: rule.id }),
       (a) => (this.full ? a : withoutAnswer(a, L, 'That would give the answer away. Try the hint above first, then ask me to check it.')));
@@ -420,6 +431,13 @@ class Tutor {
       v.pose = 'confused';
       say(this.note.text); if (this.note.more) say(this.note.more, 'quiet');
       act('retry', 'Try again', 'gold');
+      return v;
+    }
+    if (this.outOfRule()) {
+      v.title = L.label || 'Homework help';
+      const explain = rule.id === 'explain';
+      say(explain ? 'This class is set to explain only now, so I won\'t work on your own problem.' : 'The rule for this class changed, so let me look at your problem again.');
+      act('fresh', explain ? 'Show me an example' : 'Look again', 'gold');
       return v;
     }
     v.canAsk = !this.partial;
