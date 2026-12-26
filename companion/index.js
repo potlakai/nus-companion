@@ -2302,6 +2302,12 @@ function toggleKnot() {
   notifyDesktopState();
 }
 
+// The talk key for Settings: while Pip is off nothing holds it, but it is still the one they chose.
+function pttShown() {
+  if (ptt.accelerator || isOn()) return ptt.accelerator;
+  const k = store.getSettings().shortcuts || {};
+  return IS_MAC && !k.pttChosen ? MAC_PTT_SHORTCUT : k.ptt || DEFAULT_PTT_SHORTCUT;
+}
 function companionStatus() {
   return {
     running: Boolean(win && !win.isDestroyed()),
@@ -2319,7 +2325,7 @@ function companionStatus() {
     guide: guide ? guide.status() : { state: 'idle' },
     walkthroughs: walkthroughs ? walkthroughs.list().length : 0,
     nudge: activeNudge ? activeNudge.key : null,
-    ptt: { accelerator: ptt.accelerator, once: pttOnce(), alone: IS_MAC && TalkKey.alone(ptt.accelerator), openMic: OPEN_MIC, held: ptt.held, fallbacks: PTT_FALLBACKS, usual: IS_MAC ? MAC_PTT_SHORTCUT : DEFAULT_PTT_SHORTCUT },
+    ptt: { accelerator: pttShown(), once: pttOnce(), alone: IS_MAC && TalkKey.alone(pttShown()), openMic: OPEN_MIC, held: ptt.held, fallbacks: PTT_FALLBACKS, usual: IS_MAC ? MAC_PTT_SHORTCUT : DEFAULT_PTT_SHORTCUT },
     reflex: { started: reflexStarted },
     voice: { whisper: !!findWhisper(app.getPath('userData')).exe, model: !!findWhisper(app.getPath('userData')).model, providers: createSTT(store.getSettings()).providers },
   };
@@ -2627,6 +2633,8 @@ function setPttShortcut(accelerator) {
   ptt.accelerator = null;
   // The usual keys are not a choice: they move if the usual keys ever do.
   store.setSettings({ shortcuts: { ptt: next, pttChosen: !(IS_MAC && next === MAC_PTT_SHORTCUT) } });
+  // Off: saved for when Pip is on again, and the keys stay with the computer.
+  if (!isOn()) return { ok: true, accelerator: next, requested: next, fallback: false, warn: checked.warn || '' };
   registerPttShortcut();
   if (STANDALONE) send('settings:changed', { ...store.getSettings(), _standalone: true, _founderTools: FOUNDER, _ptt: ptt.accelerator, _pttOnce: pttOnce() });
   notifyDesktopState();
@@ -4172,7 +4180,12 @@ async function lookupsOn() {
 }
 // Never part of a search: the person's own full name (a first name alone is also a common word), and anything saved as private.
 function lookupPrivateWords() {
-  try { return getMemory().facts.filter((f) => f.sensitive || (/^name\./.test(f.key) && /\S\s+\S/.test(f.value))).map((f) => f.value); } catch (_) { return []; }
+  try {
+    const m = getMemory(), out = m.facts.filter((f) => f.sensitive || (/^name\./.test(f.key) && /\S\s+\S/.test(f.value))).map((f) => f.value);
+    // First and last name saved apart are one full name too.
+    const full = String((m.profile() || {})['name.full'] || '');
+    return /\S\s+\S/.test(full) ? out.concat(full) : out;
+  } catch (_) { return []; }
 }
 // Start a Claude Code process for the next guide step while the person is
 // still talking or typing (src/claude-pool.js). Harmless when another brain

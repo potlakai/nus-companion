@@ -279,3 +279,17 @@ test('a traced drawing: the points must match the SMILES, and the student sees h
   await new Promise((d) => setTimeout(d, 20));
   assert.match(r.calls[1].text, /read the structure on the page wrong/);
 });
+
+test('mechanisms: a double bond no arrow touches keeps its E or Z', async () => {
+  const kit = await load();
+  const sn2 = (from, to) => checkStep(kit, { from, to, arrows: [{ from: 'lp:6', to: 'b:6-4' }, { from: 'b:4-5', to: 'a:5' }] });
+  const E = '[CH3:1]/[CH:2]=[CH:3]/[CH2:4][Br:5].[OH-:6]', Z = '[CH3:1]/[CH:2]=[CH:3]\\[CH2:4][Br:5].[OH-:6]';
+  assert.equal(sn2(E, 'C/C=C/CO.[Br-]').ok, true); assert.equal(sn2(Z, 'C/C=C\\CO.[Br-]').ok, true);
+  const bad = sn2(E, 'C/C=C\\CO.[Br-]'); assert.equal(bad.ok, false); assert.match(bad.why, /keeps its shape and is E/);
+  assert.equal(sn2(Z, 'C/C=C/CO.[Br-]').ok, false);
+  assert.equal(sn2(E, 'CC=CCO.[Br-]').ok, true, 'written flat: nothing is claimed');
+  assert.equal(sn2('[CH3:1][CH:2]=[CH:3][CH2:4][Br:5].[OH-:6]', 'C/C=C/CO.[Br-]').ok, true, 'the start left it open');
+  // E2 makes the double bond, so the arrows alone do not say E or Z.
+  const e2 = (to) => checkStep(kit, { from: '[OH-:9].[H:8][CH:2]([CH3:1])[CH:3]([CH3:4])[Br:5]', to, arrows: [{ from: 'lp:9', to: 'b:9-8' }, { from: 'b:2-8', to: 'b:2-3' }, { from: 'b:3-5', to: 'a:5' }] });
+  assert.equal(e2('C/C=C/C.O.[Br-]').ok, true, e2('C/C=C/C.O.[Br-]').why); assert.equal(e2('C/C=C\\C.O.[Br-]').ok, true);
+});

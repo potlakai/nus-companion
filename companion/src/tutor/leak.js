@@ -13,7 +13,8 @@ const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // An answer that starts or ends with a bracket has its own edge ("is(1/2)x", spaces gone).
 const alone = (v) => (/^[\p{L}\p{N}]/u.test(v) ? '(?<![\\p{L}\\p{N}]|\\d\\.)' : '') + escape(v) + (/[\p{L}\p{N}]$/u.test(v) ? '(?![\\p{L}\\p{N}^]|\\.\\d)' : '');
 const tight = (s) => s.replace(/[\s*{}]/g, '');
-const GIVES = '(?:=|\\b(?:is|are|be|equals|get|gets|gives|makes|leaves|to|answer|result|total)[: ]*)';
+// "it's 9", but not "there's 5 on both sides"
+const GIVES = '(?:=|\\b(?:it|that|x|y|answer|result)[\'’]s[: ]*|\\b(?:is|are|be|equals|get|gets|gives|makes|leaves|to|answer|result|total)[: ]*)';
 
 function sentences(text) {
   return String(text || '').split(/(?<=[.!?])\s+(?=["'(]?[\p{Lu}\d])/u).map((s) => s.trim()).filter(Boolean);
@@ -38,10 +39,14 @@ function secrets(answer) {
 // also: other names of the answer, such as a compound's ("2-methyl-2-butene").
 function leaks(sentence, answer, problem, also = []) {
   const s = norm(sentence), given = norm(problem);
-  for (const name of also) { const n = tight(norm(name)); if (n.length >= 5 && !tight(given).includes(n) && tight(s).includes(n)) return true; }
+  for (const name of also) { const n = tight(norm(name)); if (n.length >= 5 && !tight(given).includes(n) && tight(s).includes(n)) return true;
+    // A short formula, "CO2": only as a word of its own.
+    if (/^[A-Z][A-Za-z]*\d[A-Za-z0-9]*$/.test(name) && n.length < 5 && !new RegExp(alone(n), 'u').test(given) && new RegExp(alone(n), 'u').test(s)) return true; }
   // Multiple choice: "B", "(b) mitochondria", "choice c".
   const choice = /^(?:choice |option )?\(?([a-h])\)?(?:[).:]|\s|$)/.exec(norm(answer));
   if (choice && new RegExp('\\b(?:answer|choice|option|choose|pick|select)\\b[^.]{0,16}(?<![a-z])\\(?' + choice[1] + '(?![a-z\'])').test(s)) return true;
+  // "B is correct", "it's B".
+  if (choice && new RegExp('(?<![a-z])\\(?' + choice[1] + '\\)? ?(?:is|would be) (?:the )?(?:correct|right|answer|best)|\\b(?:it|that)(?:[\'’]s| is) ?\\(?' + choice[1] + '\\)?(?=[.!,]|$)').test(s)) return true;
   for (const v of secrets(answer)) {
     // A formula is the same however it is spaced: "(1/2)xe^(2x)".
     if (tight(v).length >= 6 && /[-+/^()=]/.test(v) && !tight(given).includes(tight(v)) && tight(s).includes(tight(v))) return true;
@@ -51,7 +56,7 @@ function leaks(sentence, answer, problem, also = []) {
     // A small whole number, or a value the problem itself mentions, turns up in
     // honest hints ("take 5 from both sides"): it counts only as a result.
     const ordinary = /^-?\d{1,2}$/.test(v) || new RegExp(alone(v), 'u').test(given);
-    if (!ordinary || new RegExp(GIVES + alone(v), 'u').test(s)) return true;
+    if (!ordinary || new RegExp(GIVES + alone(v) + '|' + alone(v) + ' (?:is|are|must be) (?:the|your) (?:final |right |correct )?(?:answer|result|solution)', 'u').test(s)) return true;
   }
   return false;
 }

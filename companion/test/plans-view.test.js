@@ -37,6 +37,7 @@ test('a broken OpenCode of their own is answered with a copy that works; the dow
   const net = at('failed', 'cli_offline');
   assert.doesNotMatch(net.text, /download/); assert.deepEqual(net.buttons.map((x) => x.do), ['test'], 'nothing is downloaded for a lost connection');
   assert.doesNotMatch(at('failed', 'cli_spawn_failed', { private: true }).text, /download/);
+  for (const error of ['no_free_model', 'cli_offline']) assert.deepEqual(at('failed', error, { own: { version: '2.6.7', fits: '' } }).buttons.map((x) => x.do), ['setup'], 'trying again uses their own copy');
   assert.equal(at('ready', '').word, 'Ready', 'their own copy that works is left alone');
 });
 
