@@ -39,7 +39,7 @@ function classify(error) {
   const data = (error && error.data) || {};
   const text = String(data.message || (error && error.message) || '');
   const status = Number(data.statusCode || (error && error.status)) || 0;
-  if (/free usage|usage limit|limit (reached|exceeded)|quota|FreeUsageLimit/i.test(text) || status === 402) return 'cli_spend_limit';
+  if (/^provider\.(free-limit|quota)$/.test(error && error.type) || /free usage|usage limit|limit (reached|exceeded)|quota|FreeUsageLimit/i.test(text) || status === 402) return 'cli_spend_limit';
   if (status === 429 || /rate.?limit|too many requests/i.test(text)) return 'cli_too_many';
   if (/ModelNotFound|model.*(not found|disabled|not supported|unavailable)/i.test(text + ' ' + (error && (error.name || error.type)))) return 'no_free_model';
   if (status === 401 || status === 403 || (error && error.name) === 'ProviderAuthError') return 'no_free_model';
@@ -47,6 +47,9 @@ function classify(error) {
   if (/fetch failed|unable to connect|ECONN|ENOTFOUND|network|socket/i.test(text)) return 'cli_offline';
   return 'cli_failed';
 }
+
+// When a used-up limit comes back, in seconds, as OpenCode passes it on; null when it does not say.
+const resetOf = (error) => { const ms = Number(error && error.retryAfterMs); return ms > 0 ? Math.round((Date.now() + ms) / 1000) : null; };
 
 // The first allowed model that is there now, costs nothing and reads pictures.
 function pickModel(models, allowed = ALLOWED_MODELS) {
@@ -273,11 +276,11 @@ function createOpenCodePlan({ finder, baseDir, env, log = () => {}, spawn = node
           if (++refused > MAX_REFUSED) { end({ error: 'cli_ran_tools', detail: 'kept asking for tools' }); return; }
           api.refuse(s.call, a.id, e.request).catch((err) => end({ error: err.code || 'cli_failed', detail: err.detail || err.message }));
         }
-        else if (e.kind === 'failed') another({ error: classify(e.error), detail: words });
+        else if (e.kind === 'failed') another({ error: classify(e.error), detail: words, resetsAt: resetOf(e.error) });
         else if (e.kind === 'retry') {
           // It retries by itself. A used-up limit will not come back while the person waits.
           const code = classify(e.error);
-          if (code === 'cli_spend_limit' || code === 'cli_too_many' || code === 'no_free_model' || e.attempt >= 3) another({ error: code === 'cli_failed' ? 'cli_busy' : code, detail: words });
+          if (code === 'cli_spend_limit' || code === 'cli_too_many' || code === 'no_free_model' || e.attempt >= 3) another({ error: code === 'cli_failed' ? 'cli_busy' : code, detail: words, resetsAt: resetOf(e.error) });
         } else if (e.kind === 'done') end(text ? { text, model: '' } : { error: 'cli_failed', detail: 'no answer' });
       }
     });

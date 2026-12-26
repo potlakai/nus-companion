@@ -64,6 +64,7 @@ test('a limit says when it resets, if known, and offers another plan only when o
   const at = (o, others) => view(p('claude', 'limit', o), { current: 'claude', others });
   assert.match(at({ resetLine: 'It resets at 4:00 PM.' }, []).text, /for now\. It resets at 4:00 PM\./);
   assert.deepEqual(labels(at({}, [])), ['Try again']);
+  for (const current of ['opencode', 'claude']) for (const [o, says] of [[{ resetLine: 'It resets Sunday at 8:00 AM.' }, /used up for now\. It resets Sunday at 8:00 AM\. Everyone/], [{}, /used up for now\. Try again later\. Everyone/]]) assert.match(view(p('opencode', 'limit', { managed: true, private: true, ...o }), { current }).text, says);
   assert.deepEqual(labels(at({}, [p('codex', 'ready')])), ['Use another plan', 'Try again']);
 });
 
