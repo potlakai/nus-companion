@@ -15,6 +15,10 @@
     cli_offline: 'It could not reach the internet. Check your connection, then try again.' }[p.error] || '');
   const helpedByCopy = (p) => !['no_free_model', 'cli_offline'].includes(p.error);
 
+  // OpenCode counts free use by internet connection, not by person: on a campus network it can be
+  // used up before someone's first question (its limit message, and reports in its issues, 2026-12-26).
+  const usedUp = (p) => 'The free models are used up for now. ' + (p.resetLine || 'Try again later.') + ' Everyone on the same internet connection can share one limit, such as on a campus network.';
+
   // busy: '', 'install', 'update', 'signing' or 'testing'. others: the other plans that are ready.
   // -> { word, tone, dots, text, steps, buttons: [{ do, label, main }] }
   function view(p, { current, busy = '', others = [], mac = true } = {}) {
@@ -33,7 +37,7 @@
       const download = !p.private && (wrong ? helpedByCopy(p) : !fits && !(using && limit));
       const get = download ? ' I’ll download a copy of OpenCode just for Just Click (' + p.size + ') and test it.' + (p.own ? ' Yours stays as it is.' : '') : '';
       const theirs = p.own && p.own.fits ? 'Your OpenCode' + (p.own.version ? ' ' + p.own.version : '') + ({ old: ' is too old for Just Click.', newer: ' is newer than this Just Click can use.' }[p.own.fits] || ' didn’t say which version it is, so I won’t use it.') : '';
-      const text = limit ? 'The free models are used up for now. Try again later.' + get
+      const text = limit ? usedUp(p) + get
         : wrong ? (reason(p) || (p.private ? 'OpenCode is installed, but it did not start. Try again.' : 'The OpenCode on this computer did not start.')) + get.replace('I’ll', 'Press the button and I’ll')
           : (p.state === 'installed' ? (p.private ? 'OpenCode is installed.' : 'You already have OpenCode, so there is nothing to download.') + ' I’ll check the connection.' : (theirs || 'Recommended if you want a free option without an account.') + get + ' Free models change and have limits.') + ' ' + sentTo(p);
       const button = download ? b('download', 'Download and use OpenCode', true) : p.state === 'installed' ? b('setup', 'Set up and use OpenCode', true) : b(p.private || fits ? 'setup' : 'test', 'Try again', true);
@@ -53,7 +57,7 @@
         const ranOut = p.error === 'cli_not_logged_in';
         return { word: ranOut ? 'Signed out' : 'Not signed in', tone: ranOut ? 'bad' : '', text: ranOut ? 'Your ' + p.short + ' sign-in ran out. Sign in again to keep going.' : p.tool + ' is installed. Sign in with your ' + p.short + ' account in your browser. Just Click never sees your password.', buttons: [b('sign-in', ranOut ? 'Sign in again' : 'Sign in', true), ...switchTo] };
       }
-      case 'limit': return { word: 'Limit reached', tone: 'warn', text: (p.free ? 'The free models are used up for now.' : 'You’ve used up your plan for now.') + (p.resetLine ? ' ' + p.resetLine : '') + ' Reminders and opening apps still work.', buttons: [...switchTo, b('test', 'Try again')] };
+      case 'limit': return { word: 'Limit reached', tone: 'warn', text: (p.free ? usedUp(p) : 'You’ve used up your plan for now.' + (p.resetLine ? ' ' + p.resetLine : '')) + ' Reminders and opening apps still work.', buttons: [...switchTo, b('test', 'Try again')] };
       case 'needs_update': return { word: 'Needs an update', tone: 'bad', text: 'This version is too old for Just Click.' + (mac ? ' Updating opens Terminal, same as installing.' : ''), buttons: [b('update', 'Update ' + p.tool, true), ...switchTo] };
       case 'failed': {
         // What is wrong, then what to do. An update helps only when the tool itself will not start.

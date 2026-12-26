@@ -114,6 +114,12 @@ function noteResult(id, result) {
   if (!result.error) delete trouble[id];
   else if (LASTING.test(result.error)) trouble[id] = { error: result.error, resetsAt: result.resetsAt || null, detail: result.detail || '' };
 }
+// What is still wrong: a limit whose time has come is over.
+function troubleOf(id) {
+  const t = trouble[id];
+  if (t && t.resetsAt && t.resetsAt * 1000 <= Date.now()) delete trouble[id];
+  return trouble[id] || null;
+}
 
 // One plan, in the words the screens use:
 // not_installed, signed_out, ready, limit, needs_update, failed.
@@ -128,8 +134,8 @@ async function planState(id) {
     const theirs = await own();
     base.own = theirs && { version: theirs.version, fits: theirs.fits };
     if (chosen !== id) {
-      const error = trouble[id]?.error;
-      if (error) return { ...base, state: error === 'cli_spend_limit' ? 'limit' : 'failed', error };
+      const t = troubleOf(id), limit = t && t.error === 'cli_spend_limit';
+      if (t) return { ...base, state: limit ? 'limit' : 'failed', error: t.error, resetLine: limit ? resetLine(t.resetsAt, t.detail) : '' };
       return { ...base, state: base.private || (theirs && !theirs.fits) ? 'installed' : 'not_installed' };
     }
   }
@@ -140,8 +146,7 @@ async function planState(id) {
   const problem = s.error ? s.error + ' ' + (s.detail || '') : '';
   if (problem && problem !== logged[id]) logAiError(id + ' status ' + s.error, s.detail);
   logged[id] = problem;
-  let t = trouble[id];
-  if (t && t.resetsAt && t.resetsAt * 1000 <= Date.now()) { delete trouble[id]; t = null; }
+  const t = troubleOf(id);
   const error = s.error || (t && t.error) || '';
   const state = !s.installed ? 'not_installed'
     : error === 'cli_unsupported' ? 'needs_update'

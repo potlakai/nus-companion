@@ -183,6 +183,35 @@ test('opencode: no allowed model means no question; used up is said, not waited 
   try { assert.equal((await used.plan.ask('Hi')).error, 'cli_spend_limit'); } finally { used.plan.close(); }
 });
 
+test('opencode: a free model that is gone or overloaded gives the question to the other one, a used-up limit does not', { skip: SKIP }, async () => {
+  const both = ['deepseek-v4.1-flash-free', 'hy4-flash-free'], [first, second] = ALLOWED_MODELS;
+  const busy = { message: 'overloaded', data: { statusCode: 503 } }, missing = { name: 'ModelNotFound', message: 'x' }, used = { message: 'Free usage limit reached' };
+  const asked = (r) => r.log().filter((c) => c.call === 'POST /api/session').map((c) => c.body.model.id);
+  const run = async (down, times = 1) => {
+    const r = rig('opencode', { models: both, down, reply: 'OK' }), got = [];
+    try { for (let i = 0; i < times; i++) { const a = await r.plan.ask('Hi'); got.push(a.text || a.error); } await later(80); } finally { r.plan.close(); }
+    assert.equal(r.log().filter((c) => /^DELETE/.test(c.call || '')).length, asked(r).length, 'every conversation is deleted');
+    return [got, asked(r)];
+  };
+  assert.deepEqual(await run({ [first]: busy }), [['OK'], [first, second]]);
+  assert.deepEqual(await run({ [first]: missing }, 2), [['OK', 'OK'], [first, second, second]], 'one that is gone is not asked again');
+  assert.deepEqual(await run({ [first]: used }), [['cli_spend_limit'], [first]]);
+  assert.deepEqual(await run({ [first]: busy, [second]: busy }), [['cli_busy'], [first, second]]);
+});
+
+test('opencode: a used-up free limit is known by its type, and says when it comes back', { skip: SKIP }, async () => {
+  // As 2.6.7 words it (its own code, and on a Mac, 2026-12-26).
+  const error = { type: 'provider.free-limit', message: 'Something new', status: 429, retryAfterMs: 3600000 };
+  const r = rig('opencode', { error });
+  try {
+    const got = await r.plan.ask('Hi'), wait = got.resetsAt - Date.now() / 1000;
+    assert.equal(got.error, 'cli_spend_limit');
+    assert.ok(wait > 3500 && wait < 3700, String(wait));
+    assert.match(plainAskError(failureText({ ...got, plan: 'opencode' })), /^The free option is out of usage for now\. It resets .*\d:\d\d [AP]M\./);
+  } finally { r.plan.close(); }
+  assert.equal(openCodeError({ message: 'Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.' }), 'cli_spend_limit');
+});
+
 test('opencode: one left behind by a crash is ended before another starts', { skip: SKIP }, async () => {
   const r = rig('opencode');
   const old = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', 'opencode', 'serve'], { detached: true, stdio: 'ignore' });
