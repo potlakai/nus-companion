@@ -183,6 +183,22 @@ test('opencode: no allowed model means no question; used up is said, not waited 
   try { assert.equal((await used.plan.ask('Hi')).error, 'cli_spend_limit'); } finally { used.plan.close(); }
 });
 
+test('opencode: a free model that is gone or overloaded gives the question to the other one, a used-up limit does not', { skip: SKIP }, async () => {
+  const both = ['deepseek-v4.1-flash-free', 'hy4-flash-free'], [first, second] = ALLOWED_MODELS;
+  const busy = { message: 'overloaded', data: { statusCode: 503 } }, missing = { name: 'ModelNotFound', message: 'x' }, used = { message: 'Free usage limit reached' };
+  const asked = (r) => r.log().filter((c) => c.call === 'POST /api/session').map((c) => c.body.model.id);
+  const run = async (down, times = 1) => {
+    const r = rig('opencode', { models: both, down, reply: 'OK' }), got = [];
+    try { for (let i = 0; i < times; i++) { const a = await r.plan.ask('Hi'); got.push(a.text || a.error); } await later(80); } finally { r.plan.close(); }
+    assert.equal(r.log().filter((c) => /^DELETE/.test(c.call || '')).length, asked(r).length, 'every conversation is deleted');
+    return [got, asked(r)];
+  };
+  assert.deepEqual(await run({ [first]: busy }), [['OK'], [first, second]]);
+  assert.deepEqual(await run({ [first]: missing }, 2), [['OK', 'OK'], [first, second, second]], 'one that is gone is not asked again');
+  assert.deepEqual(await run({ [first]: used }), [['cli_spend_limit'], [first]]);
+  assert.deepEqual(await run({ [first]: busy, [second]: busy }), [['cli_busy'], [first, second]]);
+});
+
 test('opencode: one left behind by a crash is ended before another starts', { skip: SKIP }, async () => {
   const r = rig('opencode');
   const old = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', 'opencode', 'serve'], { detached: true, stdio: 'ignore' });

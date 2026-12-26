@@ -121,7 +121,7 @@ function createOpenCodePlan({ finder, baseDir, env, log = () => {}, spawn = node
     if (!version) throw fail('cli_spawn_failed', 'OpenCode did not say its version');
     const e = { ...own, ...api.env(password), OPENCODE_CONFIG_CONTENT: JSON.stringify({ ...api.config(provider, allowed), ...extraConfig }) };
     const child = launch(cliPath, api.args, cwd, e);
-    const s = { child, asks: new Set(), dead: false, events: new AbortController(), model: null };
+    const s = { child, asks: new Set(), dead: false, events: new AbortController(), models: null, gone: new Set() };
     try { if (child.pid) fs.writeFileSync(pidFile, String(child.pid)); } catch {}
     let out = '';
     const base = await new Promise((resolve, reject) => {
@@ -190,15 +190,18 @@ function createOpenCodePlan({ finder, baseDir, env, log = () => {}, spawn = node
     if (idle.unref) idle.unref();
   }
 
-  async function modelFor(s) {
+  // not: the models this question has tried already.
+  async function modelFor(s, not = []) {
     const until = Date.now() + MODELS_MS;
-    while (!s.model) {
+    while (!s.models) {
       const models = await api.models(s.call, provider);
-      s.model = pickModel(models, allowed);
-      if (s.model || models.length || Date.now() > until) break;
-      await new Promise((r) => setTimeout(r, 200));
+      if (pickModel(models, allowed)) s.models = models;
+      else if (models.length || Date.now() > until) return null;
+      else await new Promise((r) => setTimeout(r, 200));
     }
-    return s.model;
+    const left = allowed.filter((id) => !not.includes(id));
+    // One that said it is gone comes last, not never: the list may be wrong for a moment only.
+    return pickModel(s.models, left.filter((id) => !s.gone.has(id))) || pickModel(s.models, left);
   }
 
   function ask(prompt, o = {}) {
@@ -207,6 +210,7 @@ function createOpenCodePlan({ finder, baseDir, env, log = () => {}, spawn = node
     return new Promise((resolve) => {
       const wasUp = Boolean(server), a = { id: '', end, event };
       let done = false, s = null, text = '', first = null, refused = 0;
+      const tried = [];
       const total = setTimeout(() => end({ error: 'cli_timeout', detail: 'the answer did not finish in time' }), TIMEOUT_MS);
       const waitForWord = () => { clearTimeout(first); first = setTimeout(() => { if (!text) end({ error: 'cli_timeout', detail: 'no answer started in time' }); }, FIRST_OUTPUT_MS); };
       const stop = () => end({ error: 'aborted' });
@@ -229,13 +233,35 @@ function createOpenCodePlan({ finder, baseDir, env, log = () => {}, spawn = node
         const model = await modelFor(s);
         if (done) return;
         if (!model) { end({ error: 'no_free_model' }); return; }
+        await put(model);
+      })().catch((e) => end({ error: e.code || 'cli_failed', detail: e.detail || e.message }));
+
+      async function put(model) {
+        tried.push(model);
         const id = await api.create(s.call, { provider, model });
         if (done) { clear(s, id); return; }
         a.id = id;
         await api.send(s.call, id, { prompt: String(prompt), system: o.system, image: o.image, closeUp: o.closeUp, provider, model });
-        // Stopped while it was being sent: it may have started after the first stop.
-        if (done) clear(s, id);
-      })().catch((e) => end({ error: e.code || 'cli_failed', detail: e.detail || e.message }));
+        // Stopped, or given to the other model, while it was being sent: it may have started after the first stop.
+        if (done || a.id !== id) clear(s, id);
+      }
+      // A model that is gone or overloaded, before its first word: the same question goes to the
+      // other allowed one, once. Never for a used-up limit, which is OpenCode's to give.
+      async function another(result) {
+        const id = a.id;
+        if (result.error === 'no_free_model') s.gone.add(tried[tried.length - 1]);
+        if (text || tried.length > 1 || !/^(no_free_model|cli_busy)$/.test(result.error)) { end(result); return; }
+        a.id = '';
+        clear(s, id);
+        try {
+          const model = await modelFor(s, tried);
+          if (done) return;
+          if (!model) { end(result); return; }
+          log(tried[0] + ' ' + result.error + ', asking ' + model);
+          waitForWord();
+          await put(model);
+        } catch (e) { end({ error: e.code || 'cli_failed', detail: e.detail || e.message }); }
+      }
 
       function event(e) {
         if (done) return;
@@ -247,11 +273,11 @@ function createOpenCodePlan({ finder, baseDir, env, log = () => {}, spawn = node
           if (++refused > MAX_REFUSED) { end({ error: 'cli_ran_tools', detail: 'kept asking for tools' }); return; }
           api.refuse(s.call, a.id, e.request).catch((err) => end({ error: err.code || 'cli_failed', detail: err.detail || err.message }));
         }
-        else if (e.kind === 'failed') end({ error: classify(e.error), detail: words });
+        else if (e.kind === 'failed') another({ error: classify(e.error), detail: words });
         else if (e.kind === 'retry') {
           // It retries by itself. A used-up limit will not come back while the person waits.
           const code = classify(e.error);
-          if (code === 'cli_spend_limit' || code === 'cli_too_many' || e.attempt >= 3) end({ error: code === 'cli_failed' ? 'cli_busy' : code, detail: words });
+          if (code === 'cli_spend_limit' || code === 'cli_too_many' || code === 'no_free_model' || e.attempt >= 3) another({ error: code === 'cli_failed' ? 'cli_busy' : code, detail: words });
         } else if (e.kind === 'done') end(text ? { text, model: '' } : { error: 'cli_failed', detail: 'no answer' });
       }
     });

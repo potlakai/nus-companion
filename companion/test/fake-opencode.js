@@ -2,7 +2,7 @@
 'use strict';
 // A stand-in for `opencode serve`: the routes and events the app relies on, as opencode 2.6.7 sends
 // them. Like the real one, it does not end when asked politely, and it does a tool's work only
-// after a yes. FAKE.asks: how many tools it asks for before it answers. FAKE.ran: one that ran.
+// after a yes. FAKE.down: { model: error }, a model that fails. FAKE.asks: how many tools it asks for before it answers. FAKE.ran: one that ran.
 const fs = require('fs');
 const how = JSON.parse(process.env.FAKE || '{}');
 if (process.argv.includes('--version')) { console.log(how.version === undefined ? 'opencode v2.6.7' : how.version); process.exit(); }
@@ -13,7 +13,7 @@ const log = (o) => fs.appendFileSync(process.env.LOG, JSON.stringify(o) + '\n');
 log({ env: { HOME: process.env.HOME, CONFIG: JSON.parse(process.env.OPENCODE_CONFIG_CONTENT), KEY: process.env.OPENCODE_API_KEY || '' }, args: process.argv.slice(2) });
 const auth = 'Basic ' + Buffer.from('opencode:' + process.env.OPENCODE_PASSWORD).toString('base64');
 const pieces = how.reply ? how.reply.match(/[\s\S]{1,7}/g) : ['w1 ', 'w2 ', 'w3 ', 'w4 ', 'w5 '];
-const gone = new Set();
+const gone = new Set(), modelOf = {};
 let events = null, n = 0, looks = 0, asked = 0;
 const say = (type, data) => events && events.write('data: ' + JSON.stringify({ type, data }) + '\n\n');
 
@@ -38,7 +38,7 @@ require('http').createServer((q, s) => {
       const m = (id) => ({ id, providerID: 'opencode', enabled: true, cost: [{ input: 0, output: 0 }], capabilities: { input: ['text', 'image'] } });
       json({ data: looks++ ? (how.models || ['trains-on-you-free', 'hy4-flash-free']).map(m) : [] }); return;
     }
-    if (q.url === '/api/session') { json({ data: { id: 'ses_' + ++n } }); return; }
+    if (q.url === '/api/session') { modelOf['ses_' + ++n] = sent.model.id; json({ data: { id: 'ses_' + n } }); return; }
     // Deleted: the real one says 404 to anything more about it.
     if (gone.has(sessionID)) { s.writeHead(404, { 'content-type': 'application/json' }).end('{}'); return; }
     if (/interrupt$/.test(q.url)) { json({ interrupted: true }); say('session.execution.interrupted', { sessionID, reason: 'user' }); return; }
@@ -48,6 +48,8 @@ require('http').createServer((q, s) => {
     if (how.slow && /prompt$/.test(q.url)) { answer(sessionID); setTimeout(() => json({ data: {} }), 250); return; }
     json({ data: {} });
     if (/permission\/per_\d+\/reply$/.test(q.url)) { if (sent.decision !== 'reject') say('session.tool.success', { sessionID, name: 'shell' }); answer(sessionID); return; }
+    const down = (how.down || {})[modelOf[sessionID]];
+    if (down) { say('session.execution.failed', { sessionID, error: down }); return; }
     if (how.error) { say('session.execution.failed', { sessionID, error: how.error }); return; }
     if (how.retry) { say('session.retry.scheduled', { sessionID, attempt: 1, error: { type: 'provider', message: how.retry } }); return; }
     say('session.reasoning.delta', { sessionID, delta: 'thinking' });
