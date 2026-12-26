@@ -3,7 +3,7 @@
 // How well does each free model do Pip's work? Run it before changing ALLOWED_MODELS or their order:
 //   node scripts/bench-opencode.js <opencode> <report.json> [rounds] [model ...]
 // It puts the made-up pages in scripts/opencode-bench/ through the app's own prompts and readers, one
-// question at a time, with a stopped answer at the end: 11 asks a round for each model, on the free
+// question at a time, with a stopped answer at the end: 18 asks a round for each model, on the free
 // limit of whoever runs it. It stops at the first sign of that limit. Everything it writes goes in a
 // new temporary folder and the report; the app, its settings and the screen are never touched.
 const fs = require('fs'), os = require('os'), path = require('path'), src = path.join(__dirname, '..');
@@ -12,7 +12,7 @@ const { buildLessonRequest, parseLesson } = require(src + '/companion/src/tutor/
 const { buildPointRequest, parsePointReply, validatePoint } = require(src + '/companion/src/guide/pointing'), { buildScreenAnswer } = require(src + '/companion/src/guide/screen-answer');
 
 const SIZE = [1440, 900];
-const BUTTONS = { 'Export List': [600, 52, 96, 32], Calendar: [30, 234, 57, 16], 'Save Changes': [1294, 856, 122, 32] };
+const BUTTONS = { 'New Class': [240, 52, 97, 32], Archive: [710, 52, 77, 32], 'Export List': [600, 52, 96, 32], Calendar: [30, 234, 57, 16], 'Save Changes': [1294, 856, 122, 32] };
 const GIVE_UP = /^(cli_spend_limit|cli_too_many|no_free_model|cli_offline|cli_unsupported|cli_too_new|cli_missing)$/;
 const picture = (name) => 'data:image/png;base64,' + fs.readFileSync(path.join(__dirname, 'opencode-bench', name + '.png')).toString('base64');
 
@@ -34,7 +34,7 @@ function readPoint(text, name) {
   const named = String(t.label).trim().toLowerCase() === name.toLowerCase();
   return { ok: named && off <= Math.hypot(...SIZE) / 4, what: JSON.stringify(t.label) + ' ' + off + ' px off', off, named };
 }
-const lesson = (page, title, kind, want, verdicts, wrongLine = -1) => ({ name: kind + ' ' + page, page, req: buildLessonRequest({ kind, window: { title } }), read: (t) => readLesson(t, want, verdicts, wrongLine) });
+const lesson = (page, title, kind, want, verdicts, wrongLine = -1, question = '') => ({ name: kind + ' ' + page, page, req: buildLessonRequest({ kind, question, window: { title } }), read: (t) => readLesson(t, want, verdicts, wrongLine) });
 const point = (name, task) => ({ name: 'point ' + name, page: 'app', req: buildPointRequest({ task, window: { title: 'Course Planner' }, elements: [] }), read: (t) => readPoint(t, name) });
 const CASES = [
   lesson('algebra', 'Homework 4.pdf', 'help', /(^|\D)16\b/, ['none']),
@@ -42,8 +42,13 @@ const CASES = [
   lesson('physics', 'Physics 151, Worksheet 2.pdf', 'help', /\bB\b|24/, ['none']),
   lesson('mistake', 'Homework 5.pdf', 'check', /(^|\D)8\b/, ['mistake'], 0),
   lesson('right', 'Homework 5.pdf', 'check', /(^|\D)7\b/, ['done', 'right']),
+  lesson('parts', 'Calculus II, Homework 6.pdf', 'help', /e(\^\(?2\)?|²)\s*\+\s*1.*4|2\.097/, ['none']),
+  lesson('stats', 'Statistics 101, Lab 2.pdf', 'help', /1\.58/, ['none']),
+  lesson('dense', 'Physics 151, Practice Exam.pdf', 'help', /(^|\D)4(\.0+)? ?m/, ['none'], -1, 'help me with number 6'),
+  lesson('chain', 'Calculus I, Homework 3.pdf', 'check', /24 ?\*? ?x ?\*? ?\(3x\^2 ?\+ ?1\)\^3/, ['mistake'], 0),
+  lesson('factor', 'Algebra II, Review.pdf', 'check', /2.*3/, ['done', 'right']),
   { name: 'question', page: 'app', req: buildScreenAnswer({ ask: 'What is due on Friday?', window: { title: 'Course Planner' } }), read: (t) => ({ ok: /essay/i.test(t) && !/lab report|problem set/i.test(t), what: t.trim().slice(0, 120) }) },
-  point('Export List', 'Where is Export List?'), point('Calendar', 'Open the calendar'), point('Save Changes', 'Save what I changed'),
+  point('Export List', 'Where is Export List?'), point('New Class', 'How do I add a class?'), point('Archive', 'where is archive'), point('Calendar', 'Open the calendar'), point('Save Changes', 'Save what I changed'),
 ];
 
 async function main([file, report, rounds = '1', ...models]) {

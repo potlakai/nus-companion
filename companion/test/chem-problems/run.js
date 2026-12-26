@@ -3,7 +3,7 @@
 // against the keys. It uses the plan signed in on this computer: 12 asks, plus a second look at
 // each one whose chemistry does not hold, so it only runs with --yes.
 //
-//   node companion/test/chem-problems/run.js --yes [--plan claude|codex] [--only sn2,rs] [--once] [--out file.json]
+//   node companion/test/chem-problems/run.js --yes [--plan claude|codex|opencode] [--model a-free-model] [--only sn2,rs] [--once] [--out file.json]
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -53,11 +53,11 @@ async function runAll({ ask, only = null, once = false, log = () => {} }) {
 async function main() {
   const arg = (n) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : ''; };
   if (!process.argv.includes('--yes')) { console.error('This uses the AI plan signed in on this computer. Add --yes to go ahead.'); process.exit(2); }
-  const id = arg('--plan') === 'codex' ? 'codex' : 'claude';
+  const id = ['codex', 'opencode'].includes(arg('--plan')) ? arg('--plan') : 'claude';
   const { createFinder, toolEnv } = require('../../../src/plans/find');
-  const make = id === 'codex' ? require('../../../src/plans/codex').createCodexPlan : require('../../../src/plans/claude').createClaudePlan;
+  const make = id === 'opencode' ? require('../../../src/plans/opencode').createOpenCodePlan : id === 'codex' ? require('../../../src/plans/codex').createCodexPlan : require('../../../src/plans/claude').createClaudePlan;
   const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jc-chem-'));
-  const plan = make({ finder: createFinder(id), baseDir, env: toolEnv, version: '0', log: () => {}, prewarm: false });
+  const plan = make({ finder: createFinder(id), baseDir, env: toolEnv, version: '0', log: () => {}, prewarm: false, ...(arg('--model') ? { allowed: [arg('--model')] } : {}) });
   const ask = async (r) => {
     const a = await plan.ask(r.text, { system: r.system, image: r.image, closeUp: r.closeUp, onDelta: r.onDelta, model: 'careful', effort: r.effort, signal: r.signal });
     if (!a || a.error) throw new Error((a && a.error) || 'no reply');
