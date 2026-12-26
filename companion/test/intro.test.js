@@ -169,7 +169,7 @@ test('after the permissions the dashboard opens on Home and asks for the introdu
   const next = main.slice(main.indexOf('function tourNext() {'), main.indexOf('function tourTargetShown('));
   assert.match(next, /if \(tour\.permsOnly\) \{ tourPermsClose\(\); if \(!macPermsNeeded\(\)\) tourAfterPerms\(\); return; \}/, 'the card on its own');
   assert.match(next, /if \(tourInviteDue\(\)\) \{ tourPermsClose\(\); tourAfterPerms\(\); return; \}/, 'Continue in the setup');
-  assert.match(main, /if \(from === 'resume' && !tour && tourInviteDue\(\) && !macPermsNeeded\(\)\)/, 'back from the restart, nothing left to allow');
+  assert.match(main, /if \(from === 'resume' && !tour && tourInviteDue\(\) && !macPermsNeeded\(\) && !macAccessPending\(\)\)/, 'back from the restart, nothing left to allow');
   assert.match(main, /return IS_MAC && Tour\.shouldShow\(p\) && p\.tour_begun !== true;/, 'never again once begun, done or skipped');
   assert.match(host, /process\.platform === 'darwin' && !atLogin && api\.getPreferences\(\)\.tour_resume\) openHome\(\)/, 'the restart itself brings the window back');
   assert.match(host, /showIntro: invite =>/);

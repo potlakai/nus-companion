@@ -88,7 +88,7 @@ test('main: macOS\'s own answers, asked once right after the hello, and only whe
   assert.match(main, /st\[k\] = systemPreferences\.getMediaAccessStatus\(k\);/);
   assert.match(main, /function macPermsNeeded\(\) \{ if \(!IS_MAC\) return false; const s = macPermStatus\(\); return s\.screen !== 'granted' \|\| s\.microphone !== 'granted'; \}/);
   assert.match(main, /\} else if \(IS_MAC && !tour\.permsShown && tour\.step === Tour\.STEP\.hello && macPermsNeeded\(\)\) \{ tourPermsCard\(false\); return; \}/, 'after the hello');
-  assert.match(main, /if \(macPermsNeeded\(\)\) \{ tourPermsCard\(true\); return; \}\n  tourCardOut\(\);/, 'first on a tour started from Home, then the card it was on');
+  assert.match(main, /if \(macPermsNeeded\(\) \|\| access\) \{ tourPermsCard\(true\); return; \}\n  tourCardOut\(\);/, 'first on a tour started from Home, then the card it was on');
   assert.match(main, /if \(tour\.permsSame\) \{ tour\.permsSame = false; tour\.hear = Tour\.hearFor\(tour\.step\); tourCardOut\(\); return; \}/, 'back on its card, the tour hears again (review, 2026-12-01)');
   assert.match(main, /if \(from !== 'hello'\) tour\.step = Tour\.firstStep\(tour\.caps\);/, 'a tour started from Home begins on this computer\'s first card');
   assert.match(main, /tour\.hear = Tour\.hearFor\(tour\.step\);/, 'a tour started from Home or after a restart hears the name on the talk key card');
@@ -287,20 +287,23 @@ test('the lag walk keeps the sign-in file on disk and puts it back (review, 2026
 test('main: a setup picked up after a restart goes on when the screen and microphone work, Accessibility on or off', () => {
   const main = read('companion/index.js');
   const cut = (name) => { const at = main.indexOf('function ' + name + '('); return main.slice(at, main.indexOf('\nfunction ', at + 1)); };
-  const needed = main.match(/^function macPermsNeeded\(\).*$/m)[0];
+  const needed = main.match(/^function macPermsNeeded\(\).*$/m)[0] + '\n' + main.match(/^function macAccessPending\(\).*$/m)[0];
   const start = cut('tourStart').replace(/\n(async function|\/\/ The first-run hello)[\s\S]*$/, '');
-  const opens = (status) => {
-    const out = [], prefs = { tour_resume: true, tour_step: 3 };
+  const opens = (status, asked = false) => {
+    const out = [], prefs = { tour_resume: true, tour_step: 3, perms_access_asked: asked };
     const Tour = { STEP: { hello: 0 }, QUESTIONS: [], firstStep: () => 2, order: () => [2, 3, 4], hearFor: () => null };
     const run = new Function('Tour', 'hooks', 'IS_MAC', 'macPermStatus', 'tourPermsCard', 'tourCardOut', 'tourCaps', 'firstName', 'routeLog', 'handsAppList', 'tourAskAi',
       'let tour = null; const tourInviteDue = () => false;\n' + needed + '\n' + start + "\ntourStart('resume'); return tour;");
     const tour = run(Tour, { tourPrefs: { get: () => ({ ...prefs }), set: (k, v) => { prefs[k] = v; } } }, true, () => status,
       () => out.push('permissions'), () => out.push('tour'), () => ({ voice: {} }), () => '', () => {}, () => {}, () => {});
+    assert.equal(prefs.perms_access_asked, false, 'once');
     return { out, step: tour.step, resume: prefs.tour_resume };
   };
   const on = { screen: 'granted', microphone: 'granted' };
   assert.deepEqual(opens({ ...on, accessibility: 'denied' }), { out: ['tour'], step: 3, resume: false });
   assert.deepEqual(opens({ ...on, accessibility: 'granted' }).out, ['tour']);
+  assert.deepEqual(opens({ ...on, accessibility: 'denied' }, true).out, ['permissions'], 'its Allow was pressed and the switch never came on (a real Mac, 2026-12-26)');
+  assert.deepEqual(opens({ ...on, accessibility: 'granted' }, true).out, ['tour']);
   assert.deepEqual(opens({ ...on, microphone: 'not-determined', accessibility: 'denied' }).out, ['permissions']);
   assert.deepEqual(opens({ ...on, screen: 'denied', accessibility: 'granted' }).out, ['permissions']);
 });
@@ -357,18 +360,21 @@ test('main: the card for a new version says so again after a restart, also when 
   const main = read('companion/index.js');
   const arm = main.match(/^function tourArmResume\(\).*$/m)[0];
   const from = main.indexOf('    resumeTour: () => {'), body = main.slice(from + '    resumeTour: '.length, main.indexOf('    permsAfterUpdate:', from)).trim().replace(/,$/, '');
-  const go = (tour, lostNow) => {
-    const prefs = {}, out = [];
+  const go = (tour, lostNow, needed = true, access = false) => {
+    const prefs = { perms_access_asked: access }, out = [];
     const hooks = { tourPrefs: { get: () => ({ ...prefs }), set: (k, v) => { prefs[k] = v; } } };
     new Function('hooks', 'tour', arm + '\ntourArmResume();')(hooks, tour);
-    new Function('hooks', 'forceShow', 'tourStart', 'log', 'lostNow', `let tour = null;
+    new Function('hooks', 'forceShow', 'tourStart', 'log', 'lostNow', 'macPermsNeeded', 'macAccessPending', 'tourAfterPerms', `let tour = null;
       const permsOpen = ({ updated = false } = {}) => { tour = {}; log(updated ? 'new version card' : 'card'); };
       const macPermsAfterUpdate = () => { if (lostNow) permsOpen({ updated: true }); };
-      (${body})();`)(hooks, () => {}, (how) => out.push('tour ' + how), (m) => out.push(m), lostNow);
+      (${body})();`)(hooks, () => {}, (how) => out.push('tour ' + how), (m) => out.push(m), lostNow, () => needed, () => prefs.perms_access_asked, () => out.push('dashboard'));
     return out;
   };
   assert.deepEqual(go({ permsOnly: true, permsUpdated: true }, false), ['new version card']);
   assert.deepEqual(go({ permsOnly: true, permsUpdated: false }, false), ['card']);
   assert.deepEqual(go({ permsOnly: true, permsUpdated: false }, true), ['new version card'], 'once, not two cards');
   assert.deepEqual(go({ permsOnly: false }, true), ['tour resume']);
+  assert.deepEqual(go({ permsOnly: true, permsUpdated: true }, false, false, true), ['new version card'], 'only Accessibility left, and it was asked for');
+  assert.deepEqual(go({ permsOnly: true }, false, false), ['dashboard'], 'nothing left: no card');
+  assert.match(main, /if \(which === 'accessibility' && before !== 'granted'\) \{ tourArmResume\(\); if \(hooks\.tourPrefs\) hooks\.tourPrefs\.set\('perms_access_asked', true\); \}/);
 });

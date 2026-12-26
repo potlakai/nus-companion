@@ -6007,6 +6007,9 @@ function macPermStatus() {
   return st;
 }
 function macPermsNeeded() { if (!IS_MAC) return false; const s = macPermStatus(); return s.screen !== 'granted' || s.microphone !== 'granted'; }
+// Allow was pressed for Accessibility and the app closed before its switch was on (a real Mac, 2026-12-26:
+// the card never came back and nothing said it was still off). Optional or not, they asked for it.
+function macAccessPending() { return IS_MAC && ((hooks.tourPrefs && hooks.tourPrefs.get()) || {}).perms_access_asked === true && macPermStatus().accessibility === 'denied'; }
 // Every new build is a stranger to the switches an older one left (companion/src/mac-perms.js): they show as
 // on while this copy stays shut out, and macOS does not ask again. So the first Allow of each run for a
 // permission that is off clears Just Click's own entry for it, and macOS asks fresh for this copy. Only the
@@ -6128,7 +6131,7 @@ function tourPermsCard(same) {
 }
 function tourPermsStop() {
   if (tour) { tour.perms = false; clearInterval(tour.permsTimer); clearTimeout(tour.autoRestart); tour.autoRestart = null; }
-  if (hooks.tourPrefs) hooks.tourPrefs.set('tour_resume', false);
+  if (hooks.tourPrefs) { hooks.tourPrefs.set('tour_resume', false); hooks.tourPrefs.set('perms_access_asked', false); }
 }
 // Allow: macOS's own question the first time; after that only System Settings can change it.
 // The screen is asked by looking once (that also puts Nus in the Screen Recording list), right after
@@ -6142,6 +6145,7 @@ async function tourPermAsk(which) {
   T.permsBusy[which] = true;
   const before = tourPermStatus(T)[which];
   if (which === 'screen' && before !== 'granted') tourArmResume();   // macOS may offer Quit & Reopen from here on
+  if (which === 'accessibility' && before !== 'granted') { tourArmResume(); if (hooks.tourPrefs) hooks.tourPrefs.set('perms_access_asked', true); }   // a quit before the switch is on: the card again
   routeLog('tour: permission ' + which + ' asked (' + before + ')');
   if (which === 'microphone' && before !== 'granted') {
     // Off, from a No or from an older build's switch: cleared, so macOS can ask again.
@@ -6242,7 +6246,7 @@ function tourWatchFront() {
 }
 function tourStart(from) {
   // Back from the restart with nothing left to allow: Home asks for the introduction.
-  if (from === 'resume' && !tour && tourInviteDue() && !macPermsNeeded()) { hooks.tourPrefs.set('tour_resume', false); tourAfterPerms(); return; }
+  if (from === 'resume' && !tour && tourInviteDue() && !macPermsNeeded() && !macAccessPending()) { hooks.tourPrefs.set('tour_resume', false); tourAfterPerms(); return; }
   if (from !== 'hello' && from !== 'resume' && hooks.tourPrefs) hooks.tourPrefs.set('tour_begun', true);   // they pressed Start
   // The tray's permissions card on its own is not a tour: a real tour takes its place.
   if (tour && tour.permsOnly) tourPermsClose();
@@ -6264,9 +6268,12 @@ function tourStart(from) {
   // The screen works: what was remembered about asking for it is over.
   if (IS_MAC && macPermStatus().screen === 'granted') for (const k of ['perms_screen_asked', 'perms_auto_restarted']) if (saved[k]) hooks.tourPrefs.set(k, false);
   // Mac, a tour started from Home (or picked up after a restart): what is still off comes first.
-  // Accessibility alone never brings the card back: it is optional, and asked for when a click needs it.
+  // Accessibility alone brings the card back only once, when its Allow was pressed before a restart: it is
+  // optional, and otherwise asked for when a click needs it.
+  const access = from === 'resume' && macAccessPending();
   if (saved.tour_resume) hooks.tourPrefs.set('tour_resume', false);
-  if (macPermsNeeded()) { tourPermsCard(true); return; }
+  if (saved.perms_access_asked) hooks.tourPrefs.set('perms_access_asked', false);
+  if (macPermsNeeded() || access) { tourPermsCard(true); return; }
   tourCardOut();
 }
 // The first-run hello (companion/src/hello.js): the note typed live into a Notepad window the
@@ -8012,7 +8019,11 @@ function initCompanion(providedHooks = {}) {
       if (at !== 'perms' && at !== 'perms-new') { forceShow(); tourStart('resume'); return; }
       hooks.tourPrefs.set('tour_resume', false);
       macPermsAfterUpdate();   // that restart may have put a new version in: then the card says so
-      if (!tour) permsOpen({ updated: at === 'perms-new' });
+      if (tour) return;
+      const access = macAccessPending();
+      hooks.tourPrefs.set('perms_access_asked', false);
+      if (!macPermsNeeded() && !access) { tourAfterPerms(); return; }   // all on now: no card with nothing left to do
+      permsOpen({ updated: at === 'perms-new' });
     },
     permsAfterUpdate: macPermsAfterUpdate,
     updateChanged: () => updateTrayMenu(),
